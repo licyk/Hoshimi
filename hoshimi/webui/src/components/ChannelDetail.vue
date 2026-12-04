@@ -123,15 +123,6 @@ function bindAccountsList(element: unknown): void {
 }
 // The order the drag writes into while it runs; the server's order is what it starts from.
 const accountRows = ref<typeof accounts.value>([]);
-watch(
-  accounts,
-  (rows) => {
-    // A drag in flight owns the order until it is dropped; the server's list is adopted again the
-    // moment nothing is held, so a rejected write or another tab's change still lands.
-    if (drag.draggingId.value === null) accountRows.value = rows;
-  },
-  { immediate: true },
-);
 
 const flipTargets = () => [...(accountsList.value?.querySelectorAll<HTMLElement>('[data-flip]:not([data-lifted])') ?? [])];
 const rowElement = (id: string) => accountsList.value?.querySelector<HTMLElement>(`[data-flip="account-${id}"]`) ?? null;
@@ -171,6 +162,18 @@ const drag = useReorder({
     void nextTick(() => playFlip(before, flipTargets()));
   },
 });
+
+// Declared after `drag`, because the immediate call below reads it: a `const` is not initialised
+// until its own statement has run, and the watcher fired first and threw.
+watch(
+  accounts,
+  (rows) => {
+    // A drag in flight owns the order until it is dropped; the server's list is adopted again the
+    // moment nothing is held, so a rejected write or another tab's change still lands.
+    if (drag.draggingId.value === null) accountRows.value = rows;
+  },
+  { immediate: true },
+);
 const accountMenu = (account: ChannelAccount): MenuItem[] => [
   ...(account.edit_mode === 'config' ? [{ id: 'edit', label: t('channels.editAccount'), icon: icons.Pencil }] : []),
   // Older OAuth providers sometimes stored only an API key, indistinguishable
