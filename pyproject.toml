@@ -12,7 +12,12 @@ dynamic = ["version"]
 license = "GPL-3.0-only"
 license-files = ["LICENSE"]
 dependencies = [
+    # FastAPI 0.165.1 calls `opentelemetry._logs.get_logger` with positional arguments, and
+    # opentelemetry-api 1.46.0 made every parameter after the first keyword-only — so any install
+    # that resolves that pair fails every request with a TypeError from FastAPI's own telemetry
+    # middleware. The pin is the API package only: it is the one whose signature moved.
     "fastapi",
+    "opentelemetry-api<1.46",
     # Imported directly (static files, middleware, ASGI types), not only through FastAPI.
     "starlette",
     "uvicorn",
