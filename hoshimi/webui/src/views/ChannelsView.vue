@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { RouterLink, useRouter } from 'vue-router';
-import { useBalances, useChannels, useClaimCredits, useRefreshBalances, useRefreshNow } from '@/api/queries/channels';
+import { useChannels, useClaimCredits, useEnsureBalances, useRefreshBalances, useRefreshNow } from '@/api/queries/channels';
 import type { ChannelView } from '@/api/types';
 import ChannelDetail from '@/components/ChannelDetail.vue';
 import { compact, relative } from '@/format';
@@ -35,7 +35,7 @@ const { t, locale } = useI18n();
 const router = useRouter();
 const snackbar = useSnackbar();
 const report = useChannels();
-const balances = useBalances();
+const balances = useEnsureBalances();
 const claim = useClaimCredits();
 const refreshNow = useRefreshNow();
 const refreshBalances = useRefreshBalances();

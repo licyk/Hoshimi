@@ -275,6 +275,11 @@ export default {
     quotaLimited: '限流 ×{n}',
     quotaDrift: '额度表头无法解析 ×{n}',
     balance: '{n} {unit}',
+    units: {
+      credit: '积分',
+      credits: '积分',
+    },
+    balanceUnknown: '尚未读取余额',
     forget: '删除',
     forgetTitle: '删除这个账号？',
     forgetMessage: '凭据 {id} 将从 config.json 和运行中的账户池中移除。重新登录即可恢复。',

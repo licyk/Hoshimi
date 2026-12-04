@@ -18,6 +18,7 @@ vi.mock('vue-router', () => ({ useRouter: () => ({ replace, push: vi.fn() }), Ro
 vi.mock('@/api/queries/channels', () => ({
   useChannels: () => ({ data: report, isPending: { value: false } }),
   useBalances: () => ({ data: { value: undefined } }),
+  useEnsureBalances: () => ({ data: { value: undefined } }),
   useClaimCredits: () => ({ mutate: vi.fn(), isPending: { value: false } }),
   useRefreshNow: () => ({ mutate: vi.fn(), isPending: { value: false } }),
   useRefreshBalances: () => ({ mutate: vi.fn(), isPending: { value: false } }),

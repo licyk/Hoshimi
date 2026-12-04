@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
+import { ref, watchEffect } from 'vue';
 import { api, unwrap } from '@/api/client';
 import { keys } from '@/api/queries/keys';
 import type { components } from '@/api/schema';
@@ -36,6 +37,35 @@ export const useBalances = () =>
     // A reading past the server's own five-minute window is re-read rather than trusted.
     refetchInterval: (query) => (query.state.data?.balances_stale ? 60_000 : 300_000),
   });
+
+/**
+ * Make sure the balances have been read at least once.
+ *
+ * The gateway keeps them warm on a timer, but a fresh one has not run yet — and an account row with
+ * no credit beside it is indistinguishable from an account that has none. So an empty snapshot asks
+ * for a round once, on the reader's behalf, instead of waiting for the timer or for someone to press
+ * refresh. Only an empty snapshot: a reading that exists is the timer's to keep current.
+ */
+export function useEnsureBalances() {
+  const qc = useQueryClient();
+  const balances = useBalances();
+  const refresh = useRefreshBalances();
+  const asked = ref(false);
+  watchEffect(() => {
+    const data = balances.data.value;
+    if (!data || asked.value) return;
+    if (data.balances_at > 0) return;
+    asked.value = true;
+    refresh.mutate(null, {
+      onSettled: () => {
+        // Let a later visit ask again if this round came back empty (no lane has an endpoint).
+        asked.value = false;
+        qc.invalidateQueries({ queryKey: keys.balances });
+      },
+    });
+  });
+  return balances;
+}
 
 /** Ask the stations what each account still has, now; one lane, or every lane. */
 export function useRefreshBalances() {

@@ -273,6 +273,11 @@ export default {
     quotaLimited: 'Rate limited ×{n}',
     quotaDrift: 'Quota header unreadable ×{n}',
     balance: '{n} {unit}',
+    units: {
+      credit: 'credits',
+      credits: 'credits',
+    },
+    balanceUnknown: 'Balance not read yet',
     forget: 'Forget',
     forgetTitle: 'Forget this account?',
     forgetMessage: 'The credential {id} is removed from config.json and from the running pool. Sign in again to bring it back.',

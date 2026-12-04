@@ -9,7 +9,7 @@ import EditAccountDialog from '@/components/EditAccountDialog.vue';
 import CatalogFailure from '@/components/CatalogFailure.vue';
 import LoginDialog from '@/components/LoginDialog.vue';
 import NetworkSettings from '@/components/NetworkSettings.vue';
-import { compact, percent, ratio, relative, when } from '@/format';
+import { compact, percent, ratio, relative, when, whole } from '@/format';
 import { useI18n } from '@/i18n';
 import { liftLeaving, settle } from '@/ui/flip';
 import {
@@ -82,8 +82,11 @@ const accounts = computed(() =>
     const balance = balanceOf(a.id);
     const parts: string[] = [];
     if (a.expires_at) parts.push(t(a.expires_at <= now() ? 'channels.expiredAgo' : 'channels.expiresIn', { when: relative(a.expires_at - now(), locale.value) }));
-    if (balance?.available !== null && balance?.available !== undefined) parts.push(t('channels.balance', { n: compact(balance.available), unit: balance.unit }));
+    if (balance?.available !== null && balance?.available !== undefined) parts.push(t('channels.balance', { n: whole(balance.available), unit: t(`channels.units.${balance.unit}`) }));
     else if (balance?.message) parts.push(balance.message);
+    // A station with no balance endpoint, or a gateway that has not read one yet, still owes the
+    // operator an answer: an empty space reads as "no credits", which is a different claim.
+    else parts.push(t('channels.balanceUnknown'));
     if (a.cooled_reason) parts.push(t('channels.cooledFor', { reason: t(`channels.cooled.${a.cooled_reason}`), when: relative(a.cooled_seconds * 1000, locale.value) }));
     return {
       ...a,

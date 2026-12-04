@@ -76,6 +76,15 @@ The same window the passive quota store uses: a number an operator cannot
 trust to still be true is worth showing only when it says so.
 """
 
+BALANCE_FIRST_DELAY_SECONDS = 2
+"""How long after start the first balance round runs.
+
+Not zero: the stations are still being reached for their catalogues, and a
+balance sweep that opens the same connections first only makes startup
+slower. Not the check-in delay either — a page that opens on a fresh gateway
+should already have a number to show.
+"""
+
 FIRST_CHECKIN_DELAY_SECONDS = 30
 """A fresh boot should not stampede every station at once."""
 
@@ -296,7 +305,11 @@ class CreditsService:
             thread.join(timeout=5)
 
     def _balance_loop(self) -> None:
-        if self._balance_stop.wait(FIRST_CHECKIN_DELAY_SECONDS):
+        # The first round runs at once, unlike the check-in sweep. A balance read is a page's
+        # opening question, so a gateway that has just started would otherwise show every account
+        # with no credit beside it until the next round — half an hour later — and the page has no
+        # way to ask for one without a person clicking refresh.
+        if self._balance_stop.wait(BALANCE_FIRST_DELAY_SECONDS):
             return
         while not self._balance_stop.is_set():
             try:

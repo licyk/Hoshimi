@@ -80,6 +80,16 @@ export const quotaBadge = (q: QuotaFacts | null): { kind: 'limited' | 'percent' 
 };
 
 /** A token count in a tile or an axis tick: `1284` → `1.3K`, `12_900_000` → `12.9M`; whole below a thousand. */
+/**
+ * A credit count as written out: grouped digits, no abbreviation.
+ *
+ * A balance is read to decide whether an account is nearly out, and `1.2K` cannot answer that —
+ * the difference between 1,240 and 1,299 is the difference between a day and an hour. The token
+ * counters stay compact because there the magnitude is the whole point.
+ */
+export const whole = (value: number | null | undefined): string =>
+  value === null || value === undefined || !Number.isFinite(value) ? '—' : Math.round(value).toLocaleString();
+
 export const compact = (value: number | null | undefined): string => {
   if (value === null || value === undefined || !Number.isFinite(value)) return '—';
   const abs = Math.abs(value);

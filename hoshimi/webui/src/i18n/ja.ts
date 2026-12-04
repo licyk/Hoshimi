@@ -275,6 +275,11 @@ export default {
     quotaLimited: 'レート制限 ×{n}',
     quotaDrift: 'クォータヘッダを読めない ×{n}',
     balance: '{n} {unit}',
+    units: {
+      credit: 'クレジット',
+      credits: 'クレジット',
+    },
+    balanceUnknown: '残高はまだ読み取っていません',
     forget: '削除',
     forgetTitle: 'このアカウントを削除しますか？',
     forgetMessage: '認証情報 {id} は config.json と実行中のプールから削除されます。再度サインインすると戻せます。',

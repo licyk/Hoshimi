@@ -13,7 +13,7 @@ import pytest
 from hoshimi.api.app import create_app
 from hoshimi.core.config import ProviderConfig, Settings, save_settings
 from hoshimi.core.context import build_services
-from hoshimi.core.credits import BALANCE_STALE_AFTER_SECONDS, CheckinStore, CreditsService
+from hoshimi.core.credits import BALANCE_FIRST_DELAY_SECONDS, BALANCE_STALE_AFTER_SECONDS, FIRST_CHECKIN_DELAY_SECONDS, CheckinStore, CreditsService
 from hoshimi.core.providers.base import Account, BalanceOutcome, Provider
 from hoshimi.core.registry import Registry
 
@@ -138,3 +138,34 @@ def test_a_reading_goes_stale_on_its_own(monkeypatch: pytest.MonkeyPatch) -> Non
         assert body["rows"] != [], "a stale reading is still worth showing, with its age"
     finally:
         services.close()
+
+
+def test_the_timer_reads_once_soon_after_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A page opened on a fresh gateway must already have a number to show.
+
+    The check-in sweep waits half a minute so a boot does not stampede the
+    stations; a balance read is a page's opening question, so it cannot wait
+    for the same delay — the page would show every account with no credit
+    beside it and no way to ask for one without a person clicking refresh.
+    """
+    lane = _Lane("buddy", 500)
+    service = _service(lane)
+    rounds: list[float] = []
+    monkeypatch.setattr(service, "refresh_balances", lambda provider_id=None: (rounds.append(1.0), ([], 0.0))[1])
+    # The loop's own wait is what the test measures, so it is recorded rather than slept.
+    waits: list[float] = []
+
+    class _Stop:
+        def is_set(self) -> bool:
+            return len(waits) >= 2
+
+        def wait(self, seconds: float) -> bool:
+            waits.append(seconds)
+            return self.is_set()
+
+    monkeypatch.setattr(service, "_balance_stop", _Stop())
+    service._balance_loop()
+
+    assert waits[0] == BALANCE_FIRST_DELAY_SECONDS
+    assert waits[0] < FIRST_CHECKIN_DELAY_SECONDS
+    assert rounds, "the first balance round never ran"
