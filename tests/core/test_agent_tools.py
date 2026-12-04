@@ -36,7 +36,9 @@ def call(name: str, ctx: ToolContext, **args: Any):
 
 # -- read ------------------------------------------------------------------------- #
 def test_read_numbers_lines_and_reads_on_from_an_offset(ctx: ToolContext) -> None:
-    (ctx.workspace / "a.txt").write_text("".join(f"line {i}\r\n" for i in range(1, 11)))
+    # Written with an explicit CRLF, and never translated: the fixture is the
+    # station's line endings, which the tool has to strip itself.
+    (ctx.workspace / "a.txt").write_bytes("".join(f"line {i}\r\n" for i in range(1, 11)).encode())
     result = call("read", ctx, path="a.txt", offset=3, limit=2)
     assert result.ok
     assert result.output == "L3: line 3\nL4: line 4\n[Lines 3–4 of 10. Read on with offset=5.]"

@@ -7,6 +7,7 @@ import os
 import threading
 from collections.abc import Iterator
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -528,7 +529,8 @@ def test_the_tools_are_set_in_settings(client: Any, services: Services) -> None:
     assert view["shell"] == "auto" and view["shell_in_effect"] in view["shells"] and view["review_model"] == ""
     assert view["workspace_path"] == str(PlaygroundRunner(services).workspace())
     saved = client.patch("/api/v1/settings", json={"playground": {"tools": ["web_search"], "approval": "ask", "workspace": "/tmp/ws"}}).json()["playground"]
-    assert (saved["tools"], saved["approval"], saved["workspace_path"]) == (["web_search"], "ask", "/tmp/ws")
+    # The effective path is a native path: on Windows ``/tmp/ws`` is ``\\tmp\\ws``.
+    assert (saved["tools"], saved["approval"], saved["workspace_path"]) == (["web_search"], "ask", str(Path("/tmp/ws")))
     assert "max_steps" not in saved
     assert client.patch("/api/v1/settings", json={"playground": {"approval": "full"}}).json()["playground"]["approval"] == "full"
     assert client.patch("/api/v1/settings", json={"playground": {"approval": "auto"}}).json()["playground"]["approval"] == "workspace"

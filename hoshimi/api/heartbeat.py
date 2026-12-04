@@ -38,10 +38,18 @@ async def with_heartbeats(
     # scope across yield: an ASGI server may close the generator from another task.
     pending: asyncio.Task[bytes | object] | None = None
     try:
+        # The first read is awaited with no deadline. Starting the worker thread
+        # is the one read whose latency is not the station's: a pool that has to
+        # spin a thread up answers in tens of milliseconds, and a ping that
+        # overtook the very first frame would put a heartbeat in front of every
+        # response — visible on every turn, and mistaken for a split frame by a
+        # client that reads the first event.
+        first = True
         while True:
             if pending is None:
                 pending = asyncio.create_task(asyncio.to_thread(pull))
-            done, _ = await asyncio.wait([pending], timeout=interval)
+            done, _ = await asyncio.wait([pending], timeout=None if first else interval)
+            first = False
             if not done:
                 yield PING
                 continue

@@ -394,10 +394,16 @@ class ConversationStore:
             return conn.execute("DELETE FROM attachments WHERE id = ?", (attachment_id,)).rowcount > 0
 
     def purge_unsent(self, *, older_than: float = UNSENT_ATTACHMENT_SECONDS) -> int:
-        """Delete attachments uploaded but never sent, once they are ``older_than`` seconds old."""
+        """Delete attachments uploaded but never sent, once they are ``older_than`` seconds old.
+
+        ``older_than=0`` means "everything unsent", including one uploaded in
+        this very instant: the age is compared inclusively, because a strict
+        comparison makes the zero threshold depend on whether the clock has
+        ticked between the upload and the sweep.
+        """
         cutoff = time.time() - older_than
         return self._db.execute(
-            "DELETE FROM attachments WHERE created_at < ? AND id NOT IN (SELECT attachment_id FROM message_attachments)", (cutoff,)
+            "DELETE FROM attachments WHERE created_at <= ? AND id NOT IN (SELECT attachment_id FROM message_attachments)", (cutoff,)
         ).rowcount
 
     def _attachments_of(self, message_ids: list[str]) -> dict[str, list[AttachmentInfo]]:

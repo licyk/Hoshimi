@@ -27,7 +27,10 @@ def test_heartbeat_during_thinking_and_close_releases_upstream():
         stream = with_heartbeats(frames(), cancel=release.set, interval=0.01)
         assert await anext(stream) == first
         assert await anext(stream) == PING
-        assert waiting.is_set()
+        # The producer thread has to reach its own wait, which is not the same
+        # instant as the ping being written: the ping is what says the read is
+        # still pending, and the thread catches up a moment later.
+        assert await anyio.to_thread.run_sync(waiting.wait, 1)
         await stream.aclose()
         assert await anyio.to_thread.run_sync(closed.wait, 1)
 
