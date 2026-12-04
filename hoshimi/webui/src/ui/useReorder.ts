@@ -25,6 +25,17 @@ export interface ReorderOptions<Row extends { id: string }> {
   reorder(rows: Row[], from: number, to: number): Row[];
   /** Writes the dropped order; the row is already in its place, so nothing slides. */
   commit(next: Row[]): void;
+  /**
+   * Undo a dropped order whose write was refused.
+   *
+   * The list keeps the dropped order on screen until this is called, because
+   * the drop *is* the new order: putting the old one back while the write is in
+   * flight shows the previous arrangement for as long as the request takes,
+   * then snaps to the new one. Only a refusal is a reason to travel back, and
+   * then it travels rather than snapping — a rejected drop that simply jumped
+   * would look like a second reorder rather than the undoing of the first.
+   */
+  revert(previous: Row[]): void;
 }
 
 /**
@@ -191,14 +202,12 @@ export function useReorder<Row extends { id: string }>(options: ReorderOptions<R
     stopListeners();
     if (!active) return;
     dropIntoPlace(element, heldId);
-    const dropped = options.rows.value;
-    const from = original.findIndex((row) => row.id === dropped[index]?.id);
-    if (from === index) return;
-    // Restore the order the press began in, so a rejected write has something truthful to fall back
-    // to; the same tick then commits the dropped order. It commits without sliding: the row is
-    // already in its place and is being let go of there, not sent somewhere new.
-    options.rows.value = original;
-    options.commit(dropped);
+    // The list already holds the dropped order, and it keeps it: the drop is the new order, so
+    // putting the old one back while the write is in flight would show the previous arrangement for
+    // the length of the request and then snap to the new one. `commit` writes it, and calls
+    // `revert(original)` only if the write is refused.
+    if (options.rows.value[index]?.id === original[index]?.id) return;
+    options.commit(options.rows.value);
   }
 
   function cancel(): void {
@@ -262,5 +271,10 @@ export function useReorder<Row extends { id: string }>(options: ReorderOptions<R
     document.body.classList.remove('reordering');
   });
 
-  return { start, draggingId, dropSlot, settlingId };
+  /** Take a dropped order back off the screen, sliding the rows into the previous arrangement. */
+  function revert(previous: Row[]): void {
+    options.revert(previous);
+  }
+
+  return { start, revert, draggingId, dropSlot, settlingId };
 }

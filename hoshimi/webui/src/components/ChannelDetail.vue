@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useUpdateSettings } from '@/api/queries/app';
 import { useClaimCredits, useDeleteAccount, useRefreshBalances, useRefreshNow, useReorderAccounts, type BalanceReport } from '@/api/queries/channels';
@@ -11,7 +11,7 @@ import LoginDialog from '@/components/LoginDialog.vue';
 import NetworkSettings from '@/components/NetworkSettings.vue';
 import { compact, percent, ratio, relative, when, whole } from '@/format';
 import { useI18n } from '@/i18n';
-import { liftLeaving, settle } from '@/ui/flip';
+import { captureLayout, liftLeaving, playFlip, settle } from '@/ui/flip';
 import {
   AppButton,
   AppIcon,
@@ -123,7 +123,15 @@ function bindAccountsList(element: unknown): void {
 }
 // The order the drag writes into while it runs; the server's order is what it starts from.
 const accountRows = ref<typeof accounts.value>([]);
-watch(accounts, (rows) => (accountRows.value = rows), { immediate: true });
+watch(
+  accounts,
+  (rows) => {
+    // A drag in flight owns the order until it is dropped; the server's list is adopted again the
+    // moment nothing is held, so a rejected write or another tab's change still lands.
+    if (drag.draggingId.value === null) accountRows.value = rows;
+  },
+  { immediate: true },
+);
 
 const flipTargets = () => [...(accountsList.value?.querySelectorAll<HTMLElement>('[data-flip]:not([data-lifted])') ?? [])];
 const rowElement = (id: string) => accountsList.value?.querySelector<HTMLElement>(`[data-flip="account-${id}"]`) ?? null;
@@ -145,8 +153,23 @@ const drag = useReorder({
   commit: (next) =>
     reorder.mutate(
       { provider: c.value.id, accounts: next.map((row) => row.id) },
-      { onSuccess: () => snackbar.show(t('channels.orderSaved')), onError: (e) => snackbar.error((e as Error).message) },
+      {
+        onSuccess: () => snackbar.show(t('channels.orderSaved')),
+        onError: (e) => {
+          snackbar.error((e as Error).message);
+          // The write was refused, so the list travels back to the order the server still has
+          // rather than showing one it does not.
+          drag.revert(accounts.value);
+        },
+      },
     ),
+  // A refused write slides the rows back rather than snapping: a rejected drop that jumped would
+  // look like a second reorder instead of the undoing of the first.
+  revert: (previous) => {
+    const before = captureLayout(flipTargets());
+    accountRows.value = previous;
+    void nextTick(() => playFlip(before, flipTargets()));
+  },
 });
 const accountMenu = (account: ChannelAccount): MenuItem[] => [
   ...(account.edit_mode === 'config' ? [{ id: 'edit', label: t('channels.editAccount'), icon: icons.Pencil }] : []),

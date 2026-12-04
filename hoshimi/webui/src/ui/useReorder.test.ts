@@ -52,6 +52,10 @@ function mount(ids: string[]) {
       committed.push(next.map((row) => row.id));
       render();
     },
+    revert: (previous) => {
+      rows.value = previous;
+      render();
+    },
   });
   const handleOf = (id: string) => list.querySelector<HTMLElement>(`[data-flip="row-${id}"] button`)!;
   const press = (id: string) => drag.start(id, { currentTarget: handleOf(id), pointerId: 1, button: 0, clientX: 10, clientY: 20, preventDefault() {} } as unknown as PointerEvent);
@@ -102,6 +106,31 @@ describe('dragging a row', () => {
     expect(committed).toEqual([['b', 'c', 'a']]);
     expect(drag.draggingId.value).toBeNull();
     expect(drag.dropSlot.value).toBeNull();
+  });
+
+  it('keeps the dropped order on screen while the write is in flight', () => {
+    // The bug this pins: restoring the press's order before writing showed the old arrangement for
+    // the length of the request, then snapped to the new one.
+    const { rows, committed, press, list } = mount(['a', 'b', 'c']);
+    press('a');
+    moveTo(100);
+    const atDrop = rows.value.map((row) => row.id);
+    release(100);
+    // `commit` is where a caller would start writing; the list must already show the drop.
+    expect(atDrop).toEqual(['b', 'c', 'a']);
+    expect(rows.value.map((row) => row.id)).toEqual(['b', 'c', 'a']);
+    expect([...list.querySelectorAll<HTMLElement>('[data-flip]')].map((row) => row.dataset.flip)).toEqual(['row-b', 'row-c', 'row-a']);
+    expect(committed).toEqual([['b', 'c', 'a']]);
+  });
+
+  it('takes the order back only when the write is refused', () => {
+    const { drag, rows, press } = mount(['a', 'b', 'c']);
+    press('a');
+    moveTo(100);
+    release(100);
+    expect(rows.value.map((row) => row.id)).toEqual(['b', 'c', 'a']);
+    drag.revert([{ id: 'a' }, { id: 'b' }, { id: 'c' }]);
+    expect(rows.value.map((row) => row.id)).toEqual(['a', 'b', 'c']);
   });
 
   it('writes nothing when the row came back where it started', () => {
