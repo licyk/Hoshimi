@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { useUpdateSettings } from '@/api/queries/app';
-import { useClaimCredits, useDeleteAccount, useRefreshNow, type BalanceReport } from '@/api/queries/channels';
+import { useClaimCredits, useDeleteAccount, useRefreshNow, useReorderAccounts, type BalanceReport } from '@/api/queries/channels';
 import type { ChannelAccount, ChannelView } from '@/api/types';
 import AddAccountDialog from '@/components/AddAccountDialog.vue';
 import EditAccountDialog from '@/components/EditAccountDialog.vue';
@@ -31,6 +31,7 @@ import {
   TweenNumber,
   icons,
   keepLeavingInPlace,
+  useReorder,
   useSnackbar,
   type MenuItem,
 } from '@/ui';
@@ -49,6 +50,7 @@ const update = useUpdateSettings();
 const claim = useClaimCredits();
 const refreshNow = useRefreshNow();
 const remove = useDeleteAccount();
+const reorder = useReorderAccounts();
 const c = computed(() => props.channel);
 
 function save(patch: Record<string, unknown>, done = t('common.saved')) {
@@ -92,6 +94,25 @@ const accounts = computed(() =>
     };
   }),
 );
+
+/**
+ * Drag to reorder. The list is the file's order, so the drag saves it: that order decides which
+ * account is asked first, and a turn still takes turns across the rest (see the server's pool).
+ */
+const drag = useReorder(computed(() => accounts.value));
+function onDragStart(id: string, event: PointerEvent) {
+  if (accounts.value.length < 2) return;
+  event.preventDefault();
+  drag.start(id, event);
+}
+function onDragEnd() {
+  const order = drag.end();
+  if (!order) return;
+  reorder.mutate(
+    { provider: c.value.id, accounts: order },
+    { onSuccess: () => snackbar.show(t('channels.orderSaved')), onError: (e) => snackbar.error((e as Error).message) },
+  );
+}
 const accountMenu = (account: ChannelAccount): MenuItem[] => [
   ...(account.edit_mode === 'config' ? [{ id: 'edit', label: t('channels.editAccount'), icon: icons.Pencil }] : []),
   // Older OAuth providers sometimes stored only an API key, indistinguishable
@@ -206,7 +227,25 @@ const today = computed(() => c.value.usage_today);
       <EmptyState v-if="!accounts.length" :icon="icons.KeyRound" :title="t('channels.noAccounts')" :text="c.keyless ? t('channels.keylessHint') : c.loginable ? t('channels.signInHint') : t('channels.addHint')" />
       <ScrollArea v-else :label="t('channels.accounts')" max-height="min(var(--app-height-list), 420px)">
         <TransitionGroup :name="TRANSITIONS.list" tag="ul" class="accounts" v-bind="keepLeavingInPlace">
-          <li v-for="a in accounts" :key="a.id" class="account">
+          <li
+            v-for="a in accounts"
+            :key="a.id"
+            class="account"
+            :class="{ dragging: drag.dragging.value === a.id }"
+            :data-reorder-item="a.id"
+          >
+            <button
+              type="button"
+              class="grip"
+              :aria-label="t('channels.reorderAccount', { id: a.id })"
+              :title="t('channels.reorderHint')"
+              :disabled="accounts.length < 2"
+              @pointerdown="onDragStart(a.id, $event)"
+              @pointerup="onDragEnd"
+              @pointercancel="drag.cancel"
+            >
+              <AppIcon :icon="icons.GripVertical" :size="18" />
+            </button>
             <span class="state-dot" :class="a.tone" aria-hidden="true" />
             <div class="account-text">
               <span class="type-body-large mono id" :title="a.id">{{ a.id }}</span>
@@ -322,6 +361,15 @@ const today = computed(() => c.value.usage_today);
   display: flex; align-items: center; gap: var(--app-space-3); min-height: 64px; padding: var(--app-space-2) var(--app-space-2) var(--app-space-2) var(--app-space-4);
   border-radius: var(--md-sys-shape-corner-medium); background: var(--md-sys-color-surface-container);
 }
+.account.dragging { position: relative; z-index: 1; background: var(--md-sys-color-surface-container-high); box-shadow: var(--md-sys-elevation-level2, 0 2px 6px rgb(0 0 0 / 0.2)); }
+.grip {
+  display: grid; place-items: center; flex: none; width: 28px; height: 40px; margin-inline-start: calc(var(--app-space-2) * -1);
+  border: none; border-radius: var(--md-sys-shape-corner-small); background: transparent; color: var(--md-sys-color-on-surface-variant);
+  cursor: grab; touch-action: none;
+}
+.grip:hover { background: var(--md-sys-color-surface-container-highest); }
+.grip:disabled { cursor: default; opacity: 0.4; }
+.grip:active { cursor: grabbing; }
 .state-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--md-sys-color-primary); }
 .state-dot.warning { background: var(--md-sys-color-tertiary); }
 .state-dot.error { background: var(--md-sys-color-error); }

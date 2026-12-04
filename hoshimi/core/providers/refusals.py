@@ -10,6 +10,9 @@ from typing import Any
 from hoshimi.core.failure import is_context_overflow, is_model_saturation, is_policy_block
 from hoshimi.core.providers.base import AuthFailed, ContextOverflow, ModelGone, ModelSaturated, ProviderError, QuotaExceeded, RequestThrottled
 
+CAPACITY_KINDS = frozenset({"model_queued", "concurrency_limited"})
+"""Refusals that name the station's own capacity rather than an account's allowance."""
+
 
 def provider_refusal(provider: str, payload: Any, *, status: int | None = None, retry_after: float | None = None) -> ProviderError | None:
     """Read error envelopes, including JSON nested inside Qoder's message field."""
@@ -159,6 +162,10 @@ def provider_refusal(provider: str, payload: Any, *, status: int | None = None, 
     error_type = QuotaExceeded if quota else RequestThrottled
     error = error_type(429, f"{provider}: {message}", retryable=True, retry_after=retry_after)
     error.scope = scope
+    # A queue or a concurrency slot is the station's own capacity, not this
+    # account's allowance: another account waits behind the same wall, so the
+    # pool waits rather than rotating away from an account that is fine.
+    error.capacity = kind in CAPACITY_KINDS
     error.detail.update({"upstream_type": kind, "upstream_status": status, "scope": scope})
     return error
 

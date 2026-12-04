@@ -18,6 +18,7 @@ export {
   Database,
   Gauge,
   Globe,
+  GripVertical,
   Hourglass,
   Inbox,
   Link,

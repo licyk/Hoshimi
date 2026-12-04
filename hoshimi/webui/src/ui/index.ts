@@ -93,3 +93,4 @@ export { useElementWidth } from '@/ui/useElementWidth';
 export { useImageViewer } from '@/ui/useImageViewer';
 export { LAYER_Z, layerOpen, snackbarZ, useLayer, useLayerBase, type LayerKind, type LayerOptions } from '@/ui/layers';
 export { useSnackbar } from '@/ui/useSnackbar';
+export { useReorder } from '@/ui/useReorder';

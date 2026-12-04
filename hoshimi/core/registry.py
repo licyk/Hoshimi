@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Iterable, Iterator
 from concurrent.futures import wait
 from dataclasses import replace
@@ -14,11 +15,11 @@ from hoshimi.core.catalog import ModelSpec
 from hoshimi.core.discovery import CatalogDiscovery
 from hoshimi.core.effort import apply_effort
 from hoshimi.core.errors import ModelNotFoundError, ModelUnavailableError
-from hoshimi.core.failure import DeadModelStore
+from hoshimi.core.failure import DeadModelStore, is_recoverable
 from hoshimi.core.native_messages import MessagesRequest, stream_native_messages
 from hoshimi.core.net.client import NetworkClient
 from hoshimi.core.providers import PROVIDER_ORDER, build_providers
-from hoshimi.core.providers.base import Account, ModelGone, Provider, RouteCallback
+from hoshimi.core.providers.base import Account, ContextOverflow, ModelGone, Provider, ProviderError, RouteCallback
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +45,12 @@ class Registry:
         self.dead_models = dead_models if dead_models is not None else DeadModelStore()
         self._inputs: dict[str, tuple[Any, Any]] = {}
         self.discovery = CatalogDiscovery()
+        # The lane that last served a model, per model id. A request for a
+        # model two lanes carry goes back to the lane that just answered it
+        # rather than being re-decided from the static order every time; when
+        # that lane fails, the turn moves on and the next one starts there.
+        self._preferred: dict[str, str] = {}
+        self._preferred_lock = threading.Lock()
 
     # -- routing ---------------------------------------------------------- #
     def resolve(self, model: str) -> tuple[Provider, str]:
@@ -97,22 +104,138 @@ class Registry:
         return [(pid, providers[pid]) for pid in known + extra]
 
     def stream(self, model: str, body: dict[str, Any], *, on_route: RouteCallback | None = None) -> Iterator[dict[str, Any]]:
-        """One turn on the provider ``model`` resolves to; see :meth:`Provider.stream_using` for ``on_route``."""
-        provider, upstream_model = self.resolve(model)
-        # The effort policy is part of routing: the budget/patch a model's
-        # reasoning level turns into is decided before any wire sees it.
-        prepared = apply_effort(provider.specs().get(upstream_model), body)
-        # Checked before any wire sees the request: a station that answered
-        # 404 for every account will say so again, and asking costs a round
-        # trip to learn the same thing. Raised here rather than on the first
-        # `next()` so a refused turn is still a counted turn.
-        if self.dead_models.is_dead(provider.id, upstream_model):
+        """One turn, on the lane that served this model last and then the rest.
+
+        Every account of the first lane is asked before the turn moves on (see
+        :meth:`Provider.stream_using`); only a failure that names the *station*
+        — not the caller's own request — hands it to the next lane. A lane that
+        answers is remembered, so the next turn for the same model goes
+        straight back to it, and a lane that stops answering is passed over
+        from then on. ``on_route`` still reports the account that served it.
+        """
+        requested = (model or "").strip()
+        if not requested:
+            raise ModelNotFound("model is required")
+        head, sep, tail = requested.partition("/")
+        if sep and head in self.providers and tail:
+            # A caller that named the lane has already chosen; answering from
+            # another station would be answering a request it did not make.
+            provider = self.providers[head]
+            prepared = self._prepare(provider, tail, body)
+            self._refuse_dead(provider, tail)
+            return self._guarded(provider, tail, prepared, on_route)
+        first, upstream_model = self.resolve(requested)
+        chain = self._fallback_chain(first, upstream_model)
+        # A lane that already said it does not know this id is passed over
+        # rather than asked again; when that is every lane, the refusal happens
+        # here, at call time, so the turn is still counted as a failed one.
+        live = [provider for provider in chain if not self.dead_models.is_dead(provider.id, upstream_model)]
+        if not live:
+            self._refuse_dead(first, upstream_model)
+        return self._across(live, upstream_model, body, on_route)
+
+    def _prepare(self, provider: Provider, model: str, body: dict[str, Any]) -> dict[str, Any]:
+        """Apply the effort policy before any wire sees the body."""
+        return apply_effort(provider.specs().get(model), body)
+
+    def _refuse_dead(self, provider: Provider, model: str) -> None:
+        """Refuse a lane that has already said it does not know this id.
+
+        Checked before any wire sees the request, because a station that
+        answered 404 for every account will say so again; raised here rather
+        than on the first ``next()`` so a refused turn is still a counted turn.
+        """
+        if self.dead_models.is_dead(provider.id, model):
             raise ModelUnavailableError(
-                f"{provider.id}/{upstream_model} is temporarily unavailable: "
-                "the station stopped answering for it.",
-                {"provider": provider.id, "model": upstream_model},
+                f"{provider.id}/{model} is temporarily unavailable: the station stopped answering for it.",
+                {"provider": provider.id, "model": model},
             )
-        return self._guarded(provider, upstream_model, prepared, on_route)
+
+    def _fallback_chain(self, first: Provider, model: str) -> list[Provider]:
+        """The lanes this turn may run on, in the order it should try them.
+
+        The lane that served this model last comes first, then the static order
+        from there — so a model two lanes carry keeps being served by the lane
+        that has been serving it, until that lane fails. A lane whose own
+        catalogue does not carry the id is left out: asking it would spend a
+        round trip to be told the model does not exist there.
+        """
+        with self._preferred_lock:
+            preferred = self._preferred.get(model)
+        carrying = [(provider_id, provider) for provider_id, provider in self.ordered_providers()
+                    if provider is first or model in provider.models()]
+        if not carrying:
+            return [first]
+        start = next((index for index, (provider_id, _provider) in enumerate(carrying) if provider_id == preferred), None)
+        if start is None:
+            return [provider for _provider_id, provider in carrying]
+        rotated = carrying[start:] + carrying[:start]
+        return [provider for _provider_id, provider in rotated]
+
+    def _across(self, chain: list[Provider], model: str, body: dict[str, Any], on_route: RouteCallback | None) -> Iterator[dict[str, Any]]:
+        """Run the turn down ``chain`` until a lane answers it.
+
+        Nothing is replayed once a chunk has gone out — a second answer would
+        arrive as a duplicate — and a refusal about the caller's own request,
+        or about the id itself, ends the turn rather than spending the rest of
+        the pool on a wall every lane shares.
+        """
+        def run() -> Iterator[dict[str, Any]]:
+            last_error: Exception | None = None
+            for provider in chain:
+                try:
+                    prepared = self._prepare(provider, model, body)
+                    self._refuse_dead(provider, model)
+                except ModelUnavailableError as exc:
+                    last_error = exc
+                    continue
+                answered = False
+                try:
+                    for chunk in provider.stream(model, prepared, on_route=on_route):
+                        if not answered:
+                            answered = True
+                            self._remember(provider, model)
+                            self.dead_models.clear(provider.id, model)
+                        yield chunk
+                    return
+                except ModelGone as exc:
+                    self.dead_models.strike(provider.id, model, reason=f"HTTP {exc.status}")
+                    if answered:
+                        raise
+                    last_error = exc
+                    continue
+                except ProviderError as exc:
+                    if answered or not self._worth_another_lane(exc):
+                        raise
+                    logger.warning("%s/%s failed on every account (%s); trying the next lane", provider.id, model, exc.code)
+                    last_error = exc
+                    continue
+            if last_error is not None:
+                raise last_error
+            raise ModelUnavailableError(f"No lane answered {model!r}.", {"model": model})
+
+        return run()
+
+    def _remember(self, provider: Provider, model: str) -> None:
+        """Record the lane that served this model, for the next turn to start on."""
+        with self._preferred_lock:
+            self._preferred[model] = provider.id
+
+    @staticmethod
+    def _worth_another_lane(exc: ProviderError) -> bool:
+        """Would a different station answer a refusal this one just gave?
+
+        Only the station's own trouble is worth a second lane: a 5xx, an
+        exhausted allowance, a rejected credential. A 400 or a 422 is the
+        caller's request, which every station reads the same way; a 404/410 is
+        the id (``ModelGone``); a context overflow is the request's size; and
+        the station's own capacity answer was already waited on by the pool.
+        """
+        if exc.should_retry is False or exc.capacity:
+            return False
+        if isinstance(exc, (ModelGone, ContextOverflow)):
+            return False
+        return is_recoverable(exc.status)
 
     def _guarded(self, provider: Provider, model: str, body: dict[str, Any], on_route: RouteCallback | None = None) -> Iterator[dict[str, Any]]:
         """Stream one turn, teaching the dead-model store in both directions.

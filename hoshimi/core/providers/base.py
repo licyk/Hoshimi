@@ -44,6 +44,12 @@ class ProviderError(UpstreamError):
         # rate limit speaks about both.
         self.retry_after = retry_after
         self.scope = "account"
+        # True when the station is reporting its own capacity (a queue, a
+        # concurrency slot) rather than this account's allowance. The pool
+        # waits for those instead of moving to another account: the other
+        # account is queued behind the same wall, so rotating only spends a
+        # round trip to learn the same thing.
+        self.capacity = False
         self.response_body: bytes | None = None
         self.response_headers: dict[str, str] = {}
         self.should_retry: bool | None = None
@@ -280,6 +286,12 @@ class Provider(ABC):
     backoff_base_seconds: ClassVar[float] = 0.25
     backoff_max_seconds: ClassVar[float] = 8.0
     backoff_retries: ClassVar[int] = 2
+    # Where the next turn starts in the account order. A pool that always
+    # begins at the first account spends every turn on it, so one account's
+    # exhausted allowance for one model becomes the whole lane's answer even
+    # though every other account could serve it. Taking turns is what makes
+    # the accounts a pool rather than a primary and its shadows.
+    rotate_accounts: ClassVar[bool] = True
     max_concurrency: ClassVar[int] = 2
     max_retries: int
 
@@ -307,6 +319,10 @@ class Provider(ABC):
         self.catalog_source = "fallback"
         self.cooler = AccountCooler()
         self.admission = ProviderAdmission({"max_concurrency": self.max_concurrency, **(self.options.get("admission") or {})})
+        # The id the next turn starts after, per lane: advanced once a turn has
+        # been served, so the pool takes turns instead of always starting over.
+        self._rotation_cursor: str | None = None
+        self._rotation_lock = threading.Lock()
 
     # -- credentials ------------------------------------------------------ #
     @classmethod
@@ -492,15 +508,23 @@ class Provider(ABC):
         that actually served it, and ``attempt`` counts every account asked
         (including another pass after a backoff). It observes; the chunks are
         untouched.
+
+        Every candidate that advertises the model is asked before the turn
+        fails: the ceiling is the pool, not ``max_retries``. A refusal that
+        names one account — an exhausted allowance, a rejected credential, a
+        safety block — moves on to the next account at once, and a limit that
+        named a single model holds only that account for that model, so the
+        account keeps serving every other id.
         """
         candidates = self._stream_candidates(model) if candidates is None else candidates
         if not candidates:
             raise ProviderError(401, f"No accounts configured for provider {self.id!r}.")
+        candidates = self._rotated(candidates)
 
         tried: set[str] = set()
         refreshed: set[str] = set()
         last_error: ProviderError | None = None
-        attempts = min(len(candidates), getattr(self, "max_retries", len(candidates)))
+        attempts = len(candidates)
         emitted = False
         retries_left = self.backoff_retries
         asked = 0
@@ -562,6 +586,10 @@ class Provider(ABC):
                     emitted = True
                     if not answered:
                         answered = True
+                        # The turn is served here, so the next one starts after
+                        # this account: a pool that always began at the first
+                        # account would make one account's refusal the lane's.
+                        self._advance_rotation(account.id)
                         if on_route is not None:
                             on_route(self.id, account.id, asked)
                     yield chunk
@@ -577,9 +605,25 @@ class Provider(ABC):
                 last_error = exc
                 stop = emitted or exc.should_retry is False
                 if isinstance(exc, RequestThrottled):
-                    if admitted:
+                    if admitted and exc.capacity:
+                        # The station is busy, not this account: a wait is the
+                        # answer, and the account is not held out of rotation.
                         self.defer_failure(account, model, exc)
-                    if stop or retries_left <= 0:
+                    if stop:
+                        raise
+                    if not exc.capacity:
+                        # One account is out of allowance for *this* id while
+                        # every other id still serves there, so the pool moves
+                        # on and holds it for this model alone — or, when the
+                        # station named the whole account, for every id.
+                        self.defer_failure(account, model, exc)
+                        self.cooler.hold(self.id, account.id, self._hold_seconds(exc), reason="rate_limited",
+                                         model=model if exc.scope == "account_model" else "")
+                        continue
+                    # Capacity pressure on the station itself: waiting is the
+                    # answer, so the account is re-offered after a backoff
+                    # rather than dropped from this turn.
+                    if retries_left <= 0:
                         raise
                     if exc.retry_after is not None and exc.retry_after > self.admission.timeout:
                         raise
@@ -661,6 +705,33 @@ class Provider(ABC):
             scope = "model" if isinstance(exc, ModelSaturated) else exc.scope
             key = {"provider": None, "account": (account.id, ""), "model": ("", model)}.get(scope, (account.id, model))
             self.admission.defer(key, exc.retry_after if exc.retry_after is not None else 1.0)
+
+    def _hold_seconds(self, exc: ProviderError) -> float:
+        """How long a limited account stays out: what the station said, or the fallback.
+
+        The header is asked first, then the prose's own reset time; a station
+        that named neither gets the conservative fallback, because a wrong
+        "wait longer" costs one turn and a wrong "go now" costs a round trip
+        per account on every turn until someone notices.
+        """
+        declared = exc.retry_after if exc.retry_after is not None else parse_reset_after(exc.body)
+        return self.quota_hold_seconds if declared is None else declared
+
+    def _rotated(self, candidates: list[Account]) -> list[Account]:
+        """The candidates in turn order, starting after the last account that served."""
+        if not self.rotate_accounts:
+            return list(candidates)
+        with self._rotation_lock:
+            cursor = self._rotation_cursor
+        start = next((index for index, account in enumerate(candidates) if account.id == cursor), None)
+        if start is None:
+            return list(candidates)
+        return candidates[start + 1:] + candidates[: start + 1]
+
+    def _advance_rotation(self, account_id: str) -> None:
+        """Remember where this turn ended, so the next one begins elsewhere."""
+        with self._rotation_lock:
+            self._rotation_cursor = account_id
 
     def _backoff(self, attempt: int, exc: ProviderError) -> None:
         """Wait before asking the same station again.

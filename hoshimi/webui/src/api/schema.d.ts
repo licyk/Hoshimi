@@ -815,6 +815,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/providers/{provider_id}/account-order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Reorder Provider Accounts
+         * @description Set the order this lane's accounts are tried in, and persist it.
+         *
+         *     The order is the *file's* order, because that is what a restart rebuilds
+         *     the pool from: a drag that only lived in memory would be undone by the
+         *     next launch. The list has to name every account exactly once — a reorder
+         *     that silently dropped one would delete a credential the operator never
+         *     touched, and one that named an unknown id would write a name no pool has.
+         *
+         *     A turn still takes turns (see ``Provider.rotate_accounts``), so this order
+         *     decides who is asked first when nothing has been served yet, not who
+         *     serves every request.
+         */
+        put: operations["reorder_provider_accounts"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/providers/{provider_id}/accounts": {
         parameters: {
             query?: never;
@@ -1240,6 +1270,24 @@ export interface components {
                 [key: string]: unknown;
             };
             form: components["schemas"]["CredentialFormView"];
+        };
+        /**
+         * AccountOrder
+         * @description The lane's accounts in the order a turn should try them.
+         */
+        AccountOrder: {
+            /** Accounts */
+            accounts: string[];
+        };
+        /**
+         * AccountOrderView
+         * @description What the reorder accepted: the lane and its accounts in the new order.
+         */
+        AccountOrderView: {
+            /** Account Ids */
+            account_ids: string[];
+            /** Provider */
+            provider: string;
         };
         /**
          * AccountRemoval
@@ -5767,6 +5815,77 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProviderSummary"][];
+                };
+            };
+        };
+    };
+    reorder_provider_accounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountOrder"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountOrderView"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

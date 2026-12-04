@@ -87,6 +87,19 @@ class AccountSubmission(Record):
     account: dict[str, Any]
 
 
+class AccountOrder(Record):
+    """The lane's accounts in the order a turn should try them."""
+
+    accounts: list[str]
+
+
+class AccountOrderView(Record):
+    """What the reorder accepted: the lane and its accounts in the new order."""
+
+    provider: str
+    account_ids: list[str]
+
+
 class CredentialFieldView(Record):
     key: str
     kind: str
@@ -370,6 +383,50 @@ def delete_provider_account(provider_id: str, account_id: str, services: Service
     if removed_from_config:
         save_settings(services.settings)
     return AccountRemoval(provider=provider_id, account=account_id, removed_from_config=removed_from_config)
+
+
+@router.put("/providers/{provider_id}/account-order", operation_id="reorder_provider_accounts", responses=ERROR_RESPONSES)
+def reorder_provider_accounts(provider_id: str, submission: AccountOrder, services: ServicesDep) -> AccountOrderView:
+    """Set the order this lane's accounts are tried in, and persist it.
+
+    The order is the *file's* order, because that is what a restart rebuilds
+    the pool from: a drag that only lived in memory would be undone by the
+    next launch. The list has to name every account exactly once — a reorder
+    that silently dropped one would delete a credential the operator never
+    touched, and one that named an unknown id would write a name no pool has.
+
+    A turn still takes turns (see ``Provider.rotate_accounts``), so this order
+    decides who is asked first when nothing has been served yet, not who
+    serves every request.
+    """
+    if provider_id not in PROVIDER_CLASSES:
+        raise NotFoundError(f"No provider '{provider_id}'.")
+    cfg = services.settings.providers.get(provider_id)
+    existing = list(cfg.accounts) if cfg else []
+    current = [_config_account_id(provider_id, raw, index) for index, raw in enumerate(existing)]
+    wanted = [str(account).strip() for account in submission.accounts]
+    if sorted(wanted) != sorted(current):
+        missing = sorted(set(current) - set(wanted))
+        unknown = sorted(set(wanted) - set(current))
+        detail = ", ".join(
+            part for part in (
+                f"missing {', '.join(missing)}" if missing else "",
+                f"unknown {', '.join(unknown)}" if unknown else "",
+                "duplicated" if len(set(wanted)) != len(wanted) else "",
+            ) if part
+        )
+        raise ValidationError(f"The new order must name every account of '{provider_id}' exactly once ({detail}).")
+
+    # Compared the way the pool names them, so an entry that carries no `id`
+    # keeps answering to the name the pool derived for it.
+    by_id = {_config_account_id(provider_id, raw, index): raw for index, raw in enumerate(existing)}
+    reordered = [by_id[account] for account in wanted]
+    if reordered != existing:
+        candidate = copy.deepcopy(services.settings)
+        candidate.providers[provider_id].accounts = reordered
+        save_settings(candidate)
+        services.apply_settings(candidate)
+    return AccountOrderView(provider=provider_id, account_ids=wanted)
 
 
 def _declared_keyless(provider_id: str) -> bool:

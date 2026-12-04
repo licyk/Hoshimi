@@ -80,6 +80,23 @@ export function useDeleteAccount() {
   });
 }
 
+/**
+ * Save the order a lane's accounts are tried in. The server writes it to the config file and
+ * rebuilds the pool, so the order survives a restart rather than only this page.
+ */
+export function useReorderAccounts() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ provider, accounts }: { provider: string; accounts: string[] }) =>
+      unwrap(api.PUT('/api/v1/providers/{provider_id}/account-order', { params: { path: { provider_id: provider } }, body: { accounts } })),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: keys.channels });
+      qc.invalidateQueries({ queryKey: keys.providers });
+      qc.invalidateQueries({ queryKey: keys.settings });
+    },
+  });
+}
+
 /** Append one credential to a lane: the config file and the running pool move together. */
 export function useAddAccount() {
   const qc = useQueryClient();
