@@ -1,102 +1,266 @@
-import { computed, ref, type Ref } from 'vue';
+import { nextTick, onBeforeUnmount, ref, type Ref } from 'vue';
+import { captureLayout, playFlip, settle } from '@/ui/flip';
+import { milliseconds, prefersReducedMotion } from '@/ui/motion/transitions';
+
+/** How far the pointer must travel before a press becomes a drag. */
+const DRAG_THRESHOLD_PX = 5;
+
+/** One row's box, relative to the list that holds it. */
+interface SlotBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface ReorderOptions<Row extends { id: string }> {
+  /** The list itself: the frame every row's box is measured against. */
+  list: Ref<HTMLElement | null>;
+  rows: Ref<Row[]>;
+  /** The rows a change of place slides — the held one excluded. */
+  flipTargets(): HTMLElement[];
+  rowElement(id: string): HTMLElement | null;
+  /** Drops every row's travel, so a measurement is of the real layout. */
+  settlePlaces(): void;
+  reorder(rows: Row[], from: number, to: number): Row[];
+  /** Writes the dropped order; the row is already in its place, so nothing slides. */
+  commit(next: Row[]): void;
+}
 
 /**
- * Dragging one row of a list over its neighbours, as a live order.
+ * Pointer reordering of a vertical list.
  *
- * The gesture is pointer-based rather than HTML5 drag-and-drop, because a touch screen has no
- * drag events and the same handler has to work with a finger. The order only lives here while the
- * drag is in progress; whoever owns the list decides when to commit it (see ``ChannelDetail``,
- * which saves the order to the server).
+ * Three things move, and the row under the pointer is only one of them:
  *
- * The list re-renders in the live order as the pointer crosses each row, so a drag is visible
- * while it happens rather than only once the pointer is released. ``ordered`` is what a caller
- * renders; ``order`` is the ids alone.
+ * - the held row is lifted out of the flow and offset to follow the pointer exactly, so it stays
+ *   under the finger however far it travels;
+ * - the rows it passes reorder as it goes and slide aside (`flip.ts`), so the order on screen is
+ *   always the order a drop would write;
+ * - the place it would land in is outlined the whole time, because a held row sitting under the
+ *   pointer says where it *is*, not where it is going.
  *
- * A drag that never left its row, or that ended where it began, is not a change: the caller gets
- * ``null`` from ``end`` and nothing is written.
+ * A press that never travels is not a drag: below `DRAG_THRESHOLD_PX` nothing is lifted, so a click
+ * on the handle (or a tap) still behaves like a click.
  */
-export function useReorder<T extends { id: string }>(items: Ref<T[]>) {
-  /** The order as it stands, ids only — what the caller commits. */
-  const order = ref<string[]>([]);
-  const dragging = ref<string | null>(null);
-  let pointerId: number | null = null;
-  let element: HTMLElement | null = null;
+export function useReorder<Row extends { id: string }>(options: ReorderOptions<Row>) {
+  const draggingId = ref<string | null>(null);
+  /** Where the held row would land if it were dropped now. */
+  const dropSlot = ref<SlotBox | null>(null);
+  /** A just-dropped row, for as long as it is still travelling to its place. */
+  const settlingId = ref<string | null>(null);
 
-  /**
-   * The items in the live order: the caller's list while nothing is dragged, and the dragged
-   * arrangement while one is. An item the live order does not know (added mid-drag) keeps its
-   * place at the end rather than disappearing.
-   */
-  const ordered = computed<T[]>(() => {
-    if (!order.value.length) return items.value;
-    const byId = new Map(items.value.map((item) => [item.id, item]));
-    const live = order.value.flatMap((id) => (byId.has(id) ? [byId.get(id) as T] : []));
-    return [...live, ...items.value.filter((item) => !order.value.includes(item.id))];
-  });
+  let drag: {
+    pointerId: number;
+    startX: number;
+    startY: number;
+    /** Where the row sat when the press began, so a failed write can undo it. */
+    original: Row[];
+    /** The rows' places, measured once at the press: which row occupies a slot changes, the slots do not. */
+    slots: SlotBox[];
+    /** Where the list sat at the press, so a scroll under the pointer moves the slots without the held row. */
+    baseY: number;
+    startIndex: number;
+    index: number;
+    active: boolean;
+    element: HTMLElement | null;
+  } | null = null;
 
-  /** Begin a drag from one row's handle. */
+  let settleTimer: number | null = null;
+
   function start(id: string, event: PointerEvent): void {
-    const handle = event.currentTarget as HTMLElement | null;
-    element = handle?.closest<HTMLElement>('[data-reorder-item]') ?? null;
-    if (!element) return;
-    order.value = items.value.map((item) => item.id);
-    dragging.value = id;
-    pointerId = event.pointerId;
-    // The text under a dragged row must not turn into a selection as the pointer moves.
-    document.body.classList.add('reordering');
-    // Captured on the handle so a fast drag that leaves the list still reports where it is.
-    handle?.setPointerCapture?.(event.pointerId);
-    document.addEventListener('pointermove', move);
-    document.addEventListener('pointerup', end);
-    document.addEventListener('pointercancel', cancel);
+    if (event.button !== 0 || drag !== null) return;
+    const index = options.rows.value.findIndex((row) => row.id === id);
+    if (index === -1) return;
+    // Nothing to measure against means nothing to drag: leave the press to the page rather than
+    // swallowing it and leaving a half-started gesture behind.
+    if (!options.list.value) return;
+    event.preventDefault();
+    // Anything still travelling from an earlier change would measure as being between rows.
+    clearSettleTimer();
+    options.settlePlaces();
+    const base = options.list.value?.getBoundingClientRect();
+    drag = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      original: options.rows.value,
+      slots: measureSlots(),
+      baseY: base?.top ?? 0,
+      startIndex: index,
+      index,
+      active: false,
+      element: null,
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', cancel);
+  }
+
+  /** Each row's place, relative to the list so the list may scroll under it. */
+  function measureSlots(): SlotBox[] {
+    const list = options.list.value;
+    if (!list) return [];
+    const base = list.getBoundingClientRect();
+    return options.flipTargets().map((row) => {
+      const box = row.getBoundingClientRect();
+      return { x: box.left - base.left, y: box.top - base.top, width: box.width, height: box.height };
+    });
+  }
+
+  function move(event: PointerEvent): void {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    if (!drag.active) {
+      if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < DRAG_THRESHOLD_PX) return;
+      drag.active = true;
+      const held = options.rows.value[drag.index];
+      draggingId.value = held?.id ?? null;
+      drag.element = held ? options.rowElement(held.id) : null;
+      // The held row is positioned by the pointer, so it must not ease towards anything of its own.
+      if (drag.element) drag.element.style.transition = 'none';
+      dropSlot.value = drag.slots[drag.index] ?? null;
+      document.body.classList.add('reordering');
+      // The press that crossed the threshold is already a movement: the row follows it now, so the
+      // first pixels of travel are not spent before the lift shows.
+      followPointer(event.clientY);
+    }
+
+    const target = slotUnderPointer(event.clientY);
+    if (target === null || target === drag.index) {
+      followPointer(event.clientY);
+      return;
+    }
+
+    const before = captureLayout(options.flipTargets());
+    // The held row's place is the pointer's to decide, so it is left out of the slide rather than
+    // animated into a slot it is not visually in.
+    const carried = drag.element;
+    options.rows.value = options.reorder(options.rows.value, drag.index, target);
+    drag.index = target;
+    dropSlot.value = drag.slots[target] ?? null;
+    const { clientY } = event;
+    // The held row's offset is measured from its slot, which the reorder is about to change, so it
+    // is re-applied with the same update rather than a frame earlier — which would show it in the
+    // slot it is leaving.
+    void nextTick(() => {
+      playFlip(before, options.flipTargets(), { skip: carried });
+      followPointer(clientY);
+    });
   }
 
   /**
-   * Move the dragged row to whichever row the pointer is over.
+   * Put the held row back under the pointer.
    *
-   * Rows are compared by their midpoints rather than by hit-testing, so a pointer in the gap
-   * between two rows still lands on the nearer one instead of doing nothing.
+   * The offset is the pointer's own travel, less two movements the row has already been given:
+   * however far the slot it now occupies is from the one it was picked up in, and however far the
+   * list has scrolled under it.
    */
-  function move(event: PointerEvent): void {
-    if (dragging.value === null || (pointerId !== null && event.pointerId !== pointerId)) return;
-    const rows = [...document.querySelectorAll<HTMLElement>('[data-reorder-item]')];
-    const target = rows.find((row) => {
-      const box = row.getBoundingClientRect();
-      return event.clientY >= box.top && event.clientY <= box.bottom;
-    });
-    const targetId = target?.dataset.reorderItem;
-    if (!targetId || targetId === dragging.value) return;
-    const next = [...order.value];
-    const from = next.indexOf(dragging.value);
-    const to = next.indexOf(targetId);
-    if (from < 0 || to < 0) return;
-    next.splice(to, 0, ...next.splice(from, 1));
-    order.value = next;
+  function followPointer(y: number): void {
+    if (!drag?.element) return;
+    const origin = drag.slots[drag.startIndex];
+    const here = drag.slots[drag.index];
+    if (!origin || !here) return;
+    const base = options.list.value?.getBoundingClientRect();
+    const drift = (base?.top ?? drag.baseY) - drag.baseY;
+    drag.element.style.transform = `translateY(${y - drag.startY - (here.y - origin.y) - drift}px)`;
   }
 
-  /** Finish the drag; the new order when it actually moved, else null. */
-  function end(): string[] | null {
-    // Read the result before cleanup clears it: a drag that ended where it began is not a change.
-    const next = [...order.value];
-    const moved = next.length > 0 && next.join() !== items.value.map((item) => item.id).join();
-    cleanup();
-    return moved ? next : null;
+  /** The slot whose centre is nearest the pointer. */
+  function slotUnderPointer(y: number): number | null {
+    const list = options.list.value;
+    if (!drag || !list) return null;
+    const base = list.getBoundingClientRect();
+    let nearest: number | null = null;
+    let nearestDistance = Number.POSITIVE_INFINITY;
+    drag.slots.forEach((slot, index) => {
+      const distance = Math.abs(y - (base.top + slot.y + slot.height / 2));
+      if (distance < nearestDistance) {
+        nearestDistance = distance;
+        nearest = index;
+      }
+    });
+    return nearest;
+  }
+
+  function end(event: PointerEvent): void {
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    const { active, original, index, element } = drag;
+    const heldId = draggingId.value;
+    drag = null;
+    dropSlot.value = null;
+    draggingId.value = null;
+    stopListeners();
+    if (!active) return;
+    dropIntoPlace(element, heldId);
+    const dropped = options.rows.value;
+    const from = original.findIndex((row) => row.id === dropped[index]?.id);
+    if (from === index) return;
+    // Restore the order the press began in, so a rejected write has something truthful to fall back
+    // to; the same tick then commits the dropped order. It commits without sliding: the row is
+    // already in its place and is being let go of there, not sent somewhere new.
+    options.rows.value = original;
+    options.commit(dropped);
   }
 
   function cancel(): void {
-    cleanup();
-  }
-
-  function cleanup(): void {
-    document.removeEventListener('pointermove', move);
-    document.removeEventListener('pointerup', end);
-    document.removeEventListener('pointercancel', cancel);
+    if (!drag) return;
+    const { element, original } = drag;
+    drag = null;
+    dropSlot.value = null;
+    draggingId.value = null;
+    stopListeners();
+    // Put the row back where it started rather than leaving the list in the drag's order.
+    options.rows.value = original;
+    if (element) {
+      settle(element);
+      element.style.transition = '';
+      element.style.transform = '';
+    }
     document.body.classList.remove('reordering');
-    dragging.value = null;
-    pointerId = null;
-    element = null;
-    order.value = [];
   }
 
-  return { start, move, end, cancel, dragging, order, ordered };
+  /**
+   * Let the held row settle into the place it was let go over. The pointer carried it by `transform`,
+   * so that is what it travels home on. It stays raised for the whole of that travel: it is still
+   * crossing the rows it was dragged over, and dropping it into the stack the instant the pointer
+   * lifts would show it passing under them on the way home.
+   */
+  function dropIntoPlace(element: HTMLElement | null, heldId: string | null): void {
+    document.body.classList.remove('reordering');
+    if (!element) return;
+    settle(element);
+    if (prefersReducedMotion()) {
+      element.style.transition = '';
+      element.style.transform = '';
+      return;
+    }
+    settlingId.value = heldId;
+    element.style.transition = 'transform var(--md-sys-motion-duration-medium2) var(--md-sys-motion-easing-emphasized)';
+    element.style.transform = '';
+    settleTimer = window.setTimeout(() => {
+      settleTimer = null;
+      settlingId.value = null;
+      element.style.transition = '';
+    }, milliseconds(getComputedStyle(document.documentElement).getPropertyValue('--md-sys-motion-duration-medium2')) || 300);
+  }
+
+  function clearSettleTimer(): void {
+    if (settleTimer === null) return;
+    window.clearTimeout(settleTimer);
+    settleTimer = null;
+    settlingId.value = null;
+  }
+
+  function stopListeners(): void {
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', end);
+    window.removeEventListener('pointercancel', cancel);
+  }
+
+  onBeforeUnmount(() => {
+    stopListeners();
+    clearSettleTimer();
+    document.body.classList.remove('reordering');
+  });
+
+  return { start, draggingId, dropSlot, settlingId };
 }

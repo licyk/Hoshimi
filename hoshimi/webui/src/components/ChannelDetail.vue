@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useUpdateSettings } from '@/api/queries/app';
 import { useClaimCredits, useDeleteAccount, useRefreshBalances, useRefreshNow, useReorderAccounts, type BalanceReport } from '@/api/queries/channels';
@@ -11,6 +11,7 @@ import LoginDialog from '@/components/LoginDialog.vue';
 import NetworkSettings from '@/components/NetworkSettings.vue';
 import { compact, percent, ratio, relative, when } from '@/format';
 import { useI18n } from '@/i18n';
+import { liftLeaving, settle } from '@/ui/flip';
 import {
   AppButton,
   AppIcon,
@@ -97,25 +98,53 @@ const accounts = computed(() =>
 );
 
 /**
- * Drag to reorder. The list is the file's order, so the drag saves it: that order decides which
- * account is asked first, and a turn still takes turns across the rest (see the server's pool).
+ * Drag to reorder, as the reference implementation in Hanafubuki's quick paths does it: the held
+ * row is lifted out of the flow and follows the pointer, the rows it passes slide aside (FLIP), and
+ * the place it would land in is outlined until it is dropped.
+ *
+ * The list is the file's order, so the drop saves it: that order decides which account is asked
+ * first, and a turn still takes turns across the rest (see the server's pool).
  */
-const drag = useReorder(computed(() => accounts.value));
-// Rendered in the live drag order, so a row moves under the pointer instead of after release.
-const shownAccounts = computed(() => drag.ordered.value);
-function onDragStart(id: string, event: PointerEvent) {
-  if (shownAccounts.value.length < 2) return;
-  event.preventDefault();
-  drag.start(id, event);
+const accountsList = ref<HTMLElement | null>(null);
+/**
+ * The list element the drag measures against.
+ *
+ * A template `ref` on a component hands back the component instance, not its root element, and the
+ * drag needs the element: `querySelectorAll` on an instance is `undefined`, which threw inside the
+ * press handler and left the gesture half-started — the press was swallowed, nothing was lifted.
+ * So the ref is bound through a function that unwraps `$el`.
+ */
+function bindAccountsList(element: unknown): void {
+  const root = (element as { $el?: unknown } | null)?.$el;
+  accountsList.value = (root instanceof HTMLElement ? root : element instanceof HTMLElement ? element : null);
 }
-function onDragEnd() {
-  const order = drag.end();
-  if (!order) return;
-  reorder.mutate(
-    { provider: c.value.id, accounts: order },
-    { onSuccess: () => snackbar.show(t('channels.orderSaved')), onError: (e) => snackbar.error((e as Error).message) },
-  );
-}
+// The order the drag writes into while it runs; the server's order is what it starts from.
+const accountRows = ref<typeof accounts.value>([]);
+watch(accounts, (rows) => (accountRows.value = rows), { immediate: true });
+
+const flipTargets = () => [...(accountsList.value?.querySelectorAll<HTMLElement>('[data-flip]:not([data-lifted])') ?? [])];
+const rowElement = (id: string) => accountsList.value?.querySelector<HTMLElement>(`[data-flip="account-${id}"]`) ?? null;
+const settlePlaces = () => flipTargets().forEach(settle);
+const moveRow = (rows: typeof accountRows.value, from: number, to: number) => {
+  const next = [...rows];
+  const [moved] = next.splice(from, 1);
+  if (moved) next.splice(to, 0, moved);
+  return next;
+};
+
+const drag = useReorder({
+  list: accountsList,
+  rows: accountRows,
+  flipTargets,
+  rowElement,
+  settlePlaces,
+  reorder: moveRow,
+  commit: (next) =>
+    reorder.mutate(
+      { provider: c.value.id, accounts: next.map((row) => row.id) },
+      { onSuccess: () => snackbar.show(t('channels.orderSaved')), onError: (e) => snackbar.error((e as Error).message) },
+    ),
+});
 const accountMenu = (account: ChannelAccount): MenuItem[] => [
   ...(account.edit_mode === 'config' ? [{ id: 'edit', label: t('channels.editAccount'), icon: icons.Pencil }] : []),
   // Older OAuth providers sometimes stored only an API key, indistinguishable
@@ -245,23 +274,45 @@ const today = computed(() => c.value.usage_today);
     <PageSection :title="t('channels.accounts')" :subtitle="t('channels.accountCount', { n: c.accounts.length })" :icon="icons.Users">
       <EmptyState v-if="!accounts.length" :icon="icons.KeyRound" :title="t('channels.noAccounts')" :text="c.keyless ? t('channels.keylessHint') : c.loginable ? t('channels.signInHint') : t('channels.addHint')" />
       <ScrollArea v-else :label="t('channels.accounts')" max-height="min(var(--app-height-list), 420px)">
-        <TransitionGroup :name="TRANSITIONS.list" tag="ul" class="accounts" v-bind="keepLeavingInPlace">
+        <TransitionGroup
+          :ref="bindAccountsList"
+          :name="TRANSITIONS.list"
+          tag="ul"
+          class="accounts"
+          move-class="accounts-moved"
+          @before-leave="liftLeaving"
+          v-bind="keepLeavingInPlace"
+        >
+          <!--
+            Where the held row would land. It is drawn behind the list rather than by moving a row
+            aside, because the place it marks is the one the held row has already been given — the
+            row is simply out under the pointer instead of sitting in it.
+          -->
           <li
-            v-for="a in shownAccounts"
+            v-if="drag.dropSlot.value"
+            key="drop-slot"
+            class="drop-slot"
+            aria-hidden="true"
+            :style="{
+              width: `${drag.dropSlot.value.width}px`,
+              height: `${drag.dropSlot.value.height}px`,
+              transform: `translate(${drag.dropSlot.value.x}px, ${drag.dropSlot.value.y}px)`,
+            }"
+          />
+          <li
+            v-for="a in accountRows"
             :key="a.id"
             class="account"
-            :class="{ dragging: drag.dragging.value === a.id }"
-            :data-reorder-item="a.id"
+            :class="{ dragging: drag.draggingId.value === a.id, settling: drag.settlingId.value === a.id }"
+            :data-flip="`account-${a.id}`"
           >
             <button
               type="button"
               class="grip"
               :aria-label="t('channels.reorderAccount', { id: a.id })"
               :title="t('channels.reorderHint')"
-              :disabled="shownAccounts.length < 2"
-              @pointerdown="onDragStart(a.id, $event)"
-              @pointerup="onDragEnd"
-              @pointercancel="drag.cancel"
+              :disabled="accountRows.length < 2"
+              @pointerdown="drag.start(a.id, $event)"
             >
               <AppIcon :icon="icons.GripVertical" :size="18" />
             </button>
@@ -376,11 +427,19 @@ const today = computed(() => c.value.usage_today);
 .banner-icon { flex: none; margin-top: 2px; }
 .banner ul { display: flex; flex-direction: column; gap: var(--app-space-1); margin: 0; padding: 0; list-style: none; }
 .accounts { position: relative; display: flex; flex-direction: column; gap: var(--app-space-1); margin: 0; padding: 0; list-style: none; }
+.accounts-moved { transition: none; }
+.drop-slot {
+  position: absolute; top: 0; left: 0; z-index: 0; pointer-events: none;
+  border: 1px dashed var(--md-sys-color-primary); border-radius: var(--md-sys-shape-corner-medium);
+  background: var(--md-sys-color-primary-container);
+}
 .account {
   display: flex; align-items: center; gap: var(--app-space-3); min-height: 64px; padding: var(--app-space-2) var(--app-space-2) var(--app-space-2) var(--app-space-4);
   border-radius: var(--md-sys-shape-corner-medium); background: var(--md-sys-color-surface-container);
 }
-.account.dragging { position: relative; z-index: 1; background: var(--md-sys-color-surface-container-high); box-shadow: var(--md-sys-elevation-level2, 0 2px 6px rgb(0 0 0 / 0.2)); }
+.account.dragging { z-index: 2; background: var(--md-sys-color-surface-container-high); box-shadow: var(--md-sys-elevation-level2, 0 2px 6px rgb(0 0 0 / 0.2)); }
+/* Still above the rows it is crossing, but already letting go of the lift. */
+.account.settling { z-index: 2; }
 .grip {
   display: grid; place-items: center; flex: none; width: 28px; height: 40px; margin-inline-start: calc(var(--app-space-2) * -1);
   border: none; border-radius: var(--md-sys-shape-corner-small); background: transparent; color: var(--md-sys-color-on-surface-variant);
