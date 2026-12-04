@@ -71,6 +71,8 @@ class Services:
             self.refresher.stop()
         if self.credits is not None:
             self.credits.stop()
+            if hasattr(self.credits, "stop_balances"):
+                self.credits.stop_balances()
         if self.login is not None:
             self.login.close()
         if self.updates is not None:

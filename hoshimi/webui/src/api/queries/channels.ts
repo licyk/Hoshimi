@@ -22,8 +22,32 @@ export const useChannels = () =>
     refetchInterval: (query) => (query.state.data?.auto_refresh ? 30_000 : false),
   });
 
-/** Remaining balance (or quota window) per account; a lane without an endpoint is skipped. */
-export const useBalances = () => useQuery({ queryKey: keys.balances, queryFn: () => unwrap(api.GET('/api/v1/credits')) });
+/**
+ * Remaining balance (or quota window) per account; a lane without an endpoint is skipped.
+ *
+ * The server keeps this warm on its own timer and answers from that snapshot, so refetching costs
+ * this gateway nothing upstream — which is what lets the page keep it current on a timer of its own
+ * and stay honest about a number that went stale while nothing was watching.
+ */
+export const useBalances = () =>
+  useQuery({
+    queryKey: keys.balances,
+    queryFn: () => unwrap(api.GET('/api/v1/credits')),
+    // A reading past the server's own five-minute window is re-read rather than trusted.
+    refetchInterval: (query) => (query.state.data?.balances_stale ? 60_000 : 300_000),
+  });
+
+/** Ask the stations what each account still has, now; one lane, or every lane. */
+export function useRefreshBalances() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (provider: string | null) => unwrap(api.POST('/api/v1/credits/refresh', { body: provider ? { provider } : {} })),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: keys.balances });
+      qc.invalidateQueries({ queryKey: keys.channels });
+    },
+  });
+}
 
 /** Per-account token state: which lane has run out of renewal and needs a human. */
 export const useRefreshStatus = () =>

@@ -64,6 +64,10 @@ def create_app(
             services.refresher.start()
         if services.credits is not None and services.settings.auto_checkin:
             services.credits.start()
+        # Balances refresh on their own timer too: an idle channel page should
+        # show what each account still has, not what it had when it was opened.
+        if services.credits is not None and hasattr(services.credits, "start_balances"):
+            services.credits.start_balances()
         # Temporary Playground conversations end with the process that held them.
         services.conversations.tidy()
         # Asks PyPI on its own thread; startup never waits on the answer.

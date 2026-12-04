@@ -277,6 +277,10 @@
 
 /* Reduced motion: every transition becomes a short fade, and there is no ripple. The rules apply
    for the system setting and for the in-app choice (data-motion="reduced" on the root). */
+
+/* A row being dragged must not select the text it passes over. Set for the length of the gesture
+   by useReorder, and cleared when it ends, so nothing else on the page loses selection. */
+body.reordering { user-select: none; cursor: grabbing; }
 @media (prefers-reduced-motion: reduce) {
   [class*='-enter-active'],
   [class*='-leave-active'],

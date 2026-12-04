@@ -1,4 +1,4 @@
-import { ref, type Ref } from 'vue';
+import { computed, ref, type Ref } from 'vue';
 
 /**
  * Dragging one row of a list over its neighbours, as a live order.
@@ -7,6 +7,10 @@ import { ref, type Ref } from 'vue';
  * drag events and the same handler has to work with a finger. The order only lives here while the
  * drag is in progress; whoever owns the list decides when to commit it (see ``ChannelDetail``,
  * which saves the order to the server).
+ *
+ * The list re-renders in the live order as the pointer crosses each row, so a drag is visible
+ * while it happens rather than only once the pointer is released. ``ordered`` is what a caller
+ * renders; ``order`` is the ids alone.
  *
  * A drag that never left its row, or that ended where it began, is not a change: the caller gets
  * ``null`` from ``end`` and nothing is written.
@@ -18,7 +22,17 @@ export function useReorder<T extends { id: string }>(items: Ref<T[]>) {
   let pointerId: number | null = null;
   let element: HTMLElement | null = null;
 
-  const ids = () => (order.value.length ? order.value : items.value.map((item) => item.id));
+  /**
+   * The items in the live order: the caller's list while nothing is dragged, and the dragged
+   * arrangement while one is. An item the live order does not know (added mid-drag) keeps its
+   * place at the end rather than disappearing.
+   */
+  const ordered = computed<T[]>(() => {
+    if (!order.value.length) return items.value;
+    const byId = new Map(items.value.map((item) => [item.id, item]));
+    const live = order.value.flatMap((id) => (byId.has(id) ? [byId.get(id) as T] : []));
+    return [...live, ...items.value.filter((item) => !order.value.includes(item.id))];
+  });
 
   /** Begin a drag from one row's handle. */
   function start(id: string, event: PointerEvent): void {
@@ -28,6 +42,8 @@ export function useReorder<T extends { id: string }>(items: Ref<T[]>) {
     order.value = items.value.map((item) => item.id);
     dragging.value = id;
     pointerId = event.pointerId;
+    // The text under a dragged row must not turn into a selection as the pointer moves.
+    document.body.classList.add('reordering');
     // Captured on the handle so a fast drag that leaves the list still reports where it is.
     handle?.setPointerCapture?.(event.pointerId);
     document.addEventListener('pointermove', move);
@@ -75,11 +91,12 @@ export function useReorder<T extends { id: string }>(items: Ref<T[]>) {
     document.removeEventListener('pointermove', move);
     document.removeEventListener('pointerup', end);
     document.removeEventListener('pointercancel', cancel);
+    document.body.classList.remove('reordering');
     dragging.value = null;
     pointerId = null;
     element = null;
     order.value = [];
   }
 
-  return { start, move, end, cancel, dragging, order };
+  return { start, move, end, cancel, dragging, order, ordered };
 }

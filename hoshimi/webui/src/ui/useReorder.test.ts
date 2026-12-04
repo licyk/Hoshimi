@@ -37,6 +37,37 @@ describe('dragging a row', () => {
     expect(drag.dragging.value).toBeNull();
   });
 
+  it('re-orders the rendered list while the pointer is still down', () => {
+    // The point of the gesture: the row moves under the pointer, not after release.
+    const root = list(['a', 'b', 'c']);
+    const items = ref([{ id: 'a' }, { id: 'b' }, { id: 'c' }]);
+    const drag = useReorder(items);
+    const handle = root.querySelector<HTMLElement>('[data-reorder-item="a"] button')!;
+
+    expect(drag.ordered.value.map((item) => item.id)).toEqual(['a', 'b', 'c']);
+    drag.start('a', { currentTarget: handle, pointerId: 1 } as unknown as PointerEvent);
+    drag.move(at(100));
+
+    expect(drag.ordered.value.map((item) => item.id)).toEqual(['b', 'c', 'a']);
+    // Still down: nothing has been committed yet.
+    expect(drag.dragging.value).toBe('a');
+    drag.end();
+  });
+
+  it('gives the caller list straight back once the drag ends', () => {
+    const root = list(['a', 'b']);
+    const items = ref([{ id: 'a' }, { id: 'b' }]);
+    const drag = useReorder(items);
+    const handle = root.querySelector<HTMLElement>('[data-reorder-item="a"] button')!;
+
+    drag.start('a', { currentTarget: handle, pointerId: 1 } as unknown as PointerEvent);
+    drag.move(at(60));
+    drag.cancel();
+
+    expect(drag.ordered.value.map((item) => item.id)).toEqual(['a', 'b']);
+    expect(drag.dragging.value).toBeNull();
+  });
+
   it('reports nothing when the row came back where it started', () => {
     const root = list(['a', 'b']);
     const items = ref([{ id: 'a' }, { id: 'b' }]);

@@ -60,6 +60,22 @@ MESSAGE_LIMIT = 300
 CHECKIN_INTERVAL_SECONDS = 24 * 60 * 60
 """One sweep a day is enough; the window is a calendar day, not a rolling 24h."""
 
+BALANCE_INTERVAL_SECONDS = 30 * 60
+"""How often the balance timer re-reads what each account still has.
+
+A balance query is a round trip to the station per account, and stations
+throttle exactly that. Half an hour is fast enough to notice an account
+running dry and slow enough that an idle gateway costs a handful of requests
+an hour.
+"""
+
+BALANCE_STALE_AFTER_SECONDS = 5 * 60
+"""A reading older than this is shown as stale rather than as current.
+
+The same window the passive quota store uses: a number an operator cannot
+trust to still be true is worth showing only when it says so.
+"""
+
 FIRST_CHECKIN_DELAY_SECONDS = 30
 """A fresh boot should not stampede every station at once."""
 
@@ -207,6 +223,14 @@ class CreditsService:
     store: CheckinStore
     _stop: threading.Event = field(default_factory=threading.Event, repr=False)
     _thread: threading.Thread | None = field(default=None, repr=False)
+    # The last balance round, and when it ran. A page that opens must not cost
+    # every station a round trip, so the timer keeps this warm and the API
+    # serves it; a caller that wants it *now* asks for a round explicitly.
+    _balances: dict[tuple[str, str], BalanceOutcome] = field(default_factory=dict, repr=False)
+    _balances_at: float = field(default=0.0, repr=False)
+    _balance_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    _balance_stop: threading.Event = field(default_factory=threading.Event, repr=False)
+    _balance_thread: threading.Thread | None = field(default=None, repr=False)
 
     # -- read-only -------------------------------------------------------- #
     def balance(self, provider_id: str | None = None) -> list[BalanceOutcome]:
@@ -222,6 +246,65 @@ class CreditsService:
                 if outcome is not None:
                     out.append(outcome)
         return out
+
+    # -- the balance snapshot ---------------------------------------------- #
+    def balance_snapshot(self, provider_id: str | None = None) -> tuple[list[BalanceOutcome], float]:
+        """The balances read last, and when — without asking any station.
+
+        This is what a page open reads. ``0.0`` means nothing has been read
+        yet, which the API reports as a stale, empty snapshot rather than as
+        "this account has nothing left".
+        """
+        with self._balance_lock:
+            rows = [row for (pid, _account), row in self._balances.items() if provider_id is None or pid == provider_id]
+            return rows, self._balances_at
+
+    def refresh_balances(self, provider_id: str | None = None) -> tuple[list[BalanceOutcome], float]:
+        """Ask the stations now, and remember what they said.
+
+        ``provider_id`` narrows the round to one lane, so the refresh button on
+        a channel page does not spend every other station's quota. A narrowed
+        round replaces only that lane's rows: the others keep the reading they
+        already had, and the timestamp is the moment the newest round ran.
+        """
+        rows = self.balance(provider_id)
+        moment = time.time()
+        with self._balance_lock:
+            if provider_id is None:
+                self._balances = {(row.provider, row.account): row for row in rows}
+            else:
+                for key in [key for key in self._balances if key[0] == provider_id]:
+                    del self._balances[key]
+                for row in rows:
+                    self._balances[(row.provider, row.account)] = row
+            self._balances_at = moment
+            return [row for (pid, _account), row in self._balances.items() if provider_id is None or pid == provider_id], self._balances_at
+
+    def start_balances(self) -> None:
+        """Re-read every balance on a timer, so an idle page shows a current number."""
+        if self._balance_thread is not None:
+            return
+        self._balance_stop.clear()
+        self._balance_thread = threading.Thread(target=self._balance_loop, name="hoshimi-balance", daemon=True)
+        self._balance_thread.start()
+        logger.info("balance refresh started (every %ds)", BALANCE_INTERVAL_SECONDS)
+
+    def stop_balances(self) -> None:
+        self._balance_stop.set()
+        thread, self._balance_thread = self._balance_thread, None
+        if thread is not None:
+            thread.join(timeout=5)
+
+    def _balance_loop(self) -> None:
+        if self._balance_stop.wait(FIRST_CHECKIN_DELAY_SECONDS):
+            return
+        while not self._balance_stop.is_set():
+            try:
+                self.refresh_balances()
+            except Exception:
+                logger.exception("balance refresh round failed")
+            if self._balance_stop.wait(BALANCE_INTERVAL_SECONDS):
+                return
 
     # -- the claim round --------------------------------------------------- #
     def claim(self, provider_id: str | None = None) -> list[ClaimOutcome]:

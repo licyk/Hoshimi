@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from datetime import datetime
 from typing import Annotated, Any
 
@@ -9,6 +10,7 @@ from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
 from hoshimi.api.deps import ServicesDep
+from hoshimi.core.credits import BALANCE_STALE_AFTER_SECONDS
 from hoshimi.core.quota import QUOTA
 from hoshimi.core.record import Record
 
@@ -77,6 +79,11 @@ class CooledAccount(Record):
 class BalanceReport(Record):
     rows: list[BalanceRow] = Field(default_factory=list)
     checkin: CheckinState = Field(default_factory=CheckinState)
+    # When the balances were last read, and whether that is old enough to say
+    # so. A page open reads the timer's snapshot, so the number it shows has a
+    # time beside it instead of looking freshly measured.
+    balances_at: float = 0.0
+    balances_stale: bool = True
     # Quota read off the responses the gateway was sending anyway — no extra
     # round trip, and available even on a station with no balance endpoint.
     passive: list[PassiveQuota] = Field(default_factory=list)
@@ -151,9 +158,27 @@ class ClaimReport(Record):
     rows: list[ClaimRow] = Field(default_factory=list)
 
 
+class BalanceRequest(BaseModel):
+    """An on-demand balance round: nothing means "every provider"."""
+
+    provider: str | None = None
+
+
+class BalanceRefreshReport(Record):
+    """What one balance round read, and when."""
+
+    rows: list[BalanceRow] = Field(default_factory=list)
+    at: float = 0.0
+
+
 @router.get("/credits", operation_id="get_credits")
 def get_credits(services: ServicesDep, provider: str | None = None) -> BalanceReport:
-    """Read-only balance for every account that can answer."""
+    """The balances read last, for every account that can answer.
+
+    Read-only and local on purpose: a page that opens on every visit must not
+    cost every station a round trip. The timer keeps this warm, and
+    ``POST /credits/refresh`` is how a caller asks the stations again.
+    """
     # The switch is settings, not the credits service, so it travels even on an install
     # with no check-in thread at all.
     report = BalanceReport(checkin=CheckinState(auto_checkin=services.settings.auto_checkin))
@@ -167,10 +192,18 @@ def get_credits(services: ServicesDep, provider: str | None = None) -> BalanceRe
     if services.credits is None:
         return report
     doc = services.credits.store.doc
+    # An embedder (or a test) may supply a credits service without the timer;
+    # it then answers from the stations directly, as this route always did.
+    if hasattr(services.credits, "balance_snapshot"):
+        balances, at = services.credits.balance_snapshot(provider)
+    else:
+        balances, at = services.credits.balance(provider), time.time()
     report.rows = [
         BalanceRow(provider=row.provider, account=row.account, available=row.available, unit=row.unit, message=row.message)
-        for row in services.credits.balance(provider)
+        for row in balances
     ]
+    report.balances_at = at
+    report.balances_stale = at <= 0.0 or time.time() - at > BALANCE_STALE_AFTER_SECONDS
     report.checkin = CheckinState(
         last_date=doc.last_date,
         last_result=doc.last_result,
@@ -178,6 +211,27 @@ def get_credits(services: ServicesDep, provider: str | None = None) -> BalanceRe
         auto_checkin=services.settings.auto_checkin,
     )
     return report
+
+
+@router.post("/credits/refresh", operation_id="refresh_credits")
+def refresh_credits(services: ServicesDep, body: BalanceRequest | None = None) -> BalanceRefreshReport:
+    """Ask the stations what each account still has, now.
+
+    Serial, like every other round here: stations throttle a parallel burst far
+    harder than a slow, honest sweep. A station with no balance endpoint is
+    simply not asked, and keeps whatever row it had.
+    """
+    if services.credits is None:
+        return BalanceRefreshReport()
+    request = body or BalanceRequest()
+    if hasattr(services.credits, "refresh_balances"):
+        rows, at = services.credits.refresh_balances(request.provider)
+    else:
+        rows, at = services.credits.balance(request.provider), time.time()
+    return BalanceRefreshReport(
+        rows=[BalanceRow(provider=row.provider, account=row.account, available=row.available, unit=row.unit, message=row.message) for row in rows],
+        at=at,
+    )
 
 
 @router.get("/credits/checkins", operation_id="list_checkins")

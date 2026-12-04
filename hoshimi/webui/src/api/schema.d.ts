@@ -121,7 +121,11 @@ export interface paths {
         };
         /**
          * Get Credits
-         * @description Read-only balance for every account that can answer.
+         * @description The balances read last, for every account that can answer.
+         *
+         *     Read-only and local on purpose: a page that opens on every visit must not
+         *     cost every station a round trip. The timer keeps this warm, and
+         *     ``POST /credits/refresh`` is how a caller asks the stations again.
          */
         get: operations["get_credits"];
         put?: never;
@@ -166,6 +170,30 @@ export interface paths {
          * @description Renew today's free credits (stations answer "already" on a second try).
          */
         post: operations["claim_credits"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/credits/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh Credits
+         * @description Ask the stations what each account still has, now.
+         *
+         *     Serial, like every other round here: stations throttle a parallel burst far
+         *     harder than a slow, honest sweep. A station with no balance endpoint is
+         *     simply not asked, and keeps whatever row it had.
+         */
+        post: operations["refresh_credits"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1408,8 +1436,31 @@ export interface components {
             /** Width */
             width: number | null;
         };
+        /**
+         * BalanceRefreshReport
+         * @description What one balance round read, and when.
+         */
+        BalanceRefreshReport: {
+            /**
+             * At
+             * @default 0
+             */
+            at: number;
+            /** Rows */
+            rows: components["schemas"]["BalanceRow"][];
+        };
         /** BalanceReport */
         BalanceReport: {
+            /**
+             * Balances At
+             * @default 0
+             */
+            balances_at: number;
+            /**
+             * Balances Stale
+             * @default true
+             */
+            balances_stale: boolean;
             checkin: components["schemas"]["CheckinState"];
             /** Cooled */
             cooled: components["schemas"]["CooledAccount"][];
@@ -1417,6 +1468,14 @@ export interface components {
             passive: components["schemas"]["PassiveQuota"][];
             /** Rows */
             rows: components["schemas"]["BalanceRow"][];
+        };
+        /**
+         * BalanceRequest
+         * @description An on-demand balance round: nothing means "every provider".
+         */
+        BalanceRequest: {
+            /** Provider */
+            provider?: string | null;
         };
         /** BalanceRow */
         BalanceRow: {
@@ -3727,6 +3786,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ClaimReport"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refresh_credits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["BalanceRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BalanceRefreshReport"];
                 };
             };
             /** @description Validation Error */

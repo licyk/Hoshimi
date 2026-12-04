@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { useUpdateSettings } from '@/api/queries/app';
-import { useClaimCredits, useDeleteAccount, useRefreshNow, useReorderAccounts, type BalanceReport } from '@/api/queries/channels';
+import { useClaimCredits, useDeleteAccount, useRefreshBalances, useRefreshNow, useReorderAccounts, type BalanceReport } from '@/api/queries/channels';
 import type { ChannelAccount, ChannelView } from '@/api/types';
 import AddAccountDialog from '@/components/AddAccountDialog.vue';
 import EditAccountDialog from '@/components/EditAccountDialog.vue';
@@ -49,6 +49,7 @@ const snackbar = useSnackbar();
 const update = useUpdateSettings();
 const claim = useClaimCredits();
 const refreshNow = useRefreshNow();
+const refreshBalances = useRefreshBalances();
 const remove = useDeleteAccount();
 const reorder = useReorderAccounts();
 const c = computed(() => props.channel);
@@ -100,8 +101,10 @@ const accounts = computed(() =>
  * account is asked first, and a turn still takes turns across the rest (see the server's pool).
  */
 const drag = useReorder(computed(() => accounts.value));
+// Rendered in the live drag order, so a row moves under the pointer instead of after release.
+const shownAccounts = computed(() => drag.ordered.value);
 function onDragStart(id: string, event: PointerEvent) {
-  if (accounts.value.length < 2) return;
+  if (shownAccounts.value.length < 2) return;
   event.preventDefault();
   drag.start(id, event);
 }
@@ -127,7 +130,7 @@ function onAccountMenu(id: string, account: string) {
   if (id === 'forget') forgetting.value = account;
   else if (id === 'edit') { editingAccount.value = account; editing.value = true; }
   else if (id === 'relogin') { loginAccount.value = account; loggingIn.value = true; }
-  else if (id === 'refresh') act(refreshNow, c.value.id, t('channels.refreshStarted'));
+  else if (id === 'refresh') refreshLane();
 }
 function doForget() {
   const account = forgetting.value;
@@ -148,6 +151,22 @@ function doForget() {
 function act(mutation: { mutate: (v: never, opts: Record<string, unknown>) => void }, value: unknown, done: string) {
   mutation.mutate(value as never, { onSuccess: () => snackbar.show(done), onError: (e: Error) => snackbar.error(e.message) });
 }
+
+/**
+ * Renew this lane's credentials and re-read its balances in one round: the two
+ * answers an operator opens this page to get current. Only this lane is asked,
+ * so the button does not spend every other station's quota.
+ */
+const refreshing = computed(() => refreshNow.isPending.value || refreshBalances.isPending.value);
+function refreshLane() {
+  refreshNow.mutate(c.value.id as never, {
+    onSettled: () =>
+      refreshBalances.mutate(c.value.id, {
+        onSuccess: () => snackbar.show(t('channels.refreshedAll')),
+        onError: (e) => snackbar.error((e as Error).message),
+      }),
+  });
+}
 const adding = ref(false);
 const loggingIn = ref(false);
 const loginAccount = ref<string>();
@@ -161,7 +180,7 @@ const more = computed<MenuItem[]>(() => [
   { id: 'usage', label: t('channels.openUsage'), icon: icons.BarChart3 },
 ]);
 function onMore(id: string) {
-  if (id === 'refresh') act(refreshNow, c.value.id, t('channels.refreshStarted'));
+  if (id === 'refresh') refreshLane();
   else if (id === 'claim') act(claim, c.value.id, t('channels.claimStarted'));
   else if (id === 'add') adding.value = true;
   else if (id === 'usage') void router.push('/usage');
@@ -208,7 +227,7 @@ const today = computed(() => c.value.usage_today);
     <div class="actions">
       <AppButton v-if="c.loginable" variant="filled" :icon="icons.LogIn" @click="loginAccount = undefined; loggingIn = true">{{ t('channels.login') }}</AppButton>
       <AppButton v-else-if="c.addable" variant="filled" :icon="icons.Plus" @click="adding = true">{{ t('channels.addAccount') }}</AppButton>
-      <AppButton v-if="hasAccounts" variant="tonal" :icon="icons.RotateCcw" :loading="refreshNow.isPending.value" @click="act(refreshNow, c.id, t('channels.refreshStarted'))">{{ t('channels.refreshNow') }}</AppButton>
+      <AppButton v-if="hasAccounts" variant="tonal" :icon="icons.RotateCcw" :loading="refreshing" @click="refreshLane">{{ t('channels.refreshNow') }}</AppButton>
       <AppMenu :items="more" @select="onMore">
         <template #default="{ toggle }"><IconButton :icon="icons.MoreVertical" :label="t('common.more')" @click="toggle" /></template>
       </AppMenu>
@@ -228,7 +247,7 @@ const today = computed(() => c.value.usage_today);
       <ScrollArea v-else :label="t('channels.accounts')" max-height="min(var(--app-height-list), 420px)">
         <TransitionGroup :name="TRANSITIONS.list" tag="ul" class="accounts" v-bind="keepLeavingInPlace">
           <li
-            v-for="a in accounts"
+            v-for="a in shownAccounts"
             :key="a.id"
             class="account"
             :class="{ dragging: drag.dragging.value === a.id }"
@@ -239,7 +258,7 @@ const today = computed(() => c.value.usage_today);
               class="grip"
               :aria-label="t('channels.reorderAccount', { id: a.id })"
               :title="t('channels.reorderHint')"
-              :disabled="accounts.length < 2"
+              :disabled="shownAccounts.length < 2"
               @pointerdown="onDragStart(a.id, $event)"
               @pointerup="onDragEnd"
               @pointercancel="drag.cancel"

@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { RouterLink, useRouter } from 'vue-router';
-import { useBalances, useChannels, useClaimCredits, useRefreshNow } from '@/api/queries/channels';
+import { useBalances, useChannels, useClaimCredits, useRefreshBalances, useRefreshNow } from '@/api/queries/channels';
 import type { ChannelView } from '@/api/types';
 import ChannelDetail from '@/components/ChannelDetail.vue';
-import { compact } from '@/format';
+import { compact, relative } from '@/format';
 import { useI18n } from '@/i18n';
 import {
   AppButton,
@@ -31,13 +31,14 @@ import {
  * a way back, when the pane is narrow). The chosen channel is the route's ``id``.
  */
 const props = defineProps<{ id?: string }>();
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const router = useRouter();
 const snackbar = useSnackbar();
 const report = useChannels();
 const balances = useBalances();
 const claim = useClaimCredits();
 const refreshNow = useRefreshNow();
+const refreshBalances = useRefreshBalances();
 
 type Filter = 'all' | 'inUse' | 'attention' | 'setup' | 'disabled';
 const FILTERS: Filter[] = ['all', 'inUse', 'attention', 'setup', 'disabled'];
@@ -103,6 +104,28 @@ const checkinLine = computed(() =>
 function act(mutation: { mutate: (v: never, opts: Record<string, unknown>) => void }, done: string) {
   mutation.mutate(null as never, { onSuccess: () => snackbar.show(done), onError: (e: Error) => snackbar.error(e.message) });
 }
+
+/**
+ * The toolbar's refresh: renew every credential *and* re-read every balance.
+ *
+ * Both are what "refresh this page" means to an operator — a token that is about to expire and a
+ * credit count that has moved — and they are two different questions to the stations. The renewal
+ * round goes first because a balance read on an expired credential is a failed round trip.
+ */
+const refreshing = computed(() => refreshNow.isPending.value || refreshBalances.isPending.value);
+function refreshAll() {
+  refreshNow.mutate(null as never, {
+    onSettled: () =>
+      refreshBalances.mutate(null, {
+        onSuccess: () => snackbar.show(t('channels.refreshedAll')),
+        onError: (e) => snackbar.error((e as Error).message),
+      }),
+  });
+}
+const balancesAt = computed(() => {
+  const at = balances.data.value?.balances_at ?? 0;
+  return at ? relative(at * 1000 - Date.now(), locale.value) : '';
+});
 </script>
 
 <template>
@@ -113,7 +136,13 @@ function act(mutation: { mutate: (v: never, opts: Record<string, unknown>) => vo
         <template #end>
           <span class="type-body-small muted checkin" :title="checkin?.last_result ?? ''">{{ checkinLine }}</span>
           <AppButton variant="tonal" :icon="icons.CalendarCheck" :loading="claim.isPending.value" @click="act(claim, t('channels.claimStarted'))">{{ t('channels.claimAll') }}</AppButton>
-          <IconButton :icon="icons.RotateCcw" :label="t('channels.refreshAll')" :spin="refreshNow.isPending.value" @click="act(refreshNow, t('channels.refreshStarted'))" />
+          <IconButton
+            :icon="icons.RotateCcw"
+            :label="t('channels.refreshAll')"
+            :title="balancesAt ? t('channels.balancesAt', { when: balancesAt }) : t('channels.balancesNever')"
+            :spin="refreshing"
+            @click="refreshAll"
+          />
         </template>
       </Toolbar>
       <SegmentedControl v-model="filter" class="filters" :options="filterOptions" :label="t('channels.filter')" />
