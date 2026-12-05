@@ -1,6 +1,7 @@
 """Provider codes keep their meaning across HTTP and streaming error envelopes."""
 
 import json
+import time
 
 import httpx
 import pytest
@@ -100,3 +101,46 @@ def test_named_anthropic_rate_error_reaches_shared_parser():
         list(iter_anthropic_chunks(lines, provider="anthropic", retry_after=30))
     assert caught.value.scope == "account"
     assert caught.value.retry_after == 30
+
+
+# The CodeBuddy 429 as measured on this install (2026-12-05): both accounts
+# answered it for `deepseek-v4.1-flash` while `deepseek-v4-flash` still served
+# on the same accounts. The body is the station's whole answer, and it names
+# the instant the limit resets.
+CODEBUDDY_LIMITED = (
+    '{"code":6004,"msg":"您的使用量已超出频率限制，将在 2026-12-06 22:02:43 UTC+8 重置，您也可以切换其他模型继续使用。",'
+    '"requestId":"a52cfbb1-c9f9-4da0-b2d2-ecf63fd111bb","resetAt":1796565763}'
+)
+
+
+def test_codebuddy_usage_limit_is_one_model_not_the_account():
+    """``6004`` is metered per model — the station says so in as many words."""
+    error = provider_refusal("buddy", CODEBUDDY_LIMITED, status=429)
+
+    assert isinstance(error, QuotaExceeded)
+    assert error.scope == "account_model"
+    assert error.detail["scope"] == "account_model"
+    # The reset instant is an epoch, so the hold ends when the station says
+    # rather than when a fallback guesses.
+    assert error.retry_after == pytest.approx(1796565763 - time.time(), abs=5)
+
+
+def test_the_header_still_wins_over_the_reset_instant():
+    error = provider_refusal("buddy", CODEBUDDY_LIMITED, status=429, retry_after=12)
+
+    assert error is not None and error.retry_after == 12
+
+
+@pytest.mark.parametrize(("message", "expected"), [
+    ('{"error":{"message":"slow down"}}', "account_model"),
+    ('{"error":{"message":"rate limit reached for this model"}}', "account_model"),
+    # The one reading that covers every id is the account's own balance.
+    ('{"error":{"message":"余额不足，请充值"}}', "account"),
+    ('{"error":{"message":"insufficient credit on this account"}}', "account"),
+])
+def test_a_bare_429_holds_the_model_unless_the_balance_is_named(message, expected):
+    """A 429 without a business code names a limit, not whose limit it is."""
+    error = provider_refusal("unlisted-station", message, status=429)
+
+    assert error is not None
+    assert error.scope == expected

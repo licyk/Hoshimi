@@ -537,7 +537,8 @@ class Provider(ABC):
                 # another pass — but only one that has emitted nothing yet:
                 # once content has gone out, a second answer would arrive as
                 # a duplicate.
-                if emitted or last_error is None or retries_left <= 0 or not _is_transient(last_error):
+                if (emitted or last_error is None or retries_left <= 0 or not _is_transient(last_error)
+                        or self._nothing_returns_soon(candidates, model)):
                     break
                 # Attempt 0 on the first retry, so the ceiling doubles
                 # upward rather than a later retry waiting out less than an
@@ -687,13 +688,55 @@ class Provider(ABC):
                     if admitted:
                         self.admission.release()
 
+        summary = self._hold_summary(candidates, model, last_error)
+        if summary is not None:
+            raise summary
         if last_error is not None:
             raise last_error
-        held = [row for row in self.cooler.snapshot() if row["provider"] == self.id and row["account"] in {a.id for a in candidates}
-                and row.get("model", model) == model and row["reason"] == "rate_limited"]
-        if held:
-            raise QuotaExceeded(429, f"{self.id}: accounts are cooling down for this model", retry_after=min(row["seconds_left"] for row in held))
         raise ProviderError(502, f"Provider {self.id!r} exhausted all accounts.")
+
+    def _hold_summary(self, candidates: list[Account], model: str, last_error: ProviderError | None) -> QuotaExceeded | None:
+        """The truthful answer when holds, not accounts, are why nothing was asked.
+
+        A hold is the pool's own memory of "not this account, not until then".
+        When that memory is the whole reason the turn ended — every account
+        that could be asked is held for this id — the caller needs the id and
+        its reset moment, not one account's phrasing of the same sentence. The
+        id is named because it is the actionable part: every *other* model on
+        this lane still serves, so a message that says only "this model" sends
+        the caller looking in the wrong place. An account-wide hold (one that
+        named no model) is reported as the account's business, not blamed on
+        whichever id happened to be asked.
+
+        Nothing else is summarised: a failure from a request the station
+        rejected on its merits, or one account's capacity answer, is reported
+        exactly as it came.
+        """
+        if last_error is not None and (last_error.capacity or not isinstance(last_error, (QuotaExceeded, RequestThrottled))):
+            return None
+        held = [row for row in self.cooler.snapshot() if row["provider"] == self.id and row["reason"] == "rate_limited"
+                and row.get("model", model) == model]
+        pool = {account.id for account in candidates if not account.needs_login}
+        mine = [row for row in held if row["account"] in pool]
+        # Only when *every* account this turn could have asked is held for this
+        # id: a pool with a login still owed is not out of allowance, it is
+        # short of accounts, and saying so is somebody else's job.
+        if not pool or {row["account"] for row in mine} != pool:
+            return None
+        seconds = min(row["seconds_left"] for row in mine)
+        minutes = round(seconds / 60)
+        if all(row.get("model") for row in mine):
+            message = f"{self.id}: every account is out of allowance for {model}, which resets in {minutes} min"
+        else:
+            message = f"{self.id}: every account is cooling down, which resets in {minutes} min"
+        error = QuotaExceeded(429, message, retry_after=seconds)
+        if last_error is not None:
+            # The stations' own reading of why — a business code, a type name —
+            # is what callers key on, so the summary carries it rather than
+            # replacing it with a sentence of ours.
+            error.detail.update(last_error.detail)
+            error.scope = last_error.scope
+        return error
 
     def defer_failure(self, account: Account, model: str, exc: ProviderError) -> None:
         """Share failure holds with transports that must forward original bytes."""
@@ -771,6 +814,22 @@ class Provider(ABC):
                 continue
             return account
         return None
+
+    def _nothing_returns_soon(self, candidates: list[Account], model: str) -> bool:
+        """Is every candidate out for longer than a backoff could wait?
+
+        A hold is a promise about a moment in the future. When that moment is
+        past the longest wait the pool would take anyway, a second pass spends
+        a round trip to be told what the hold already said — and a station that
+        named its reset an hour out would rather have the truthful ``every
+        account is out until then`` than a failure from the retry ceiling. A
+        short hold is not this: it is worth a second pass, and gets one.
+        """
+        ceiling = self.backoff_max_seconds
+        return all(
+            account.needs_login or self.cooler.remaining(self.id, account.id, model=model) > ceiling
+            for account in candidates
+        )
 
     # -- refresh ---------------------------------------------------------- #
     def renew_account(self, account: Account, *, expected_revision: int) -> bool:

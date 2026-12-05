@@ -319,6 +319,8 @@ export default {
     quotaLow: '利用枠の残りは {pct}% です',
     cooledCount: '{n} 件がローテーションから除外中',
     cooledFor: '{reason}、{when}に復帰',
+    cooledModels: '{models} が上限に達しました。{when}に復帰',
+    cooledModelsMore: '{models} ほか {n} モデルが上限に達しました。{when}に復帰',
     cooled: {
       rate_limited: 'レート制限',
       policy_blocked: 'ポリシーによりブロック',

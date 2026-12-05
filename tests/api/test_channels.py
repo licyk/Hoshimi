@@ -86,6 +86,16 @@ def test_status_words() -> None:
     assert held.accounts[0].cooled_reason == "rate_limited" and 0 < held.accounts[0].cooled_seconds <= 60
     lane.cooler.clear("fake", "fake-0")
 
+    # A hold that named one model is not a paused account: the lane still
+    # serves every other id, and saying "Resting" here would send the operator
+    # looking for a problem the lane does not have.
+    lane.cooler.hold("fake", "fake-0", 60, reason="rate_limited", model="deepseek-v4.1-flash")
+    cooled = _channel(build_report(services), "fake")
+    assert cooled.accounts[0].cooled_reason == ""
+    assert cooled.accounts[0].cooled_models == ["deepseek-v4.1-flash"]
+    assert 0 < cooled.accounts[0].cooled_seconds <= 60
+    lane.cooler.clear("fake", "fake-0")
+
     lane.accounts[0].needs_login = True
     assert _channel(build_report(services), "fake").status == "attention"
     lane.accounts[0].needs_login = False

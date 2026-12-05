@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import time
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter
 from pydantic import Field
@@ -47,7 +47,10 @@ class ChannelAccount(Record):
 
     ``expires_at`` is epoch **milliseconds** (as ``/refresh`` reports it);
     ``last_ok`` is epoch seconds; ``cooled_seconds`` is how long the account
-    stays out of rotation.
+    stays out of rotation. ``cooled_reason`` means the whole account is out;
+    ``cooled_models`` names the ids that ran out where the hold was about one
+    model, because a lane whose accounts are held for a single id still serves
+    every other one, and the two states call for different reactions.
     """
 
     id: str
@@ -61,6 +64,7 @@ class ChannelAccount(Record):
     last_ok: float | None = None
     cooled_reason: str = ""
     cooled_seconds: float = 0.0
+    cooled_models: list[str] = Field(default_factory=list)
     usage_today: UsageTotals = Field(default_factory=UsageTotals)
     last_used_at: str | None = None
 
@@ -118,8 +122,7 @@ def build_report(services: Services) -> ChannelsReport:
         pid = summary.id
         cfg = settings.providers.get(pid)
         options = cfg.options if cfg is not None else {}
-        lane = services.registry.providers.get(pid)
-        cooled = {row["account"]: row for row in lane.cooler.snapshot(now=now)} if lane is not None else {}
+        cooled = _holds(services, pid, now)
         accounts = [_account(services, pid, account_id, renewal.get((pid, account_id)), cooled.get(account_id), usage["accounts"], last_used) for account_id in summary.account_ids]
         reading = quota.get(pid)
         view = ChannelView(
@@ -183,7 +186,7 @@ def _account(
     provider_id: str,
     account_id: str,
     renewal: dict | None,
-    cooled: dict | None,
+    cooled: dict[str, Any] | None,
     usage: dict[str, dict[str, int]],
     last_used: dict[str, float],
 ) -> ChannelAccount:
@@ -212,8 +215,44 @@ def _account(
             row.refreshable = is_refreshable(account)
             row.expires_at = account_expiry_ms(account)
     if cooled is not None:
-        row.cooled_reason = str(cooled.get("reason") or "held")
+        models = [str(name) for name in cooled.get("models") or []]
         row.cooled_seconds = float(cooled.get("seconds_left") or 0.0)
+        if models:
+            # Out of one id's allowance, not out of the account: reported
+            # apart, because the account is still the pool's to use.
+            row.cooled_models = models
+        else:
+            row.cooled_reason = str(cooled.get("reason") or "held")
     if key in last_used:
         row.last_used_at = datetime.fromtimestamp(last_used[key]).astimezone().isoformat(timespec="seconds")
     return row
+
+
+def _holds(services: Services, provider_id: str, now: float) -> dict[str, dict[str, Any]]:
+    """What the pool holds back on this lane, whole accounts apart from ids.
+
+    A hold that named no model is the account's own allowance being gone; one
+    that named a model is that id alone, and the account keeps serving every
+    other one. Folding the two together told the operator a lane was paused
+    while fifteen of its sixteen models still answered.
+    """
+    lane = services.registry.providers.get(provider_id)
+    if lane is None:
+        return {}
+    whole: dict[str, dict[str, Any]] = {}
+    per_model: dict[str, list[dict[str, Any]]] = {}
+    for row in lane.cooler.snapshot(now=now):
+        if row.get("model"):
+            per_model.setdefault(str(row["account"]), []).append(row)
+        else:
+            whole[str(row["account"])] = row
+    for account, rows in per_model.items():
+        if account in whole:
+            # The account's whole allowance is already the louder answer.
+            continue
+        whole[account] = {
+            "reason": "",
+            "models": sorted({str(row["model"]) for row in rows}),
+            "seconds_left": min(float(row["seconds_left"]) for row in rows),
+        }
+    return whole

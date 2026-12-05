@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import time
 from typing import Any
 
 from hoshimi.core.failure import is_context_overflow, is_model_saturation, is_policy_block
@@ -12,6 +13,28 @@ from hoshimi.core.providers.base import AuthFailed, ContextOverflow, ModelGone, 
 
 CAPACITY_KINDS = frozenset({"model_queued", "concurrency_limited"})
 """Refusals that name the station's own capacity rather than an account's allowance."""
+
+# What a station says when the *account's* own money is gone. A 429 that says
+# none of this is about the request in front of it — and the stations that
+# answer bare 429s limit one model at a time (CodeBuddy says so in as many
+# words: "切换其他模型继续使用"), so holding the whole account would take every
+# other working model down with the one that ran out.
+BALANCE_MARKERS = ("余额", "balance", "积分", "credit", "wallet", "points")
+
+
+def _reset_at_seconds(rows: list[dict[str, Any]]) -> float | None:
+    """Seconds until the station's own ``resetAt`` instant. None = it sent none."""
+    for row in rows:
+        for key in ("resetAt", "reset_at"):
+            value = row.get(key)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+                continue
+            # The field is an epoch; the units are the station's dialect, and
+            # a value past 1e11 cannot be seconds — that is already the year
+            # 5138 — so it is read as milliseconds.
+            stamp = value / 1000.0 if value > 1e11 else float(value)
+            return max(0.0, stamp - time.time())
+    return None
 
 
 def provider_refusal(provider: str, payload: Any, *, status: int | None = None, retry_after: float | None = None) -> ProviderError | None:
@@ -130,6 +153,16 @@ def provider_refusal(provider: str, payload: Any, *, status: int | None = None, 
             retry_after = max(waits) if waits else None
         elif "110" in codes:
             kind, quota, scope = "quota_exhausted", True, "account"
+    elif provider in ("buddy", "workbuddy") and "6004" in codes:
+        # The buddy stations meter one model at a time: 6004 says this
+        # account's allowance for *this* id is used up, names the instant it
+        # resets, and tells the caller to switch models and carry on. Holding
+        # the account for it locked every other id out of the lane for the
+        # rest of the day, which is the defect this branch exists to fix.
+        error = failure(QuotaExceeded, 429, "6004", scope="account_model")
+        if error.retry_after is None:
+            error.retry_after = _reset_at_seconds(rows)
+        return error
     elif provider == "cline" and any(marker in message.lower() for marker in ("daily free limit", "free daily limit", "daily limit reached")):
         kind, quota = "daily_free_limit", True
         if retry_after is None:
@@ -155,8 +188,12 @@ def provider_refusal(provider: str, payload: Any, *, status: int | None = None, 
         if is_model_saturation(status, text) or is_policy_block(status, text) or is_context_overflow(status, text):
             return None
         kind = "rate_limited"
-        scope = "account"
         quota = any(marker in message.lower() for marker in ("quota", "daily", "insufficient", "额度", "余额"))
+        # A bare 429 names a limit without saying whose. One model running out
+        # must not take the account's other models down with it, so the hold
+        # belongs to the id — unless the station's own words are about the
+        # account's balance, which is the one reading that covers every id.
+        scope = "account" if any(marker in lower for marker in BALANCE_MARKERS) else "account_model"
     if not kind:
         return
     error_type = QuotaExceeded if quota else RequestThrottled

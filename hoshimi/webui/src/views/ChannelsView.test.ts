@@ -8,7 +8,7 @@ const zero = { input: 0, output: 0, reasoning: 0, cache_read: 0, cache_write: 0,
 const channel = (id: string, status: string, accounts = 1) => ({
   id, display_name: id, status, enabled: status !== 'disabled', keyless: false, configured: true, requires_authorization: false, loginable: false, addable: true,
   forms: [], models: 0, options: [], network: { mode: 'inherit', proxy_configured: false, system_proxy: false }, client_profile: null, diagnostics: [], quota: null,
-  accounts: Array.from({ length: accounts }, (_, i) => ({ id: `${id}-${i}`, needs_login: false, refreshable: false, expires_at: null, failures: 0, last_error: null, last_ok: null, cooled_reason: '', cooled_seconds: 0, usage_today: zero, last_used_at: null })),
+  accounts: Array.from({ length: accounts }, (_, i) => ({ id: `${id}-${i}`, needs_login: false, refreshable: false, expires_at: null, failures: 0, last_error: null, last_ok: null, cooled_reason: '', cooled_seconds: 0, cooled_models: [], usage_today: zero, last_used_at: null })),
   usage_today: zero,
 });
 const report = ref({ channels: [channel('zeta', 'ok'), channel('alpha', 'attention'), channel('beta', 'disabled')], checkin: { last_date: '', last_result: '', last_at: 0, auto_checkin: true }, auto_refresh: true, auto_checkin: true });

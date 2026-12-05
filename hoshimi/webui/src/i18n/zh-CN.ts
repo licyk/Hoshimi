@@ -319,6 +319,8 @@ export default {
     quotaLow: '额度仅剩 {pct}%',
     cooledCount: '{n} 个暂停轮换',
     cooledFor: '{reason}，{when}恢复',
+    cooledModels: '{models} 额度用尽，{when}恢复',
+    cooledModelsMore: '{models} 等 {n} 个模型额度用尽，{when}恢复',
     cooled: {
       rate_limited: '被限流',
       policy_blocked: '被策略阻止',

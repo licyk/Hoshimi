@@ -1685,9 +1685,14 @@ export interface components {
          *
          *     ``expires_at`` is epoch **milliseconds** (as ``/refresh`` reports it);
          *     ``last_ok`` is epoch seconds; ``cooled_seconds`` is how long the account
-         *     stays out of rotation.
+         *     stays out of rotation. ``cooled_reason`` means the whole account is out;
+         *     ``cooled_models`` names the ids that ran out where the hold was about one
+         *     model, because a lane whose accounts are held for a single id still serves
+         *     every other one, and the two states call for different reactions.
          */
         ChannelAccount: {
+            /** Cooled Models */
+            cooled_models: string[];
             /**
              * Cooled Reason
              * @default

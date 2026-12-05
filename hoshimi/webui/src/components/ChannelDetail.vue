@@ -88,6 +88,15 @@ const accounts = computed(() =>
     // operator an answer: an empty space reads as "no credits", which is a different claim.
     else parts.push(t('channels.balanceUnknown'));
     if (a.cooled_reason) parts.push(t('channels.cooledFor', { reason: t(`channels.cooled.${a.cooled_reason}`), when: relative(a.cooled_seconds * 1000, locale.value) }));
+    // A hold that named one model is not a paused account: the lane still
+    // serves every other id, so it is said in those words instead.
+    if (a.cooled_models.length) {
+      const [first, ...rest] = a.cooled_models;
+      const when = relative(a.cooled_seconds * 1000, locale.value);
+      parts.push(rest.length
+        ? t('channels.cooledModelsMore', { models: first, n: rest.length + 1, when })
+        : t('channels.cooledModels', { models: first, when }));
+    }
     return {
       ...a,
       state,

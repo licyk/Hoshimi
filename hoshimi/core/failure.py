@@ -622,6 +622,19 @@ class AccountCooler:
                     del self._holds[key]
             return False
 
+    def remaining(self, provider: str, account: str, *, now: float | None = None, model: str = "") -> float:
+        """Seconds until this account is offered again; 0 = it already is.
+
+        ``blocked`` answers the question the pool asks when it picks an
+        account; this one answers the *other* question it asks when every
+        account was skipped: is waiting at all able to change the answer?
+        """
+        moment = time.time() if now is None else now
+        with self._lock:
+            waits = [entry[0] - moment for key, entry in self._holds.items()
+                     if key[0] == str(provider) and key[1] == str(account) and key[2] in ("", model) and entry[0] > moment]
+        return max(waits, default=0.0)
+
     def clear(self, provider: str, account: str | None = None) -> int:
         """Let accounts back in. None clears the whole lane. Returns the count."""
         with self._lock:

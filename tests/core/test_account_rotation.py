@@ -18,6 +18,8 @@ pinned here, and each of them used to be a wasted turn:
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 import httpx
 import pytest
 
@@ -58,9 +60,16 @@ def _accounts(*ids: str) -> list[Account]:
 
 
 def _throttled(provider: str = "lane") -> RequestThrottled:
-    """The refusal CodeBuddy actually sends, scope and all."""
+    """The refusal CodeBuddy actually sends, scope and all.
 
-    error = RequestThrottled(429, f"{provider}: 您的使用量已超出频率限制，将在 2026-12-05 21:04:05 UTC+8 重置", retryable=True)
+    The reset instant is generated an hour ahead instead of being written out:
+    the prose carries an absolute time, and a fixed one made the hold expire
+    the moment it passed — after which the assertions about holds held
+    vacuously rather than on what the pool did.
+    """
+
+    reset = datetime.now(timezone(timedelta(hours=8))) + timedelta(hours=1)
+    error = RequestThrottled(429, f"{provider}: 您的使用量已超出频率限制，将在 {reset:%Y-%m-%d %H:%M:%S} UTC+8 重置", retryable=True)
     error.scope = "account_model"
     error.detail.update(upstream_type="rate_limited", scope="account_model")
     return error
@@ -141,3 +150,41 @@ def test_a_quota_hold_still_covers_the_whole_account() -> None:
     list(lane.stream("m", {}))
 
     assert lane.cooler.blocked("lane", "full", model="other")
+
+
+def test_a_lane_whose_accounts_are_out_of_one_model_still_serves_the_others() -> None:
+    """The reported defect, end to end: one id's allowance is not the lane's.
+
+    Both accounts answered the station's own 429 for ``deepseek-v4.1-flash``
+    while ``deepseek-v4-flash`` kept serving on both. Refusing the second id
+    because the first ran out is the answer this pins against.
+    """
+    refused = {(account_id, "deepseek-v4.1-flash"): _throttled() for account_id in ("first", "second")}
+    lane = _Lane(_accounts("first", "second"), refused)
+
+    with pytest.raises(ProviderError) as caught:
+        list(lane.stream("deepseek-v4.1-flash", {}))
+    assert caught.value.status == 429
+
+    # Every hold is about the id that ran out, so nothing else is held back.
+    assert {row.get("model") for row in lane.cooler.snapshot()} == {"deepseek-v4.1-flash"}
+    served = [chunk["text"] for chunk in lane.stream("deepseek-v4-flash", {}) if chunk["type"] == "text_delta"]
+    assert served and served[0].endswith("deepseek-v4-flash")
+
+
+def test_a_refused_id_says_which_one_ran_out() -> None:
+    """The message has to name the id, or the caller cannot route around it."""
+    refused = {(account_id, "deepseek-v4.1-flash"): _throttled() for account_id in ("first", "second")}
+    lane = _Lane(_accounts("first", "second"), refused)
+
+    with pytest.raises(QuotaExceeded) as caught:
+        list(lane.stream("deepseek-v4.1-flash", {}))
+
+    assert "deepseek-v4.1-flash" in str(caught.value)
+    assert caught.value.retry_after is not None and caught.value.retry_after > 0
+    # Answered from the holds the first refusal left, so neither account is
+    # asked again while the station has already said when it resets.
+    lane.calls.clear()
+    with pytest.raises(QuotaExceeded):
+        list(lane.stream("deepseek-v4.1-flash", {}))
+    assert lane.calls == []

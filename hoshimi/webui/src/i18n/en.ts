@@ -319,6 +319,8 @@ export default {
     quotaLow: 'Only {pct}% of the allowance is left',
     cooledCount: '{n} held out of rotation',
     cooledFor: '{reason}, back {when}',
+    cooledModels: 'Out of allowance for {models}, back {when}',
+    cooledModelsMore: 'Out of allowance for {models} and {n} more, back {when}',
     cooled: {
       rate_limited: 'Rate limited',
       policy_blocked: 'Blocked by policy',

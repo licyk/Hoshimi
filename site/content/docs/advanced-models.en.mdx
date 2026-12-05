@@ -154,7 +154,7 @@ When a channel has several accounts, a request starts with the first usable one,
 | --- | --- | --- |
 | Credentials rejected | `401`, or a `403` whose body is about credentials | Tries to renew this account's token and, if that works, retries with it; otherwise the next account |
 | Permission denied | A `403` whose body is not about credentials | Returns at once, no rotation |
-| Quota or rate limit | `402`, `429`, or a body about quota, rate limits or insufficient balance | Holds this account out of rotation, then the next account |
+| Quota or rate limit | `402`, `429`, or a body about quota, rate limits or insufficient balance | Holds this account (when the body is about the account's balance) or this account's **one model**, then the next account |
 | Policy block | CodeBuddy business code `11140`, or "safety review" and similar | Holds the account for 30 minutes without renewing its token, then the next account |
 | Model saturated | CodeBuddy business code `14003` (offering only `SWITCH_MODEL`), or "model busy" and similar | Returns the upstream's message to the caller at once: every account would meet the same wall |
 | Model does not exist | `404`, `410` and the like (see the previous section) | Asks the other accounts; when all agree, records a strike |
@@ -164,12 +164,13 @@ When a channel has several accounts, a request starts with the first usable one,
 Rules:
 
 - A request tries at most `server.max_account_retries` (default 3) different accounts.
+- **An allowance usually belongs to one model.** CodeBuddy's `6004` ("your usage exceeded the rate limit … you may switch to another model and continue") is that case: what is held is `deepseek-v4.1-flash` on that account, and the account's other models keep serving. The whole account is held only when the body says its balance or credits ran out. When every account is held for one id, the request is answered at once with `429` (`quota_exceeded`, carrying the reset time and the model) instead of waiting out the retry ceiling.
 - **How long a quota hold lasts**: the `Retry-After` header first, then a reset time stated in the body (such as `将在 2026-09-11 18:08:17 UTC+8 重置` or `reset at … UTC+8`, converted with its stated offset), and one hour when neither exists. A running hold is never shortened.
 - When every account has been asked and the last failure was recoverable (not credentials, quota, policy or a missing model), the gateway waits and tries the pool again, at most twice. The wait is `Retry-After` or the body's reset time when given, capped at 8 seconds; `Retry-After: 0` means at once. Otherwise it is random (a ceiling starting at 0.25 seconds that doubles, up to 8 seconds).
 - **A request that has already sent content to the caller is never replayed automatically**, so the same answer never arrives twice.
 - When a channel has no account left to try at all (all need a login or are held), the answer is `502`: `Provider '…' exhausted all accounts.`
 
-Accounts held out of rotation, and why, are shown on the **Channels** page (**Resting**, with **Rate limited** or **Blocked by policy**) and in `cooled` of `GET /api/v1/credits`. Holds live in memory and are cleared by a restart.
+Accounts held out of rotation, and why, are shown on the **Channels** page (**Resting**, with **Rate limited** or **Blocked by policy**) and in `cooled` of `GET /api/v1/credits`. An account held for one model only is not **Resting**: the **Channels** page says "Out of allowance for `deepseek-v4.1-flash`, back …", and `cooled_models` lists those ids, because the channel's other models keep serving. Holds live in memory and are cleared by a restart.
 
 ## Credential renewal
 
