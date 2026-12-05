@@ -34,7 +34,6 @@ class ServerView(Record):
     allow_hosts: list[str]
     allow_origins: list[str]
     max_body_bytes: int
-    max_account_retries: int
     default_model: str | None
     auto_refresh: bool
     auto_checkin: bool
@@ -175,7 +174,6 @@ def _view(services: Services, request: Request | None = None) -> SettingsView:
             allow_hosts=list(settings.allow_hosts),
             allow_origins=list(settings.allow_origins),
             max_body_bytes=settings.max_body_bytes,
-            max_account_retries=settings.max_account_retries,
             default_model=settings.default_model,
             auto_refresh=settings.auto_refresh,
             auto_checkin=settings.auto_checkin,

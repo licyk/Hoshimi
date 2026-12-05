@@ -184,7 +184,6 @@ def _clone(provider: Provider, client: httpx.Client) -> Provider:
     clone = type(provider)(client, provider.accounts, provider.options)
     clone.admission = provider.admission
     clone.cooler = provider.cooler
-    clone.max_retries = getattr(provider, "max_retries", 1)  # type: ignore[attr-defined]
     return clone
 
 

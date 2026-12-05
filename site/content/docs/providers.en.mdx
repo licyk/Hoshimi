@@ -102,7 +102,7 @@ Clients name the model in the request's `model` field:
 
 ## Account pools and rotation
 
-A channel's accounts are used in the order they are configured. When a request meets an account-level failure, the gateway retries on the next account, asking at most `server.max_account_retries` accounts per request (default 3):
+A channel's accounts are used in the order they are configured. When a request meets an account-level failure, the gateway retries on the next account, asking every account of the channel that carries the model (accounts already held out are skipped):
 
 - Quota exhausted or rate limited: the account is held out of rotation for the reset time the upstream gave, or one hour if it gave none.
 - Credentials refused: the gateway tries to renew them, then moves to another account. When the refresh token itself is refused, the account is marked **Needs login** and stays out of rotation until you sign in again.

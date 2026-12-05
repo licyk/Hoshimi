@@ -102,7 +102,6 @@ def build_providers(
     provider_accounts: dict[str, list[dict[str, Any]]],
     provider_options: dict[str, dict[str, Any]] | None = None,
     *,
-    max_retries: int = 3,
     disabled: set[str] | None = None,
 ) -> dict[str, Provider]:
     provider_options = provider_options or {}
@@ -126,7 +125,6 @@ def build_providers(
         # lane wants a base_url and a key); with none left it is not a lane.
         if not provider.enabled():
             continue
-        provider.max_retries = max_retries  # type: ignore[attr-defined]
         providers[provider_id] = provider
 
     # Keyless free lanes need no configuration at all: they are served whenever
@@ -138,7 +136,6 @@ def build_providers(
         options = provider_options.get(provider_id, {})
         selected = client.for_provider(provider_id, options) if isinstance(client, NetworkClient) else client
         provider = cls(selected, [anonymous_account(provider_id)], options)
-        provider.max_retries = max_retries  # type: ignore[attr-defined]
         providers[provider_id] = provider
     return providers
 

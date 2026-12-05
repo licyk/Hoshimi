@@ -23,7 +23,6 @@ logger = logging.getLogger(__name__)
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 10600
 DEFAULT_MAX_BODY_BYTES = 16 * 1024 * 1024
-DEFAULT_MAX_ACCOUNT_RETRIES = 3
 DEFAULT_STATS_KEEP_DAYS = 90
 
 
@@ -51,7 +50,6 @@ class Settings:
     allow_hosts: list[str] = field(default_factory=list)
     allow_origins: list[str] = field(default_factory=list)
     max_body_bytes: int = DEFAULT_MAX_BODY_BYTES
-    max_account_retries: int = DEFAULT_MAX_ACCOUNT_RETRIES
     # Renew credentials on a timer (see hoshimi.core.refresh). Off for an
     # install that prefers to rotate tokens by hand.
     auto_refresh: bool = True
@@ -114,8 +112,6 @@ def validate_settings(settings: Settings) -> str | None:
         return f"server.port must be between 0 and 65535 (got {settings.port})."
     if settings.max_body_bytes <= 0:
         return "server.max_body_bytes must be positive."
-    if settings.max_account_retries < 1:
-        return "server.max_account_retries must be at least 1."
     if settings.stats_keep_days < 1:
         return "server.stats_keep_days must be at least 1."
     unknown = [t for t in settings.playground_tools if t not in GROUPS]
@@ -141,6 +137,13 @@ def _split_list(value: Any) -> list[str]:
 
 
 def settings_from_dict(data: dict[str, Any], settings: Settings | None = None) -> Settings:
+    """Read the known keys of a config file over ``settings``.
+
+    Keys this version does not know are ignored rather than refused: a config
+    written by an older release may still carry a setting that has since been
+    retired (``server.max_account_retries``, replaced by asking every account
+    that carries the model), and dropping it on the next save is the migration.
+    """
     settings = settings or Settings()
     if "network" in data:
         settings.network = parse_policy(data["network"])
@@ -164,8 +167,6 @@ def settings_from_dict(data: dict[str, Any], settings: Settings | None = None) -
         settings.default_model = str(server["default_model"])
     if isinstance(server.get("max_body_bytes"), int):
         settings.max_body_bytes = server["max_body_bytes"]
-    if isinstance(server.get("max_account_retries"), int):
-        settings.max_account_retries = max(1, server["max_account_retries"])
     if isinstance(server.get("auto_refresh"), bool):
         settings.auto_refresh = server["auto_refresh"]
     if isinstance(server.get("auto_checkin"), bool):
@@ -320,7 +321,6 @@ def settings_to_dict(settings: Settings) -> dict[str, Any]:
             "port": settings.port,
             "strict_port": settings.strict_port,
             "max_body_bytes": settings.max_body_bytes,
-            "max_account_retries": settings.max_account_retries,
             "auto_refresh": settings.auto_refresh,
             "auto_checkin": settings.auto_checkin,
             "check_updates": settings.check_updates,

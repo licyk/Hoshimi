@@ -121,7 +121,7 @@ A little: one `ping` per model, at most 64 tokens, at most 2 at a time. By defau
 <Accordions>
 <Accordion title="How many accounts does one request try? Can it be sent twice?">
 
-At most `server.max_account_retries` (default 3). Rejected credentials, rate limits and server errors move to another account; a problem with the request itself (such as 400 or 422) does not, because every account would answer the same. A request that has already sent you content is never resent automatically, so you never get a duplicated answer.
+Every account of the channel that carries the model is tried; there is no "at most N" ceiling. An account already held out costs no round trip, and stopping early is how a gateway reports "every account is limited" while one it never asked still had allowance. Rejected credentials, rate limits and server errors move to another account; a problem with the request itself (such as 400 or 422) does not, because every account would answer the same. A request that has already sent you content is never resent automatically, so you never get a duplicated answer.
 
 </Accordion>
 <Accordion title="When does check-in run?">

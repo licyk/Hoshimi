@@ -34,7 +34,7 @@ The contract is in `hoshimi/core/providers/base.py`.
 | `policy_block_seconds` | `1800` | How long an account cools down after a station's safety block |
 | `backoff_base_seconds`, `backoff_max_seconds`, `backoff_retries` | `0.25`, `8.0`, `2` | Backoff for asking the same station again once every account has been tried |
 
-`max_retries` (the most accounts one turn tries) comes from `server.max_account_retries`, 3 by default.
+A turn asks every account `_stream_candidates` returns; there is no configurable ceiling, because stopping early makes the gateway report "every account is limited" while an account it never asked still had allowance.
 
 ### Methods
 

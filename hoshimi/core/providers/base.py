@@ -293,7 +293,6 @@ class Provider(ABC):
     # the accounts a pool rather than a primary and its shadows.
     rotate_accounts: ClassVar[bool] = True
     max_concurrency: ClassVar[int] = 2
-    max_retries: int
 
     def __init__(
         self,
@@ -510,11 +509,13 @@ class Provider(ABC):
         untouched.
 
         Every candidate that advertises the model is asked before the turn
-        fails: the ceiling is the pool, not ``max_retries``. A refusal that
-        names one account — an exhausted allowance, a rejected credential, a
-        safety block — moves on to the next account at once, and a limit that
-        named a single model holds only that account for that model, so the
-        account keeps serving every other id.
+        fails: the pool is its own ceiling, and there is no configured count to
+        cut it short — a ceiling would report "every account is limited" while
+        an unasked account still had allowance. A refusal that names one
+        account — an exhausted allowance, a rejected credential, a safety
+        block — moves on to the next account at once, and a limit that named a
+        single model holds only that account for that model, so the account
+        keeps serving every other id.
         """
         candidates = self._stream_candidates(model) if candidates is None else candidates
         if not candidates:

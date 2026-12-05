@@ -75,7 +75,6 @@ Top-level keys and fields Hoshimi does not know are ignored when the file is rea
 | `server.model_api_key` | string or `null` | not set | Model API key: separately protects the external model API `/v1/*`. An empty string means not set |
 | `server.default_model` | string or `null` | not set | Model used when a request has no `model` (`provider/model` or a model id) |
 | `server.max_body_bytes` | positive integer | `16777216` (16 MiB) | Request body size limit. It is validated and shown in Settings, but this version's request handling does not read it |
-| `server.max_account_retries` | integer ≥ 1 | `3` | The most accounts of one channel a request tries; see [Model and account behaviour](/docs/advanced-models). Values below 1 count as 1 |
 | `server.auto_refresh` | boolean | `true` | Renew credentials that are about to expire on a timer (one round every 30 minutes). `false` leaves renewal to you |
 | `server.auto_checkin` | boolean | `true` | Check in to each station once a day for free credits. `false` leaves check-in to you |
 | `server.check_updates` | boolean | `true` | Ask PyPI at startup and then daily whether a newer release exists; shown on the **Overview** page. `false` makes no such request |
@@ -84,6 +83,12 @@ Top-level keys and fields Hoshimi does not know are ignored when the file is rea
 <Callout type="info" title="Timers and the hoshimi serve options">
 
 The renewal and check-in timers start only when the server starts; turning a switch off while it runs does not stop a timer that is already running. Also, `hoshimi serve` overrides `server.auto_refresh` and `server.auto_checkin` at start with its `--refresh/--no-refresh` and `--checkin/--no-checkin` options, which are both on by default. To turn the timers off, start with `--no-refresh` or `--no-checkin`.
+
+</Callout>
+
+<Callout type="info" title="Retired settings">
+
+`server.max_account_retries` (the most accounts one request may try) has been removed: a request now asks every account of the channel that carries the model. The key in an older config file is ignored rather than refused, and the next save drops it.
 
 </Callout>
 
@@ -200,7 +205,6 @@ When saved from the Web UI or the management API:
 | `server.access_token`, `server.model_api_key`, `security.allow_cidrs`, `server.default_model` | At once |
 | `security.allow_origins` | The origin check at once; the CORS response headers browsers need use the list from startup, so restart after a change |
 | `network`, `providers.*` | At once, for new requests; only channels whose inputs changed are rebuilt, and streaming replies finish on their original connections |
-| `server.max_account_retries` | The next time the account pool is rebuilt (any channel's accounts or options change), or after a restart |
 | `server.stats_keep_days` | At the next pruning (triggered by new records, at most once a minute) |
 | `server.check_updates` | At once |
 | `server.auto_refresh`, `server.auto_checkin` | See the note above |

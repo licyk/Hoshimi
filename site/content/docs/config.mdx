@@ -75,7 +75,6 @@ Hoshimi 不认识的顶层键和字段在读取时被忽略，并且**在下一�
 | `server.model_api_key` | 字符串或 `null` | 未设置 | 模型 API 密钥：独立保护外部模型接口 `/v1/*`。空字符串等同未设置 |
 | `server.default_model` | 字符串或 `null` | 未设置 | 请求没有带 `model` 时使用的模型（`provider/model` 或模型 id） |
 | `server.max_body_bytes` | 正整数 | `16777216`（16 MiB） | 请求体大小上限。会被校验并显示在设置中，但当前版本的请求处理并不读取它 |
-| `server.max_account_retries` | 整数 ≥ 1 | `3` | 一次请求最多尝试同一渠道中的几个账号，见[模型与账号行为](/docs/advanced-models)。小于 1 的值按 1 处理 |
 | `server.auto_refresh` | 布尔 | `true` | 定时续期即将过期的凭据（每 30 分钟一轮）。`false` 时只能手动续期 |
 | `server.auto_checkin` | 布尔 | `true` | 每天定时为各站点签到领取免费额度。`false` 时只能手动签到 |
 | `server.check_updates` | 布尔 | `true` | 启动时和之后每天向 PyPI 查询是否有新版本，结果显示在 **概览** 页。`false` 时不发出这个请求 |
@@ -84,6 +83,12 @@ Hoshimi 不认识的顶层键和字段在读取时被忽略，并且**在下一�
 <Callout type="info" title="定时任务与 hoshimi serve 的参数">
 
 续期和签到的定时器只在服务器启动时开启，运行中关掉开关不会停止已经在运行的定时器。另外，`hoshimi serve` 启动时会用 `--refresh/--no-refresh` 和 `--checkin/--no-checkin` 的值（默认都是开启）覆盖 `server.auto_refresh` 和 `server.auto_checkin`。要关闭它们，启动时加上 `--no-refresh` 或 `--no-checkin`。
+
+</Callout>
+
+<Callout type="info" title="已移除的配置项">
+
+旧版本写下的 `server.max_account_retries`（一个请求最多试几个账号）已经移除：现在一个请求会把这个渠道里带该模型的账号都问一遍。旧配置文件里的这一项会被忽略，不会导致启动失败，下一次保存配置时自动消失。
 
 </Callout>
 
@@ -200,7 +205,6 @@ Hoshimi 不认识的顶层键和字段在读取时被忽略，并且**在下一�
 | `server.access_token`、`server.model_api_key`、`security.allow_cidrs`、`server.default_model` | 立即 |
 | `security.allow_origins` | 来源检查立即生效；浏览器跨域所需的 CORS 响应头使用启动时的列表，修改后需重启 |
 | `network`、`providers.*` | 立即作用于新请求；只有输入发生变化的渠道会被重建，正在进行的流式回复在原连接上完成 |
-| `server.max_account_retries` | 下一次重建账号池时（任一渠道的账号或选项变化），或重启后 |
 | `server.stats_keep_days` | 下一次清理时（随新记录触发，最多每分钟一次） |
 | `server.check_updates` | 立即 |
 | `server.auto_refresh`、`server.auto_checkin` | 见上文的说明 |

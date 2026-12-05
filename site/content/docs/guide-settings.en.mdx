@@ -25,7 +25,6 @@ The **Requests** section, limits applied to every request the gateway accepts:
 
 | Setting | Config key | Default | What it does |
 | --- | --- | --- | --- |
-| **Tries per request across accounts** | `server.max_account_retries` | 3 | How many accounts a request may rotate through before it fails; at least 1. The rotation rules are in [Models and reasoning effort](/docs/advanced-models) |
 | **Maximum request size (bytes)** | `server.max_body_bytes` | 16777216 (16 MiB) | Larger request bodies are refused. The arrows step by 1 MiB |
 
 The **Usage history** section:

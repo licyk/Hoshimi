@@ -182,3 +182,24 @@ def test_a_missing_directory_is_created_before_the_first_save(tmp_path: Path, mo
     assert target.exists()
     if os.name == "posix":
         assert _mode(target) == 0
+
+
+def test_a_retired_setting_does_not_stop_an_older_config_from_loading(tmp_path: Path) -> None:
+    """Upgrades read the configs the previous release wrote, keys and all.
+
+    ``server.max_account_retries`` was retired once a turn started asking every
+    account that carries the model. A file that still carries it is not an
+    error — refusing it would strand every install that had ever opened the
+    settings page — and the next save is what removes it.
+    """
+    target = _write(tmp_path / "config.json", json.dumps({"server": {"port": 10998, "max_account_retries": 3}}))
+
+    settings = load_settings()
+
+    assert settings.port == 10998
+    assert not hasattr(settings, "max_account_retries")
+    assert not list(tmp_path.glob("config.json.corrupt-*"))
+
+    saved = json.loads(save_settings(settings).read_text(encoding="utf-8"))
+    assert "max_account_retries" not in saved["server"]
+    assert target.exists()

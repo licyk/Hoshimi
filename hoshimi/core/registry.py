@@ -411,7 +411,6 @@ class Registry:
         provider_options: dict[str, dict[str, Any]] | None = None,
         *,
         default_model: str | None = None,
-        max_account_retries: int = 3,
         disabled: set[str] | None = None,
     ) -> None:
         """Re-derive the provider pool from a new configuration, in place.
@@ -440,7 +439,6 @@ class Registry:
             client,
             provider_accounts,
             options,
-            max_retries=max_account_retries,
             disabled=disabled or set(),
         )
         inputs = lane_inputs(provider_accounts, options, rebuilt)
@@ -504,7 +502,6 @@ def build_registry(
     provider_options: dict[str, dict[str, Any]] | None = None,
     *,
     default_model: str | None = None,
-    max_account_retries: int = 3,
     timeout: float = 600.0,
     disabled: set[str] | None = None,
 ) -> Registry:
@@ -513,7 +510,6 @@ def build_registry(
         client,
         provider_accounts,
         provider_options,
-        max_retries=max_account_retries,
         disabled=disabled,
     )
     registry = Registry(providers, client=client, default_model=default_model)

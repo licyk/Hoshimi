@@ -3130,8 +3130,6 @@ export interface components {
             default_model: string | null;
             /** Host */
             host: string;
-            /** Max Account Retries */
-            max_account_retries: number;
             /** Max Body Bytes */
             max_body_bytes: number;
             /** Model Api Key Configured */

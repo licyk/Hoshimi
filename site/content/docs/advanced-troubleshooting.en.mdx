@@ -170,7 +170,7 @@ Upstream errors passed through the gateway keep the upstream's status code.
 
 - `401`: the gateway already tried renewing and other accounts, and was still refused. Check the account states on the **Channels** page and sign in again if needed.
 - `403` (`permission denied`): a 403 whose body is not about credentials is a permission or gateway block; it triggers neither renewal nor rotation. Check the channel's network errors: **Request rejected by an upstream proxy**, **Region restriction** or **Client compatibility restriction** point at the route or region, not the account.
-- `429`: every account tried was rate limited. A request tries at most `server.max_account_retries` (default 3) accounts; raise it if you have more.
+- `429`: every account of the channel that carries this model is rate limited or out of allowance. The request asks all of them (an account already held is skipped without a round trip); add accounts, or wait for the reset time the body names.
 - When a model is saturated (such as CodeBuddy's `14003`, "model busy"), the gateway returns the upstream's message without rotating: every account would get the same answer. Use another model or try later.
 
 </Accordion>

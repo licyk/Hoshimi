@@ -10,7 +10,6 @@
     "access_token": "tool-access-key",
     "model_api_key": "model-api-key",
     "max_body_bytes": 16777216,
-    "max_account_retries": 3,
     "auto_refresh": true,
     "auto_checkin": true,
     "check_updates": true,

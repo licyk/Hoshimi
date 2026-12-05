@@ -34,7 +34,7 @@ icon: Plug
 | `policy_block_seconds` | `1800` | 被站点按安全策略拦截时，账号冷却的秒数 |
 | `backoff_base_seconds`、`backoff_max_seconds`、`backoff_retries` | `0.25`、`8.0`、`2` | 所有账号都试过之后，对同一站点退避重试的参数 |
 
-`max_retries`（一轮最多试几个账号）由 `server.max_account_retries` 设置，默认 3。
+一轮会把 `_stream_candidates` 返回的账号都试一遍，没有可配置的上限：提前收手会让网关在还有账号没问时报出“全部账号都用尽”的错误结论。
 
 ### 方法
 

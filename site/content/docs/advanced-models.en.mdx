@@ -163,7 +163,7 @@ When a channel has several accounts, a request starts with the first usable one,
 
 Rules:
 
-- A request tries at most `server.max_account_retries` (default 3) different accounts.
+- A request asks every account of the channel that carries the model: there is no configurable ceiling, because stopping early makes the gateway report "every account is limited" while an account it never asked still had allowance.
 - **An allowance usually belongs to one model.** CodeBuddy's `6004` ("your usage exceeded the rate limit … you may switch to another model and continue") is that case: what is held is `deepseek-v4.1-flash` on that account, and the account's other models keep serving. The whole account is held only when the body says its balance or credits ran out. When every account is held for one id, the request is answered at once with `429` (`quota_exceeded`, carrying the reset time and the model) instead of waiting out the retry ceiling.
 - **How long a quota hold lasts**: the `Retry-After` header first, then a reset time stated in the body (such as `将在 2026-09-11 18:08:17 UTC+8 重置` or `reset at … UTC+8`, converted with its stated offset), and one hour when neither exists. A running hold is never shortened.
 - When every account has been asked and the last failure was recoverable (not credentials, quota, policy or a missing model), the gateway waits and tries the pool again, at most twice. The wait is `Retry-After` or the body's reset time when given, capped at 8 seconds; `Retry-After: 0` means at once. Otherwise it is random (a ceiling starting at 0.25 seconds that doubles, up to 8 seconds).

@@ -178,7 +178,6 @@ async function copy(text: string) {
         </PageSection>
         <PageSection :title="t('settings.requests')" :subtitle="t('settings.requestsHint')">
           <div class="row">
-            <NumberField :model-value="s.server.max_account_retries" :min="1" :label="t('settings.maxAccountRetries')" :supporting-text="t('settings.maxAccountRetriesHelp')" v-bind="arrows('settings.maxAccountRetries')" @change="save({ server: { max_account_retries: num($event) } })" />
             <!-- Stepped by the mebibyte: a byte at a time would take a million clicks to matter. -->
             <NumberField :model-value="s.server.max_body_bytes" :min="1" :step="MIB" :label="t('settings.maxBodyBytes')" :supporting-text="t('settings.maxBodyBytesHelp')" v-bind="arrows('settings.maxBodyBytes')" @change="save({ server: { max_body_bytes: num($event) } })" />
           </div>

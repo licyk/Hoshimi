@@ -132,7 +132,6 @@ class Services:
             after.accounts,
             after.options,
             default_model=settings.default_model,
-            max_account_retries=settings.max_account_retries,
             disabled=after.disabled,
         )
         if self.login is not None:
@@ -176,7 +175,6 @@ def build_services(settings: Settings | None = None) -> Services:
         pool.accounts,
         pool.options,
         default_model=settings.default_model,
-        max_account_retries=settings.max_account_retries,
         disabled=pool.disabled,
     )
     if isinstance(registry.client, NetworkClient):
@@ -190,7 +188,6 @@ def build_services(settings: Settings | None = None) -> Services:
             pool.accounts,
             pool.options,
             default_model=current.default_model,
-            max_account_retries=current.max_account_retries,
             disabled=pool.disabled,
         )
 
