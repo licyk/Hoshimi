@@ -72,14 +72,16 @@ Records are kept in `hoshimi.db` in the data directory, in these forms:
 
 | Form | Used for | Kept for |
 | --- | --- | --- |
-| Each call | The call list and call details | `server.stats_keep_days` days (default 90) |
+| Each call | The call list and call details (with captured payloads) | `server.stats_keep_days` days (default 90); forever while `server.stats_auto_clean` is off |
 | Hourly totals | The **24 hours** and single-day views | 120 days |
 | Daily totals | The **7 days**, **30 days** and **90 days** views | Forever |
 | Lifetime counters (per model, channel, account, origin) | All-time totals | Forever |
 
 - Hours and dates follow the server's local time.
 - New records go to memory first and are written in batches about once a second, and once more when the server stops; every query writes pending records first, so results are always complete.
-- Expired call records are pruned on a write, at most once a minute. A change to `server.stats_keep_days` applies from the next pruning.
+- Expired call records are pruned on a write, at most once a minute (`server.stats_auto_clean`, on by default; off prunes nothing). A change to `server.stats_keep_days` applies from the next pruning.
+- Deleted records hand their pages back to the database file, which shrinks as they go. An `hoshimi.db` created before this release is rebuilt once, at the first start after upgrading, to switch this on; it never has to be again.
+- A pruned call answers `GET /api/v1/stats/calls/{seq}` with 200 and `"pruned": true`, an empty detail rather than an error.
 - An old `stats.json` from earlier versions is imported once, at the first start after upgrading; see [Data directory and migration](/docs/config-paths).
 
 ## Querying

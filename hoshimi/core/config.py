@@ -22,7 +22,6 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 10600
-DEFAULT_MAX_BODY_BYTES = 16 * 1024 * 1024
 DEFAULT_STATS_KEEP_DAYS = 90
 
 
@@ -49,7 +48,6 @@ class Settings:
     allow_cidrs: list[str] = field(default_factory=list)
     allow_hosts: list[str] = field(default_factory=list)
     allow_origins: list[str] = field(default_factory=list)
-    max_body_bytes: int = DEFAULT_MAX_BODY_BYTES
     # Renew credentials on a timer (see hoshimi.core.refresh). Off for an
     # install that prefers to rotate tokens by hand.
     auto_refresh: bool = True
@@ -58,6 +56,9 @@ class Settings:
     # Ask PyPI whether a newer release exists (see hoshimi.core.updates). Off
     # for an install that should make no requests of its own.
     check_updates: bool = True
+    # Forget calls (and their captured payloads) older than stats_keep_days. Off keeps
+    # everything forever; the file then only grows (see hoshimi.core.stats).
+    stats_auto_clean: bool = True
     # Days each recorded call is kept in hoshimi.db (daily totals are kept forever).
     stats_keep_days: int = DEFAULT_STATS_KEEP_DAYS
     # Provider accounts managed by this gateway.
@@ -110,8 +111,6 @@ def validate_settings(settings: Settings) -> str | None:
         return str(exc)
     if not 0 <= settings.port <= 65535:
         return f"server.port must be between 0 and 65535 (got {settings.port})."
-    if settings.max_body_bytes <= 0:
-        return "server.max_body_bytes must be positive."
     if settings.stats_keep_days < 1:
         return "server.stats_keep_days must be at least 1."
     unknown = [t for t in settings.playground_tools if t not in GROUPS]
@@ -142,7 +141,8 @@ def settings_from_dict(data: dict[str, Any], settings: Settings | None = None) -
     Keys this version does not know are ignored rather than refused: a config
     written by an older release may still carry a setting that has since been
     retired (``server.max_account_retries``, replaced by asking every account
-    that carries the model), and dropping it on the next save is the migration.
+    that carries the model; ``server.max_body_bytes``, which was never read),
+    and dropping it on the next save is the migration.
     """
     settings = settings or Settings()
     if "network" in data:
@@ -165,8 +165,6 @@ def settings_from_dict(data: dict[str, Any], settings: Settings | None = None) -
         setattr(settings, key, value.strip() or None if isinstance(value, str) else None)
     if server.get("default_model") is not None:
         settings.default_model = str(server["default_model"])
-    if isinstance(server.get("max_body_bytes"), int):
-        settings.max_body_bytes = server["max_body_bytes"]
     if isinstance(server.get("auto_refresh"), bool):
         settings.auto_refresh = server["auto_refresh"]
     if isinstance(server.get("auto_checkin"), bool):
@@ -179,6 +177,10 @@ def settings_from_dict(data: dict[str, Any], settings: Settings | None = None) -
         if not isinstance(server["strict_port"], bool):
             raise ValueError("server.strict_port must be true or false")
         settings.strict_port = server["strict_port"]
+    if "stats_auto_clean" in server:
+        if not isinstance(server["stats_auto_clean"], bool):
+            raise ValueError("server.stats_auto_clean must be true or false")
+        settings.stats_auto_clean = server["stats_auto_clean"]
     if "stats_keep_days" in server:
         value = server["stats_keep_days"]
         if isinstance(value, bool) or not isinstance(value, int):
@@ -320,10 +322,10 @@ def settings_to_dict(settings: Settings) -> dict[str, Any]:
             "host": settings.host,
             "port": settings.port,
             "strict_port": settings.strict_port,
-            "max_body_bytes": settings.max_body_bytes,
             "auto_refresh": settings.auto_refresh,
             "auto_checkin": settings.auto_checkin,
             "check_updates": settings.check_updates,
+            "stats_auto_clean": settings.stats_auto_clean,
             "stats_keep_days": settings.stats_keep_days,
         },
         "security": {

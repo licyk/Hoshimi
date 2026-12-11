@@ -30,10 +30,17 @@ The store keeps three shapes of the same calls in ``hoshimi.db`` (see
   identity instead of 2160.
 - **lifetime** rollups by model, provider, account and origin are never
   pruned, so "ever served" never shrinks.
-- **calls**, one row per call for ``stats_keep_days`` days, each with a
-  ``seq`` that never repeats (``AUTOINCREMENT`` keeps counting through a
-  reset): the rows a "that answer vanished" report audits, and the cursor a
-  client pages them with.
+- **calls**, one row per call for ``stats_keep_days`` days while
+  ``stats_auto_clean`` is on (the default; off keeps every call forever),
+  each with a ``seq`` that never repeats (``AUTOINCREMENT`` keeps counting
+  through a reset): the rows a "that answer vanished" report audits, and the
+  cursor a client pages them with. A call's captured payloads
+  (``call_traces``, plus the shared ``trace_blobs`` they reference) go with it.
+
+Space comes back as rows go: the database runs with ``auto_vacuum`` and,
+once pruning has freed enough of the file, ``Database.reclaim`` compacts it
+on a timer — a file that only ever grew was how a long agent session turned
+``hoshimi.db`` into tens of gigabytes.
 
 Writes are batched: a busy gateway records many calls a second, and a
 transaction per call is the one cost here that grows with traffic. A call is
@@ -65,7 +72,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from hoshimi.core.call_trace import CallTrace, current_trace, json_value
+from hoshimi.core.call_trace import CallTrace, TraceBlobs, current_trace, json_value
 from hoshimi.core.db import Database, open_store_database, retire_legacy_file
 from hoshimi.core.errors import HoshimiError, ValidationError
 from hoshimi.core.live import LiveHub, Subscription
@@ -89,6 +96,8 @@ RECENT_LIMIT = 100
 WRITE_INTERVAL_SECONDS = 1.0
 PRUNE_INTERVAL_SECONDS = 60.0
 """Retention is enforced on a write, at most this often: a delete per batch would be waste."""
+RECLAIM_INTERVAL_SECONDS = 6 * 3600.0
+"""How often freed pages may be handed back to the disk (``Database.reclaim``), at most."""
 PROGRESS_INTERVAL_SECONDS = 0.25
 """At most four progress events a second per call; a phase change is never held back."""
 
@@ -554,6 +563,7 @@ class Turn:
             error_message="" if self._ok else self._error_message,
             call_id=self.id,
             trace_payload=self.trace.pack(),
+            blobs=self.trace.blobs,
         )
 
 
@@ -578,6 +588,7 @@ class StatsStore:
         db: Database | None = None,
         write_interval: float = WRITE_INTERVAL_SECONDS,
         keep_days: int = DEFAULT_KEEP_CALL_DAYS,
+        auto_clean: bool = True,
     ):
         self._lock = threading.Lock()
         self._db, self._owns_db = open_store_database(path, db)
@@ -585,10 +596,15 @@ class StatsStore:
         self._write_interval = write_interval
         self._last_write = float("-inf")
         self._last_prune = float("-inf")
+        self._last_reclaim = float("-inf")
         self.keep_days = keep_days
         """Days a recorded call is kept (``server.stats_keep_days``); re-read on every prune."""
+        self.auto_clean = auto_clean
+        """Whether old calls are pruned at all (``server.stats_auto_clean``); off keeps everything."""
         self.live = LiveHub()
         self._pending_traces: dict[str, bytes] = {}
+        self._pending_blobs: dict[str, tuple[str, bytes]] = {}
+        self._pending_blob_refs: set[tuple[str, str]] = set()
         self._pending_calls: list[dict[str, Any]] = []
         self._pending_buckets: dict[tuple[str, Any, Identity], dict[str, Any]] = {}
         self._pending_hist: dict[tuple[str, Any, Identity, str, int], int] = {}
@@ -635,6 +651,7 @@ class StatsStore:
         error_message: str = "",
         call_id: str | None = None,
         trace_payload: bytes | None = None,
+        blobs: TraceBlobs | None = None,
         at: float | None = None,
     ) -> dict[str, Any]:
         """Count one call everywhere it is counted; returns its call row.
@@ -704,6 +721,9 @@ class StatsStore:
             self._pending_calls.append(sample)
             if trace_payload is not None:
                 self._pending_traces[sample["id"]] = trace_payload
+            if blobs is not None:
+                self._pending_blobs.update(blobs.blobs)
+                self._pending_blob_refs.update((sample["id"], blob_id) for blob_id in blobs.referenced)
             for scope, key in (("h", hour_start(now)), ("d", day_key(now))):
                 _accumulate(self._pending_buckets.setdefault((scope, key, identity), {}), bucket, BUCKET_FIELDS)
                 for kind, index in hist:
@@ -736,27 +756,45 @@ class StatsStore:
                 # high-water mark even when reset discards the unwritten batch.
                 conn.execute("UPDATE sqlite_sequence SET seq = ? WHERE name = 'calls' AND seq < ?", (self._seq, self._seq))
                 conn.execute("INSERT INTO sqlite_sequence (name, seq) SELECT 'calls', ? WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'calls')", (self._seq,))
-                for table in ("calls", "usage_hourly", "usage_daily", "usage_hist_hourly", "usage_hist_daily", "lifetime"):
+                for table in ("calls", "usage_hourly", "usage_daily", "usage_hist_hourly", "usage_hist_daily", "lifetime", "trace_blobs"):
                     conn.execute(f"DELETE FROM {table}")
+                # The triggers cover traces and their blob references; an orphan check costs nothing here.
+                conn.execute("DELETE FROM call_traces WHERE call_id NOT IN (SELECT id FROM calls)")
+                conn.execute("DELETE FROM call_trace_blobs WHERE call_id NOT IN (SELECT id FROM calls)")
             self._clear_pending_locked()
             self._recent.clear()
             self._today_rows = {}
         return iso(now)
 
     # -- reading ---------------------------------------------------------- #
-    def save_trace(self, call_id: str, data: bytes) -> None:
+    def save_trace(self, call_id: str, data: bytes, blobs: TraceBlobs | None = None) -> None:
         """Persist payloads only while their call exists (a concurrent reset must stay final)."""
         with self._lock:
             self._pending_traces[call_id] = data
+            if blobs is not None:
+                self._pending_blobs.update(blobs.blobs)
+                self._pending_blob_refs.update((call_id, blob_id) for blob_id in blobs.referenced)
         self._schedule_write()
 
     def call_trace(self, seq: int) -> dict[str, Any] | None:
-        """None means no such call; a null trace means a historical call without captured bodies."""
+        """None means no such call; a null trace means a historical call without captured bodies.
+
+        A trace that was pruned by retention answers the same as one never captured: the call
+        row itself is gone, so this is None — a reader shows "nothing kept", never an error.
+        Bodies stored once are referenced by path (``{"$ref": ...}``) and left as references
+        for the reader to resolve; images are ``{"$blob": id}``, fetched from ``/stats/blobs``.
+        """
         with self._reading() as conn:
             row = conn.execute("SELECT calls.id, call_traces.payload FROM calls LEFT JOIN call_traces ON call_traces.call_id = calls.id WHERE calls.seq = ?", (seq,)).fetchone()
         if row is None:
             return None
         return {"id": row["id"], "trace": json.loads(zlib.decompress(row["payload"])) if row["payload"] is not None else None}
+
+    def blob(self, blob_id: str) -> tuple[str, bytes] | None:
+        """One stored image by id: ``(mime, data)``, or None when nothing kept it."""
+        with self._reading() as conn:
+            row = conn.execute("SELECT mime, data FROM trace_blobs WHERE id = ?", (blob_id,)).fetchone()
+        return None if row is None else (str(row["mime"]), bytes(row["data"]))
 
     def subscribe(self, loop: asyncio.AbstractEventLoop, *, recent: int = 20) -> tuple[Subscription, dict[str, Any]]:
         """Register a live watcher and build its snapshot under one lock.
@@ -1015,21 +1053,36 @@ class StatsStore:
         """Write the pending batch in one transaction, pruning when it is due. Caller holds the lock."""
         if self._db.closed:
             return
-        if not (self._pending_calls or self._pending_traces or self._pending_buckets or self._pending_hist or self._pending_lifetime):
+        if not (self._pending_calls or self._pending_traces or self._pending_blobs or self._pending_buckets or self._pending_hist or self._pending_lifetime):
             return
         # Only alongside a write: rows age out no faster than new ones arrive.
         prune = time.monotonic() - self._last_prune >= PRUNE_INTERVAL_SECONDS
+        reclaim = self.auto_clean and time.monotonic() - self._last_reclaim >= RECLAIM_INTERVAL_SECONDS
         try:
             with self._db.transaction() as conn:
                 if self._pending_calls:
                     _insert_calls(conn, self._pending_calls)
                 conn.executemany("INSERT OR REPLACE INTO call_traces(call_id, payload) SELECT id, ? FROM calls WHERE id = ?",
                                  [(data, call_id) for call_id, data in self._pending_traces.items()])
+                # A blob is shared by content; INSERT OR IGNORE keeps the first copy. References
+                # go in only where both the trace and the blob exist, so a pruned call leaves none.
+                if self._pending_blobs:
+                    conn.executemany(
+                        "INSERT OR IGNORE INTO trace_blobs(id, mime, size, data, created_at) VALUES (?, ?, ?, ?, ?)",
+                        [(blob_id, mime, len(data), data, time.time()) for blob_id, (mime, data) in self._pending_blobs.items()],
+                    )
+                if self._pending_blob_refs:
+                    conn.executemany(
+                        "INSERT OR IGNORE INTO call_trace_blobs(call_id, blob_id) SELECT call_id, ? FROM call_traces WHERE call_id = ?",
+                        [(blob_id, call_id) for call_id, blob_id in self._pending_blob_refs],
+                    )
                 _upsert_buckets(conn, [(scope, key, identity, row) for (scope, key, identity), row in self._pending_buckets.items()])
                 _upsert_hist(conn, [(scope, key, identity, kind, index, count) for (scope, key, identity, kind, index), count in self._pending_hist.items()])
                 _upsert_lifetime(conn, [(group, name, row) for (group, name), row in self._pending_lifetime.items()])
                 if prune:
                     self._prune(conn, time.time())
+                if reclaim:
+                    self._last_reclaim = time.monotonic()
         except sqlite3.Error as exc:
             # Kept pending: the next write tries again, and this process still counts it.
             logger.warning("could not write usage statistics: %s", exc)
@@ -1038,15 +1091,26 @@ class StatsStore:
         self._last_write = time.monotonic()
         if prune:
             self._last_prune = self._last_write
+        if reclaim:
+            # Outside the transaction and the store lock: a VACUUM holds the database lock for
+            # as long as it takes, and nothing that only counts a call should wait on it.
+            self._db.reclaim()
 
     def _prune(self, conn: sqlite3.Connection, now: float) -> None:
+        """Forget what has aged out. With ``auto_clean`` off nothing is ever forgotten."""
+        if not self.auto_clean:
+            return
         conn.execute("DELETE FROM calls WHERE ts < ?", (now - max(1, int(self.keep_days)) * 86400,))
         cutoff = now - KEEP_HOURLY_DAYS * 86400
         conn.execute("DELETE FROM usage_hourly WHERE bucket_start < ?", (cutoff,))
         conn.execute("DELETE FROM usage_hist_hourly WHERE bucket_start < ?", (cutoff,))
+        # The triggers drop each trace's references with it; a blob nothing references any more goes too.
+        conn.execute("DELETE FROM trace_blobs WHERE id NOT IN (SELECT blob_id FROM call_trace_blobs)")
 
     def _clear_pending_locked(self) -> None:
         self._pending_traces = {}
+        self._pending_blobs = {}
+        self._pending_blob_refs = set()
         self._pending_calls = []
         self._pending_buckets = {}
         self._pending_hist = {}

@@ -9,6 +9,8 @@ const props = defineProps<{ seq: number }>();
 const { t } = useI18n();
 const { data, isPending, error, refetch } = useCallDetail(computed(() => props.seq));
 const trace = computed(() => data.value?.trace);
+/** A call retention removed: its detail is an empty shell, which reads as "nothing kept", not as a failure. */
+const pruned = computed(() => data.value?.pruned === true);
 </script>
 
 <template>
@@ -30,7 +32,7 @@ const trace = computed(() => data.value?.trace);
         </template>
         <p v-else class="type-body-small muted">{{ t('usage.noUpstreamCapture') }}</p>
       </div>
-      <EmptyState v-else key="empty" :icon="icons.FileText" :title="t('usage.payloads')" :text="t('usage.noPayloads')" />
+      <EmptyState v-else key="empty" :icon="pruned ? icons.Trash2 : icons.FileText" :title="t('usage.payloads')" :text="pruned ? t('usage.prunedPayloads') : t('usage.noPayloads')" />
     </FadeSwap>
   </PageSection>
 </template>

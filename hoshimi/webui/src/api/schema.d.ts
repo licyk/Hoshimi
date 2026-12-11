@@ -176,6 +176,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/credits/quota-detection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Quota Detection
+         * @description How each account's quota would be found — a local answer, no station is asked.
+         *
+         *     This is what a page shows to explain a number's origin: which known station
+         *     the base URL belongs to, or that nothing is known and probing would try.
+         */
+        get: operations["get_quota_detection"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/credits/quota-profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Quota Profiles
+         * @description The stations this gateway knows how to read quota from, and the paths probing tries.
+         */
+        get: operations["list_quota_profiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/credits/refresh": {
         parameters: {
             query?: never;
@@ -1049,6 +1092,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/stats/blobs/{blob_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Stats Blob
+         * @description An image a stored payload references (``{"$blob": id}``), by content.
+         *
+         *     Kept while any call's payload references it; gone once retention or a
+         *     reset removed the last of them, which answers 404 — an ``<img>`` that
+         *     fails to load is the right outcome for a picture nothing keeps any more.
+         *     Management authentication applies.
+         */
+        get: operations["get_stats_blob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/stats/calls": {
         parameters: {
             query?: never;
@@ -1058,7 +1126,8 @@ export interface paths {
         };
         /**
          * List Stats Calls
-         * @description Recorded calls, newest first, over the whole retention (``server.stats_keep_days``).
+         * @description Recorded calls, newest first, over the whole retention (``server.stats_keep_days``
+         *     while ``server.stats_auto_clean`` is on; everything while it is off).
          */
         get: operations["list_stats_calls"];
         put?: never;
@@ -1078,7 +1147,13 @@ export interface paths {
         };
         /**
          * Get Stats Call
-         * @description Full captured payloads; historical calls have a null trace. Management authentication applies.
+         * @description Full captured payloads; historical calls have a null trace.
+         *
+         *     A call that retention removed answers 200 with ``pruned`` true and no
+         *     trace: a client that still holds the row from a page it loaded earlier
+         *     shows "nothing kept", never an error. (A ``seq`` this database never
+         *     issued answers the same way — there is nothing to tell apart.)
+         *     Management authentication applies.
          */
         get: operations["get_stats_call"];
         put?: never;
@@ -1477,24 +1552,50 @@ export interface components {
             /** Provider */
             provider?: string | null;
         };
-        /** BalanceRow */
+        /**
+         * BalanceRow
+         * @description One account's balance or quota.
+         *
+         *     ``available`` and ``unit`` are the whole answer for a station that sells
+         *     credit and are what this API has always returned. ``windows`` adds what a
+         *     subscription station reports (five hours, a week, a month), ``plan`` the
+         *     plan it is on, ``is_valid`` whether the credential still works (``None``
+         *     when the station does not say), and ``source`` where the reading came
+         *     from: ``native`` for a lane's own endpoint, ``profile`` for a known
+         *     station's, ``probe`` for one that was found by trying, ``headers`` for a
+         *     rate-limit header, ``configured`` for one the operator set by hand.
+         */
         BalanceRow: {
             /** Account */
             account: string;
             /** Available */
             available: number | null;
+            /** Is Valid */
+            is_valid: boolean | null;
             /**
              * Message
              * @default
              */
             message: string;
+            /**
+             * Plan
+             * @default
+             */
+            plan: string;
             /** Provider */
             provider: string;
+            /**
+             * Source
+             * @default native
+             */
+            source: string;
             /**
              * Unit
              * @default credits
              */
             unit: string;
+            /** Windows */
+            windows: components["schemas"]["QuotaWindowRow"][];
         };
         /** Branch */
         Branch: {
@@ -1505,6 +1606,11 @@ export interface components {
         CallDetail: {
             /** Id */
             id: string;
+            /**
+             * Pruned
+             * @default false
+             */
+            pruned: boolean;
             trace: components["schemas"]["CallPayloads"] | null;
         };
         /** CallPage */
@@ -1514,7 +1620,12 @@ export interface components {
             /** Next */
             next: number | null;
         };
-        /** CallPayloads */
+        /**
+         * CallPayloads
+         * @description What one call carried. ``$blob`` objects name an image stored once in ``trace_blobs``
+         *     (``/stats/blobs/{id}``); a body of ``{"$ref": path}`` names the first copy of a body this
+         *     trace repeats (``client_request``, ``request``, ``upstream[0].request`` …).
+         */
         CallPayloads: {
             /** Client Request */
             client_request: {
@@ -3047,6 +3158,95 @@ export interface components {
             /** Options */
             options: string[];
         };
+        /**
+         * QuotaDetection
+         * @description How one account's quota would be found, without asking any station.
+         */
+        QuotaDetection: {
+            /** Account */
+            account: string;
+            /**
+             * Base Url
+             * @default
+             */
+            base_url: string;
+            /**
+             * Endpoint
+             * @default
+             */
+            endpoint: string;
+            /**
+             * Origin
+             * @default
+             */
+            origin: string;
+            /**
+             * Profile
+             * @default
+             */
+            profile: string;
+            /** Provider */
+            provider: string;
+            /**
+             * Would Probe
+             * @default false
+             */
+            would_probe: boolean;
+        };
+        /**
+         * QuotaProfileInfo
+         * @description A known station's quota profile, for the page that lists them.
+         */
+        QuotaProfileInfo: {
+            /** Endpoint */
+            endpoint: string;
+            /** Hosts */
+            hosts: string[];
+            /** Id */
+            id: string;
+            /**
+             * Notes
+             * @default
+             */
+            notes: string;
+            /** Path Prefixes */
+            path_prefixes: string[];
+            /** Unit */
+            unit: string;
+            /** Windows */
+            windows: string[];
+        };
+        /** QuotaProfileList */
+        QuotaProfileList: {
+            /** Probe Candidates */
+            probe_candidates: string[];
+            /** Profiles */
+            profiles: components["schemas"]["QuotaProfileInfo"][];
+        };
+        /**
+         * QuotaWindowRow
+         * @description One window of an account's allowance, as the API returns it.
+         */
+        QuotaWindowRow: {
+            /** Name */
+            name: string;
+            /** Remaining */
+            remaining: number | null;
+            /**
+             * Resets At
+             * @default
+             */
+            resets_at: string;
+            /** Total */
+            total: number | null;
+            /**
+             * Unit
+             * @default
+             */
+            unit: string;
+            /** Used */
+            used: number | null;
+        };
         /** RefreshOutcome */
         RefreshOutcome: {
             /** Account */
@@ -3130,12 +3330,15 @@ export interface components {
             default_model: string | null;
             /** Host */
             host: string;
-            /** Max Body Bytes */
-            max_body_bytes: number;
             /** Model Api Key Configured */
             model_api_key_configured: boolean;
             /** Port */
             port: number;
+            /**
+             * Stats Auto Clean
+             * @default true
+             */
+            stats_auto_clean: boolean;
             /**
              * Stats Keep Days
              * @default 90
@@ -3798,6 +4001,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_quota_detection: {
+        parameters: {
+            query?: {
+                provider?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotaDetection"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_quota_profiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotaProfileList"];
                 };
             };
         };
@@ -6517,6 +6771,37 @@ export interface operations {
             };
         };
     };
+    get_stats_blob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                blob_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_stats_calls: {
         parameters: {
             query?: {
@@ -6581,13 +6866,6 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["CallDetail"];
                 };
-            };
-            /** @description Call not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
             /** @description Validation Error */
             422: {

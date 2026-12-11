@@ -9,10 +9,10 @@
     "strict_port": false,
     "access_token": "tool-access-key",
     "model_api_key": "model-api-key",
-    "max_body_bytes": 16777216,
     "auto_refresh": true,
     "auto_checkin": true,
     "check_updates": true,
+    "stats_auto_clean": true,
     "stats_keep_days": 90
   },
   "security": {

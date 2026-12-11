@@ -21,17 +21,14 @@ The **General** section:
 | **Language** | None (browser) | **Auto detect (system language)**, English, 简体中文, 日本語 |
 | **Default model** | `server.default_model` | Used when a request does not name a model. Searchable; **None** means a request must name its model |
 
-The **Requests** section, limits applied to every request the gateway accepts:
-
-| Setting | Config key | Default | What it does |
-| --- | --- | --- | --- |
-| **Maximum request size (bytes)** | `server.max_body_bytes` | 16777216 (16 MiB) | Larger request bodies are refused. The arrows step by 1 MiB |
-
 The **Usage history** section:
 
 | Setting | Config key | Default | What it does |
 | --- | --- | --- | --- |
-| **Keep calls for (days)** | `server.stats_keep_days` | 90 | Older call records are removed; hourly totals are kept for 120 days and daily totals forever. The data is in `hoshimi.db` in the data folder. See [Usage](/docs/guide-usage) |
+| **Clean up old calls automatically** | `server.stats_auto_clean` | on | Calls older than the retention period are deleted with their captured payloads, and the database file shrinks as they go; a cleaned-up call shows an empty detail. Off keeps everything forever and the file only grows |
+| **Keep calls for (days)** | `server.stats_keep_days` | 90 | With auto-clean on, older call records are removed; hourly totals are kept for 120 days and daily totals forever. The data is in `hoshimi.db` in the data folder. See [Usage](/docs/guide-usage) |
+
+The gateway puts no limit on request size: one request from a long agent session carries its whole context, and refusing it would only fail the call.
 
 The **Playground** section, how the Playground talks to models:
 

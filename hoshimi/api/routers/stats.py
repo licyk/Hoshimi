@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import Field
 
 from hoshimi.api.deps import ServicesDep
@@ -146,6 +146,10 @@ class CallPage(Record):
 
 
 class CallPayloads(Record):
+    """What one call carried. ``$blob`` objects name an image stored once in ``trace_blobs``
+    (``/stats/blobs/{id}``); a body of ``{"$ref": path}`` names the first copy of a body this
+    trace repeats (``client_request``, ``request``, ``upstream[0].request`` …)."""
+
     request: Any = None
     response: dict[str, Any]
     client_request: dict[str, Any] | None = None
@@ -156,6 +160,9 @@ class CallPayloads(Record):
 class CallDetail(Record):
     id: str
     trace: CallPayloads | None = None
+    pruned: bool = False
+    """True when the call existed but was removed by retention (``server.stats_auto_clean``). The
+    detail is then an empty shell: a reader shows "nothing kept" rather than a failed request."""
 
 
 class LiveCall(Record):
@@ -315,7 +322,8 @@ def list_stats_calls(
     until: Annotated[datetime | None, Query(description="Calls before this ISO 8601 datetime (exclusive).")] = None,
     q: Annotated[str | None, Query(description="Case-insensitive text in the model, provider, account, error code, error message or finish reason.")] = None,
 ) -> CallPage:
-    """Recorded calls, newest first, over the whole retention (``server.stats_keep_days``)."""
+    """Recorded calls, newest first, over the whole retention (``server.stats_keep_days``
+    while ``server.stats_auto_clean`` is on; everything while it is off)."""
     rows, cursor = services.stats.calls(
         limit=limit,
         before=before,
@@ -332,13 +340,36 @@ def list_stats_calls(
     return CallPage(calls=[call_record(row, names) for row in rows], next=cursor)
 
 
-@router.get("/stats/calls/{seq}", operation_id="get_stats_call", responses={404: {"description": "Call not found"}})
+@router.get("/stats/calls/{seq}", operation_id="get_stats_call")
 def get_stats_call(seq: int, services: ServicesDep) -> CallDetail:
-    """Full captured payloads; historical calls have a null trace. Management authentication applies."""
+    """Full captured payloads; historical calls have a null trace.
+
+    A call that retention removed answers 200 with ``pruned`` true and no
+    trace: a client that still holds the row from a page it loaded earlier
+    shows "nothing kept", never an error. (A ``seq`` this database never
+    issued answers the same way — there is nothing to tell apart.)
+    Management authentication applies.
+    """
     detail = services.stats.call_trace(seq)
     if detail is None:
-        raise HTTPException(status_code=404, detail="Call not found")
-    return CallDetail.model_validate(detail)
+        return CallDetail(id="", trace=None, pruned=True)
+    return CallDetail.model_validate({**detail, "pruned": False})
+
+
+@router.get("/stats/blobs/{blob_id}", operation_id="get_stats_blob")
+def get_stats_blob(blob_id: str, services: ServicesDep) -> Response:
+    """An image a stored payload references (``{"$blob": id}``), by content.
+
+    Kept while any call's payload references it; gone once retention or a
+    reset removed the last of them, which answers 404 — an ``<img>`` that
+    fails to load is the right outcome for a picture nothing keeps any more.
+    Management authentication applies.
+    """
+    stored = services.stats.blob(blob_id)
+    if stored is None:
+        raise HTTPException(status_code=404, detail="Blob not found")
+    mime, data = stored
+    return Response(content=data, media_type=mime, headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
 
 @router.delete("/stats", operation_id="reset_stats")

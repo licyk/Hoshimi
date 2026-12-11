@@ -24,7 +24,6 @@ class SecurityPolicy:
     hosts: set[str] = field(default_factory=set)
     origins: set[str] = field(default_factory=set)
     allow_all_origins: bool = False
-    max_body_bytes: int = 0
 
 
 def parse_networks(values: Iterable[str]) -> list[ipaddress._BaseNetwork]:
@@ -72,7 +71,6 @@ def build_policy(settings: Settings) -> SecurityPolicy:
         hosts=hosts,
         origins=origins,
         allow_all_origins=allow_all,
-        max_body_bytes=settings.max_body_bytes,
     )
 
 

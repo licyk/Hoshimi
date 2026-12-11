@@ -1,5 +1,6 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/vue-query';
 import { computed, type Ref } from 'vue';
+import { authedFetch } from '@/api/chat';
 import { api, unwrap } from '@/api/client';
 import { keys } from '@/api/queries/keys';
 import type { CallPage } from '@/api/types';
@@ -78,6 +79,29 @@ export const useCallDetail = (seq: Ref<number | null>) =>
     // A finished usage row can precede the final serialized response by a few frames.
     refetchInterval: (query) => query.state.data?.trace?.client_response?.finished === false ? 1000 : false,
   });
+
+/** Object URLs of stored payload images, by blob id: one fetch each for the page's life. */
+const blobUrls = new Map<string, Promise<string>>();
+
+/**
+ * An image a payload references (``{"$blob": id}``), stored once by content in ``hoshimi.db``.
+ * Fetched with the access key — an ``<img src>`` cannot send one — and cached: the same image
+ * stands in every call of a session, and the detail sheet opens many of them.
+ */
+export function traceBlobUrl(id: string): Promise<string> {
+  let url = blobUrls.get(id);
+  if (!url) {
+    url = authedFetch(`/api/v1/stats/blobs/${encodeURIComponent(id)}`, { method: 'GET' })
+      .then((response) => {
+        if (!response.ok) throw new Error(String(response.status));
+        return response.blob();
+      })
+      .then((blob) => URL.createObjectURL(blob));
+    url.catch(() => blobUrls.delete(id));
+    blobUrls.set(id, url);
+  }
+  return url;
+}
 
 /** Forget every counter and call: the report starts again from nothing. */
 export function useResetStats() {

@@ -31,6 +31,13 @@ DB_FILE_NAME = "hoshimi.db"
 
 MEMORY = ":memory:"
 
+RECLAIM_MIN_FILE_BYTES = 64 * 1024 * 1024
+"""A file smaller than this is never rebuilt: the write lock is worth more than the pages."""
+RECLAIM_MIN_FREE_BYTES = 32 * 1024 * 1024
+"""And at least this much must be unused inside the file before a rebuild is worth its lock."""
+RECLAIM_FREE_SHARE = 0.1
+"""And the unused part must be at least this share of the live data, so a file that is mostly rows is left alone."""
+
 _BUCKET_COLUMNS = """
         input          INTEGER NOT NULL DEFAULT 0,
         output         INTEGER NOT NULL DEFAULT 0,
@@ -280,6 +287,38 @@ MIGRATIONS: list[str] = [
         DELETE FROM call_traces WHERE call_id = OLD.id;
     END;
     """,
+    # 12: large inline bodies (images inlined as data URLs, so far) are stored once by content hash and
+    # referenced from every payload that carries them (hoshimi.core.call_trace.dedupe_trace).
+    # A blob lives while any trace references it: call_trace_blobs rows go with their trace.
+    """
+    CREATE TABLE trace_blobs (
+        id          TEXT PRIMARY KEY,
+        mime        TEXT    NOT NULL,
+        size        INTEGER NOT NULL,
+        data        BLOB    NOT NULL,
+        created_at  REAL    NOT NULL
+    );
+    CREATE TABLE call_trace_blobs (
+        call_id     TEXT    NOT NULL,
+        blob_id     TEXT    NOT NULL,
+        PRIMARY KEY (call_id, blob_id)
+    ) WITHOUT ROWID;
+    CREATE INDEX call_trace_blobs_blob ON call_trace_blobs(blob_id);
+    CREATE TRIGGER calls_delete_trace_blobs AFTER DELETE ON calls
+    BEGIN
+        DELETE FROM call_trace_blobs WHERE call_id = OLD.id;
+    END;
+    """,
+    # 13: where a station's quota endpoint was found, so it is probed once and remembered
+    # (hoshimi.core.quota_profiles). Keyed by origin and by the credential shape that
+    # answered, so two accounts on one relay do not inherit each other's discovery.
+    """
+    CREATE TABLE quota_endpoints (
+        origin     TEXT PRIMARY KEY,
+        endpoint   TEXT    NOT NULL,
+        found_at   REAL    NOT NULL
+    );
+    """,
 ]
 
 
@@ -300,12 +339,24 @@ class Database:
         self._lock = threading.RLock()
         self._closed = False
         with self._lock:
+            # Freed pages go back to the file instead of waiting for a VACUUM that nothing
+            # scheduled: a table that prunes in place must shrink in place, or the file
+            # only ever grows. SQLite only honours the switch while the file is still empty —
+            # and switching to WAL writes the header, so this must come *first*. An existing
+            # file (every install before this one) is rebuilt once, here, at open: a VACUUM
+            # on a 41 GB file is a long start, but it is the start the operator asked for by
+            # upgrading, and it never has to happen again.
+            self.created = self.schema_version == 0
+            if not self.memory:
+                self._conn.execute("PRAGMA auto_vacuum = FULL")
+                # 1 = FULL: freed pages are moved to the free list and the file is truncated.
+                if not self.created and int(self._conn.execute("PRAGMA auto_vacuum").fetchone()[0]) != 1:
+                    self._conn.execute("VACUUM")
             self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.execute("PRAGMA synchronous=NORMAL")
             # The command line may read the same file while a server writes it.
             self._conn.execute("PRAGMA busy_timeout=5000")
-        self.created = self.schema_version == 0
-        self.migrate()
+            self.migrate()
 
     @property
     def memory(self) -> bool:
@@ -368,6 +419,43 @@ class Database:
                 return
             self._closed = True
             self._conn.close()
+
+    def reclaim(self) -> bool:
+        """Rebuild the file when it has grown past what its rows account for.
+
+        ``auto_vacuum = FULL`` already truncates the file as rows are deleted,
+        so this is not what keeps a pruned database small — it is for the
+        pages that stay half-empty: a blob row rewritten in place, a page
+        freed inside a b-tree page but not at its end. ``dbstat`` says how
+        much of the file the rows really fill; a file more than
+        :data:`RECLAIM_FREE_SHARE` larger than that is rebuilt. It takes a
+        write lock for the duration and roughly doubles the disk footprint
+        while it runs, so it is called on a timer, and only when it is worth
+        it. False when nothing was done (in memory, or the file is compact).
+        """
+        with self._lock:
+            if self._closed or self.memory:
+                return False
+            page_size = int(self._conn.execute("PRAGMA page_size").fetchone()[0])
+            pages = int(self._conn.execute("PRAGMA page_count").fetchone()[0])
+            file_bytes = pages * page_size
+            if file_bytes < RECLAIM_MIN_FILE_BYTES:
+                return False
+            try:
+                live = int(self._conn.execute("SELECT COALESCE(SUM(pgsize), 0) FROM dbstat").fetchone()[0])
+            except sqlite3.Error:
+                # dbstat is an optional compile-time module; without it, trust auto_vacuum alone.
+                return False
+            if file_bytes - live < RECLAIM_MIN_FREE_BYTES or file_bytes - live < live * RECLAIM_FREE_SHARE:
+                return False
+            try:
+                self._conn.execute("VACUUM")
+                self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            except sqlite3.Error as exc:
+                logger.warning("could not reclaim space in %s: %s", self.path, exc)
+                return False
+            logger.info("Reclaimed %d bytes of unused space from %s", file_bytes - live, self.path)
+            return True
 
     # -- meta ------------------------------------------------------------- #
     def get_meta(self, key: str) -> str | None:

@@ -33,11 +33,11 @@ class ServerView(Record):
     allow_cidrs: list[str]
     allow_hosts: list[str]
     allow_origins: list[str]
-    max_body_bytes: int
     default_model: str | None
     auto_refresh: bool
     auto_checkin: bool
     check_updates: bool = True
+    stats_auto_clean: bool = True
     stats_keep_days: int = 90
 
 
@@ -173,11 +173,11 @@ def _view(services: Services, request: Request | None = None) -> SettingsView:
             allow_cidrs=list(settings.allow_cidrs),
             allow_hosts=list(settings.allow_hosts),
             allow_origins=list(settings.allow_origins),
-            max_body_bytes=settings.max_body_bytes,
             default_model=settings.default_model,
             auto_refresh=settings.auto_refresh,
             auto_checkin=settings.auto_checkin,
             check_updates=settings.check_updates,
+            stats_auto_clean=settings.stats_auto_clean,
             stats_keep_days=settings.stats_keep_days,
         ),
         providers=[

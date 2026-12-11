@@ -74,11 +74,11 @@ Hoshimi 不认识的顶层键和字段在读取时被忽略，并且**在下一�
 | `server.access_token` | 字符串或 `null` | 未设置 | 工具访问密钥：保护管理接口 `/api/*`、`/docs` 和 `/openapi.json`，也是网页界面的登录密钥。空字符串等同未设置 |
 | `server.model_api_key` | 字符串或 `null` | 未设置 | 模型 API 密钥：独立保护外部模型接口 `/v1/*`。空字符串等同未设置 |
 | `server.default_model` | 字符串或 `null` | 未设置 | 请求没有带 `model` 时使用的模型（`provider/model` 或模型 id） |
-| `server.max_body_bytes` | 正整数 | `16777216`（16 MiB） | 请求体大小上限。会被校验并显示在设置中，但当前版本的请求处理并不读取它 |
 | `server.auto_refresh` | 布尔 | `true` | 定时续期即将过期的凭据（每 30 分钟一轮）。`false` 时只能手动续期 |
 | `server.auto_checkin` | 布尔 | `true` | 每天定时为各站点签到领取免费额度。`false` 时只能手动签到 |
 | `server.check_updates` | 布尔 | `true` | 启动时和之后每天向 PyPI 查询是否有新版本，结果显示在 **概览** 页。`false` 时不发出这个请求 |
-| `server.stats_keep_days` | 整数 ≥ 1 | `90` | 每一条调用记录在 `hoshimi.db` 中保留的天数。每小时和每日汇总不受影响，见[用量统计](/docs/advanced-usage) |
+| `server.stats_auto_clean` | 布尔 | `true` | 自动清理：删除超过 `server.stats_keep_days` 的调用记录及其请求与响应正文，数据库文件随之缩小；被清理的记录在详情中显示为空。`false` 时永久保留，文件只会增长 |
+| `server.stats_keep_days` | 整数 ≥ 1 | `90` | 自动清理开启时，每一条调用记录在 `hoshimi.db` 中保留的天数。每小时和每日汇总不受影响，见[用量统计](/docs/advanced-usage) |
 
 <Callout type="info" title="定时任务与 hoshimi serve 的参数">
 
@@ -176,8 +176,8 @@ Hoshimi 不认识的顶层键和字段在读取时被忽略，并且**在下一�
 | 错误信息 | 原因 |
 | --- | --- |
 | `server.port must be between 0 and 65535` | 端口超出范围 |
-| `server.max_body_bytes must be positive.` | 请求体上限不是正数 |
 | `server.stats_keep_days must be at least 1.` / `must be a whole number of days` | 保留天数小于 1 或不是整数 |
+| `server.stats_auto_clean must be true or false` | 不是布尔值 |
 | `server.access_token must be a string or null` | 密钥不是字符串 |
 | `server.strict_port must be true or false`、`server.check_updates must be true or false` | 不是布尔值 |
 | `network.mode must be auto, direct or proxy (inherit for providers)` | 模式拼错；`inherit` 只能用于渠道 |
@@ -205,7 +205,7 @@ Hoshimi 不认识的顶层键和字段在读取时被忽略，并且**在下一�
 | `server.access_token`、`server.model_api_key`、`security.allow_cidrs`、`server.default_model` | 立即 |
 | `security.allow_origins` | 来源检查立即生效；浏览器跨域所需的 CORS 响应头使用启动时的列表，修改后需重启 |
 | `network`、`providers.*` | 立即作用于新请求；只有输入发生变化的渠道会被重建，正在进行的流式回复在原连接上完成 |
-| `server.stats_keep_days` | 下一次清理时（随新记录触发，最多每分钟一次） |
+| `server.stats_auto_clean`、`server.stats_keep_days` | 下一次清理时（随新记录触发，最多每分钟一次）；关闭后立即停止清理 |
 | `server.check_updates` | 立即 |
 | `server.auto_refresh`、`server.auto_checkin` | 见上文的说明 |
 | `playground.*` | 下一条消息起 |

@@ -74,11 +74,11 @@ Top-level keys and fields Hoshimi does not know are ignored when the file is rea
 | `server.access_token` | string or `null` | not set | Tool access key: protects the management API `/api/*`, `/docs` and `/openapi.json`, and is the Web UI's sign-in key. An empty string means not set |
 | `server.model_api_key` | string or `null` | not set | Model API key: separately protects the external model API `/v1/*`. An empty string means not set |
 | `server.default_model` | string or `null` | not set | Model used when a request has no `model` (`provider/model` or a model id) |
-| `server.max_body_bytes` | positive integer | `16777216` (16 MiB) | Request body size limit. It is validated and shown in Settings, but this version's request handling does not read it |
 | `server.auto_refresh` | boolean | `true` | Renew credentials that are about to expire on a timer (one round every 30 minutes). `false` leaves renewal to you |
 | `server.auto_checkin` | boolean | `true` | Check in to each station once a day for free credits. `false` leaves check-in to you |
 | `server.check_updates` | boolean | `true` | Ask PyPI at startup and then daily whether a newer release exists; shown on the **Overview** page. `false` makes no such request |
-| `server.stats_keep_days` | integer ≥ 1 | `90` | Days each recorded call is kept in `hoshimi.db`. Hourly and daily totals are not affected; see [Usage statistics](/docs/advanced-usage) |
+| `server.stats_auto_clean` | boolean | `true` | Auto-clean: delete calls older than `server.stats_keep_days` together with their captured payloads, and shrink the database file as they go; a cleaned-up call shows an empty detail. `false` keeps everything forever and the file only grows |
+| `server.stats_keep_days` | integer ≥ 1 | `90` | With auto-clean on, days each recorded call is kept in `hoshimi.db`. Hourly and daily totals are not affected; see [Usage statistics](/docs/advanced-usage) |
 
 <Callout type="info" title="Timers and the hoshimi serve options">
 
@@ -176,8 +176,8 @@ Every save (Web UI, API, `hoshimi config set`) and every start (`hoshimi serve`,
 | Error message | Cause |
 | --- | --- |
 | `server.port must be between 0 and 65535` | Port out of range |
-| `server.max_body_bytes must be positive.` | Body limit is not positive |
 | `server.stats_keep_days must be at least 1.` / `must be a whole number of days` | Retention below 1 or not a whole number |
+| `server.stats_auto_clean must be true or false` | Not a boolean |
 | `server.access_token must be a string or null` | Key is not a string |
 | `server.strict_port must be true or false`, `server.check_updates must be true or false` | Not a boolean |
 | `network.mode must be auto, direct or proxy (inherit for providers)` | Misspelt mode; `inherit` is for channels only |
@@ -205,7 +205,7 @@ When saved from the Web UI or the management API:
 | `server.access_token`, `server.model_api_key`, `security.allow_cidrs`, `server.default_model` | At once |
 | `security.allow_origins` | The origin check at once; the CORS response headers browsers need use the list from startup, so restart after a change |
 | `network`, `providers.*` | At once, for new requests; only channels whose inputs changed are rebuilt, and streaming replies finish on their original connections |
-| `server.stats_keep_days` | At the next pruning (triggered by new records, at most once a minute) |
+| `server.stats_auto_clean`, `server.stats_keep_days` | At the next pruning (triggered by new records, at most once a minute); turning it off stops pruning at once |
 | `server.check_updates` | At once |
 | `server.auto_refresh`, `server.auto_checkin` | See the note above |
 | `playground.*` | From the next message |

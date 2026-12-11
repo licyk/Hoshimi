@@ -34,13 +34,46 @@ describe('call payload details', () => {
     isPending.value = false;
     data.value = { id: 'old', trace: null };
     await w.vm.$nextTick();
-    expect(w.text()).toContain('历史记录未采集');
+    expect(w.text()).toContain('升级前的调用未采集');
+    expect(w.text()).not.toContain('按保留天数自动清理');
     error.value = new Error('404 Not Found');
     await w.vm.$nextTick();
     expect(w.text()).toContain('404 Not Found');
-    expect(w.text()).not.toContain('历史记录未采集');
+    expect(w.text()).not.toContain('升级前的调用未采集');
     await w.findComponent(AppButton).trigger('click');
     expect(refetch).toHaveBeenCalledOnce();
+  });
+
+  it('shows a call removed by auto-clean as an empty detail, not as a failure', async () => {
+    data.value = { id: '', trace: null, pruned: true };
+    const w = mount(CallPayloads, { props: { seq: 7 } });
+    expect(w.text()).toContain('按保留天数自动清理');
+    expect(w.find('.error-notice').exists()).toBe(false);
+    expect(w.findComponent(AppButton).exists()).toBe(false);
+  });
+
+  it('spells out a body reference where it stands and renders an image reference as the image', async () => {
+    const blob = { $blob: 'a'.repeat(32), mime: 'image/png', size: 2048 };
+    data.value = { id: 'one', trace: {
+      request: { model: 'm' },
+      response: { chunks: [], complete: true },
+      client_request: { method: 'POST', body: JSON.stringify({ messages: [{ content: [{ type: 'image_url', image_url: { url: blob } }] }] }), encoding: 'utf-8', complete: true },
+      client_response: { status: 200, body: '', complete: true },
+      upstream: [{ account: 'a1', request: { method: 'POST', url: 'https://x.test', body: { $ref: 'client_request' }, encoding: 'utf-8', complete: true } }],
+    } };
+    const w = mount(CallPayloads, { props: { seq: 1 } });
+    const panels = w.findAllComponents(ExpansionPanel);
+    await panels[0].find('button[aria-expanded]').trigger('click');
+    // The client body keeps its text around the reference, and the reference itself is the image.
+    expect(panels[0].text()).toContain('"method": "POST"');
+    expect(panels[0].find('pre').exists()).toBe(true);
+    expect(panels[0].find('.blob-image').exists()).toBe(true);
+    expect(panels[0].text()).not.toContain('"$blob"');
+    await panels[4].find('button[aria-expanded]').trigger('click');
+    // The upstream body is a reference: the stored object is shown, then which body it repeats, in words.
+    expect(panels[4].text()).toContain('request: 正文与 client_request');
+    expect(panels[4].text()).toContain('client_request');
+    expect(panels[4].text()).toContain('"$ref": "client_request"');
   });
 
   it('expands each payload independently and keeps incomplete badges visible while collapsed', async () => {
@@ -68,7 +101,7 @@ describe('call payload details', () => {
     await panels[4].find('button[aria-expanded]').trigger('click');
     expect(panels[4].find('[role="region"]').exists()).toBe(false);
     expect(panels[5].find('[role="region"]').exists()).toBe(true);
-    expect(w.text()).not.toContain('历史记录未采集');
+    expect(w.text()).not.toContain('未保留');
   });
 
   it('renders SSE bodies as text, preserving newlines and never executing markup', async () => {

@@ -8,7 +8,7 @@ const state = vi.hoisted(() => ({ update: vi.fn() }));
 const route = reactive({ query: {} as Record<string, string> });
 const settings = ref({
   data_dir: '/data', config_path: '/data/config.json', restart_required: false, network: { mode: 'auto', proxy_configured: false, system_proxy: false }, providers: [],
-  server: { host: '127.0.0.1', port: 10600, allow_cidrs: ['10.0.0.0/8'], allow_hosts: [], allow_origins: [], auto_checkin: true, auto_refresh: true, default_model: null, max_body_bytes: 1000, access_token_configured: false, model_api_key_configured: false, strict_port: false, stats_keep_days: 90 },
+  server: { host: '127.0.0.1', port: 10600, allow_cidrs: ['10.0.0.0/8'], allow_hosts: [], allow_origins: [], auto_checkin: true, auto_refresh: true, default_model: null, access_token_configured: false, model_api_key_configured: false, strict_port: false, stats_auto_clean: true, stats_keep_days: 90 },
   listening: { host: '127.0.0.1', port: 10601, requested_port: 10600, fallback: true },
   playground: { system_prompt: '', title_model: '', vision_model: 'auto', tools: ['read'], workspace: '', workspace_path: '/data/workspace', approval: 'review', review_model: '', shell: 'auto', shell_in_effect: 'bash', shells: ['bash', 'sh'], search_url: '', auto_compact: true, compact_threshold: 0.85, compact_model: '' },
 });
@@ -49,10 +49,19 @@ describe('settings', () => {
 
   it('shows one tab at a time and keeps the tab in the address', async () => {
     const w = mount(SettingsView, { global: { plugins: [createPinia()] } });
-    expect(w.findAll('h2').map((h) => h.text())).toEqual(['General', 'Requests', 'Usage history', 'Playground', 'Context']);
+    expect(w.findAll('h2').map((h) => h.text())).toEqual(['General', 'Usage history', 'Playground', 'Context']);
     await w.findAll('.tab').find((t) => t.text() === 'Security')!.trigger('click');
     expect(route.query.tab).toBe('security');
     expect(w.findAll('h2').map((h) => h.text())).toEqual(['Security']);
+  });
+
+  it('has no request-size limit any more, and switches auto-clean with the retention days', async () => {
+    const w = mount(SettingsView, { global: { plugins: [createPinia()] } });
+    expect(w.text()).not.toContain('Maximum request size');
+    const row = w.findAll('.switch').find((s) => s.text() === 'Clean up old calls automatically');
+    expect(row).toBeDefined();
+    await row!.trigger('click');
+    expect(state.update.mock.calls[0][0]).toEqual({ server: { stats_auto_clean: false } });
   });
 
   it('saves the Playground system prompt with the other general settings', async () => {

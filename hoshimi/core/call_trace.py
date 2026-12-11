@@ -1,14 +1,32 @@
-"""Per-call payload capture, scoped to iterator operations rather than worker threads."""
+"""Per-call payload capture, scoped to iterator operations rather than worker threads.
+
+Two things keep a trace small enough to keep for every call of a long agent
+session, where one request can carry tens of megabytes of context:
+
+- A body is stored once. The gateway sees the same request three times — as
+  the client's raw HTTP body, as the parsed model input, and as the body it
+  forwards upstream — and a trace used to keep all three in full. Now a body
+  that is byte-identical to one already in this trace is replaced by a
+  reference to it (``{"$ref": "request"}``), and a body that is merely the
+  same JSON is referenced too with its own ``bytes``/``encoding`` kept.
+- Large inline media is stored by content. Images inlined as ``data:`` URLs
+  are cut out of every body into ``trace_blobs`` (one row per distinct
+  content, shared by every call that carries the same image) and replaced by
+  ``{"$blob": "<id>", ...}``. The same image re-sent on each turn of a
+  session, which is what an agent does, is stored once for the whole session.
+"""
 
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import logging
 import re
 import zlib
 from collections.abc import Callable, Iterator
 from contextvars import ContextVar
+from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -18,6 +36,11 @@ logger = logging.getLogger(__name__)
 current_trace: ContextVar[CallTrace | None] = ContextVar("call_trace", default=None)
 current_exchange: ContextVar[ClientExchange | None] = ContextVar("call_exchange", default=None)
 _SECRET = re.compile(r"authorization|cookie|api[-_]?key|token|secret|password|credential|signature|^key$|^dpop$", re.IGNORECASE)
+_DATA_URL = re.compile(r'("?)data:(image/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)("?)')
+BLOB_MIN_BYTES = 16 * 1024
+"""Inline images smaller than this stay inline: a reference row costs more than the bytes."""
+BLOB_TAG = "$blob"
+REF_TAG = "$ref"
 
 
 def safe_headers(headers: Any) -> dict[str, str]:
@@ -40,6 +63,120 @@ def json_value(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         return [json_value(item) for item in value]
     return value
+
+
+@dataclass
+class TraceBlobs:
+    """The inline media cut out of one trace, by content id, and where it was referenced."""
+
+    blobs: dict[str, tuple[str, bytes]] = field(default_factory=dict)
+    referenced: set[str] = field(default_factory=set)
+
+    def add(self, mime: str, data: bytes) -> str:
+        blob_id = hashlib.sha256(mime.encode("ascii") + b"\0" + data).hexdigest()[:32]
+        self.blobs.setdefault(blob_id, (mime, data))
+        self.referenced.add(blob_id)
+        return blob_id
+
+
+def extract_blobs(text: str, sink: TraceBlobs) -> tuple[str, bool]:
+    """Replace every large ``data:`` image in ``text`` with a reference; also says whether any was.
+
+    ``text`` is a body as sent, so the replacement has to keep it what it was: a JSON body
+    stays JSON (a quoted URL value becomes the reference object, quotes included), and
+    anything else (SSE, a form) has the reference written where the bare URL stood.
+    """
+    if "base64," not in text:
+        return text, False
+    changed = False
+
+    def replace(match: re.Match[str]) -> str:
+        nonlocal changed
+        quote, mime = match.group(1), match.group(2).lower()
+        closing = match.group(4)
+        try:
+            data = base64.b64decode(re.sub(r"\s+", "", match.group(3)), validate=True)
+        except (ValueError, TypeError):
+            return match.group(0)
+        if len(data) < BLOB_MIN_BYTES:
+            return match.group(0)
+        if quote != closing:
+            # One quote but not the other is not a JSON string value; the URL stays as it is
+            # rather than leaving the body unparseable.
+            return match.group(0)
+        changed = True
+        blob_id = sink.add(mime, data)
+        # Both quotes: the object takes the quoted string's place and the body is still the JSON
+        # it was. No quotes (SSE, a form field, a header): the reference stands where the URL stood.
+        return json.dumps({"$blob": blob_id, "mime": mime, "size": len(data)}, ensure_ascii=False)
+
+    return _DATA_URL.sub(replace, text), changed
+
+
+def _is_body_view(value: Any) -> bool:
+    return isinstance(value, dict) and isinstance(value.get("body"), str) and "encoding" in value and "complete" in value
+
+
+def _body_key(body: str) -> str:
+    """What makes two bodies the same body: their JSON with keys sorted and no whitespace.
+
+    A gateway serializes the client's JSON again on the way upstream, and the two texts
+    differ in nothing but separators. Keying on the text would keep both; keying on the
+    canonical form keeps one, and the first copy is still stored exactly as it was sent.
+    A body that is not JSON (SSE, a form, binary as base64) is keyed on its text.
+    """
+    try:
+        return "json:" + json.dumps(json.loads(body), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    except (ValueError, TypeError):
+        return "text:" + body
+
+
+def _media_to_blob(value: Any, sink: TraceBlobs) -> Any:
+    """Cut inline images out of a parsed JSON tree (``trace.request``, normalized chunks).
+
+    Only a string that *is* a data URL is replaced — by the reference object, in place,
+    so a reader sees ``{"$blob": ...}`` where the URL was. A string that merely contains
+    one (prose, a tool argument) is left alone: it is not an image field.
+    """
+    if isinstance(value, str):
+        if value.startswith("data:") and ";base64," in value:
+            replaced, changed = extract_blobs(value, sink)
+            if changed:
+                return json.loads(replaced)
+        return value
+    if isinstance(value, dict):
+        return {key: _media_to_blob(item, sink) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_media_to_blob(item, sink) for item in value]
+    return value
+
+
+def dedupe_trace(trace: dict[str, Any], sink: TraceBlobs) -> dict[str, Any]:
+    """Store each distinct body once and each distinct image once, across the whole trace."""
+    seen: dict[str, str] = {}
+
+    def walk(value: Any, path: str) -> Any:
+        if isinstance(value, dict):
+            if _is_body_view(value):
+                body, _ = extract_blobs(value["body"], sink)
+                if len(body) >= BLOB_MIN_BYTES:
+                    key = _body_key(body)
+                    first = seen.get(key)
+                    if first is not None:
+                        # Only the body text is replaced; method, url, headers and the body's
+                        # own facts (bytes, encoding, complete) stay, so a reader still sees
+                        # this exchange as it happened and follows one pointer for the text.
+                        return {**value, "body": {"$ref": first}}
+                    seen[key] = path
+                return {**value, "body": body}
+            return {k: walk(v, f"{path}.{k}" if path else k) for k, v in value.items()}
+        if isinstance(value, list):
+            return [walk(item, f"{path}[{index}]") for index, item in enumerate(value)]
+        if isinstance(value, str):
+            return _media_to_blob(value, sink)
+        return value
+
+    return walk(trace, "")
 
 
 class BodyCapture:
@@ -72,7 +209,7 @@ class ClientExchange:
 
 
 class CallTrace:
-    def __init__(self, call_id: str, save: Callable[[str, bytes], None]):
+    def __init__(self, call_id: str, save: Callable[[str, bytes, TraceBlobs | None], None]):
         self.id, self.save = call_id, save
         self.exchange = current_exchange.get()
         if self.exchange is not None:
@@ -83,6 +220,8 @@ class CallTrace:
         self.upstream: list[dict[str, Any]] = []
         self.route: dict[str, Any] = {}
         self.secrets: set[str] = set(self.exchange.secrets) if self.exchange else set()
+        # Filled by pack(): the inline media cut out of this trace, handed to the store with it.
+        self.blobs = TraceBlobs()
 
     def view(self) -> dict[str, Any]:
         exchange = self.exchange
@@ -98,7 +237,7 @@ class CallTrace:
 
     def pack(self) -> bytes | None:
         try:
-            return zlib.compress(json.dumps(self.view(), ensure_ascii=False).encode("utf-8"))
+            return zlib.compress(json.dumps(dedupe_trace(self.view(), self.blobs), ensure_ascii=False).encode("utf-8"))
         except Exception:
             # Observability must never replace the model's answer with a storage error.
             logger.warning("Could not encode call payloads", exc_info=True)
@@ -108,7 +247,7 @@ class CallTrace:
         data = self.pack()
         if data is not None:
             try:
-                self.save(self.id, data)
+                self.save(self.id, data, self.blobs)
             except Exception:
                 logger.warning("Could not save call payloads", exc_info=True)
 

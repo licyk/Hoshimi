@@ -50,7 +50,6 @@ function save(patch: Record<string, unknown>, restart = false) {
   });
 }
 const num = (v: string | number | null) => (v === '' || v === null ? null : Number(v));
-const MIB = 1024 * 1024;
 /** The arrows' names on a number field, from the field's own label. */
 const arrows = (label: string) => ({ increaseLabel: t('common.increase', { name: t(label) }), decreaseLabel: t('common.decrease', { name: t(label) }) });
 
@@ -176,13 +175,8 @@ async function copy(text: string) {
           />
           <p class="type-body-small muted">{{ t('settings.defaultModelHelp') }}</p>
         </PageSection>
-        <PageSection :title="t('settings.requests')" :subtitle="t('settings.requestsHint')">
-          <div class="row">
-            <!-- Stepped by the mebibyte: a byte at a time would take a million clicks to matter. -->
-            <NumberField :model-value="s.server.max_body_bytes" :min="1" :step="MIB" :label="t('settings.maxBodyBytes')" :supporting-text="t('settings.maxBodyBytesHelp')" v-bind="arrows('settings.maxBodyBytes')" @change="save({ server: { max_body_bytes: num($event) } })" />
-          </div>
-        </PageSection>
         <PageSection :title="t('settings.history')" :subtitle="t('settings.historyHint')">
+          <Switch :model-value="s.server.stats_auto_clean" :label="t('settings.autoClean')" :supporting-text="t('settings.autoCleanHelp')" @update:model-value="save({ server: { stats_auto_clean: $event } })" />
           <div class="row">
             <NumberField :model-value="s.server.stats_keep_days" :min="1" :label="t('settings.keepDays')" :supporting-text="t('settings.keepDaysHelp')" v-bind="arrows('settings.keepDays')" @change="save({ server: { stats_keep_days: num($event) } })" />
           </div>

@@ -54,6 +54,7 @@ class Services:
 
     def __post_init__(self) -> None:
         MODELSDEV.network = self.settings.network
+        self.stats.auto_clean = self.settings.stats_auto_clean
         self.stats.keep_days = self.settings.stats_keep_days
         if self.updates is not None:
             self.updates.network = self.settings.network
@@ -109,6 +110,7 @@ class Services:
         before = pool_inputs(self.settings)
         after = pool_inputs(settings)
         self.settings = settings
+        self.stats.auto_clean = settings.stats_auto_clean
         self.stats.keep_days = settings.stats_keep_days
         MODELSDEV.network = settings.network
         if isinstance(self.registry.client, NetworkClient):
@@ -204,7 +206,7 @@ def build_services(settings: Settings | None = None) -> Services:
         registry=registry,
         db=db,
         probe=ProbeStore(data_dir / PROBE_FILE_NAME, db=db),
-        stats=StatsStore(data_dir / STATS_FILE_NAME, db=db, keep_days=settings.stats_keep_days),
+        stats=StatsStore(data_dir / STATS_FILE_NAME, db=db, keep_days=settings.stats_keep_days, auto_clean=settings.stats_auto_clean),
         refresher=refresher,
         credits=CreditsService(settings=settings, registry=registry, store=CheckinStore(data_dir / CHECKIN_FILE_NAME, db=db)),
         login=login,
