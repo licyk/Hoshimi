@@ -55,6 +55,7 @@ curl -H "Authorization: Bearer $ACCESS_KEY" $API/app/meta
 | `GET /stats/days` | Every date with usage |
 | `GET /stats/calls` | Individual calls, filtered and paged |
 | `GET /stats/calls/{seq}` | Full captured request and response payloads for one call |
+| `GET /stats/blobs/{blob_id}` | One inline image a payload references (stored once by content) |
 | `GET /stats/live` | An SSE stream of calls in flight |
 | `DELETE /stats` | Clear the usage statistics |
 | `/playground/*` | See [Playground API](/docs/api-playground) |
@@ -183,9 +184,26 @@ Without `models`, or with an empty list, every model of the providers that need 
 
 | Endpoint | Parameters | Returns |
 | --- | --- | --- |
-| `GET /credits` | `provider` (optional) | `rows` (each account's `available`, `unit`, `message`; asks the upstream), `passive` (remaining quota read off ordinary response headers, marked `stale` after five minutes), `cooled` (accounts out of rotation, with reason `rate_limited` or `policy_blocked` and seconds left), `checkin` |
+| `GET /credits` | `provider` (optional) | `rows` (each account's `available`, `unit`, `message`, `windows`, `plan`, `is_valid`, `source`; asks the upstream), `passive` (remaining quota read off ordinary response headers, marked `stale` after five minutes), `cooled` (accounts out of rotation, with reason `rate_limited` or `policy_blocked` and seconds left), `checkin` |
 | `GET /credits/checkins` | `provider` (optional), `limit` (1–500, default 50) | Check-in history, newest first, daily rounds and on-demand claims alike; kept 365 days |
 | `POST /credits/claim` | Body `{"provider": "<provider>"}`; omitted means every provider | Each account's `status`, `credits`, `covers_today`, `message`; a station already claimed today answers `already` |
+| `POST /credits/refresh` | Body `{"provider": "<provider>"}`; omitted means every provider | Re-read balances and quota now (serial; stations throttle) |
+| `GET /credits/quota-profiles` | — | The known quota profiles (`id`, `hosts`, `endpoint`, `windows`, `unit`) and the paths probing tries |
+| `GET /credits/quota-detection` | `provider` (optional) | Where each account's quota would be read from (`profile`, `endpoint`, `would_probe`); answered locally, no station is asked |
+
+### Where a quota reading comes from
+
+An account's quota is looked for in order of how much the source can be trusted, and `source` says which one answered:
+
+1. `native` — the channel's own balance endpoint (`Provider.balance_of`).
+2. `profile` — a quota endpoint this gateway knows. Hosts match on **label boundaries** (`api.deepseek.com` matches, `api.deepseek.com.evil.example` does not), and some stations also require a path prefix (`api.kimi.com/coding` is the plan; `/v1` is not).
+3. `probe` — for a station no profile names, a set of common paths (`/api/user/self`, `/v1/user/info`, …) is tried on the **same origin**. A candidate counts only when it answers with JSON carrying a recognisable balance field; what is found is kept in the `quota_endpoints` table and used directly from then on.
+4. `headers` — a station with no quota endpoint falls back to its rate-limit headers.
+5. None of the above — the row is empty and the page says "balance not read yet" rather than showing 0.
+
+A subscription station reports several windows at once (`windows`, such as five hours / a week / a month); `available` mirrors the one that runs out first. `is_valid` `false` means the credential was rejected (401/403), which is not the same thing as an exhausted quota.
+
+Every query is a read-only GET: HTTPS is required (loopback excepted), redirects are not followed, the response body is capped at 2 MiB, and the endpoint must be on the same origin as the account's configured base URL. An account's `quota` option sets one by hand: `{"profile": "deepseek"}` or `{"endpoint": "https://…"}`.
 
 ## Sign-in
 
@@ -254,7 +272,9 @@ It returns `totals`, `previous` (the equal span just before; for `day` the day b
 
 Each record has `seq`, `at`, `model`, `provider`, `account`, `origin`, `effort`, `stream`, `ok`, the token counts, `ttft_ms`, `tps`, `elapsed_ms`, `attempts`, `finish_reason`, `error_code`, `error_message` and more.
 
-`GET /stats/calls/{seq}` returns `{id, trace}`. `trace` contains `client_request`, `client_response`, the pre-conversion `request`, normalized `response` chunks and individual `upstream` exchanges. HTTP body captures include `body`, `encoding` (`utf-8` or `base64`), `bytes` and `complete`; client responses also have `finished`, which indicates capture has ended even when a disconnect leaves `complete=false`. Historical calls return `trace: null`; missing or deleted calls return 404. This endpoint requires the tool access key; a model API key cannot read it. Payloads expire or reset with their calls.
+`GET /stats/calls/{seq}` returns `{id, trace, pruned}`. `trace` contains `client_request`, `client_response`, the pre-conversion `request`, normalized `response` chunks and individual `upstream` exchanges. HTTP body captures include `body`, `encoding` (`utf-8` or `base64`), `bytes` and `complete`; client responses also have `finished`, which indicates capture has ended even when a disconnect leaves `complete=false`. Calls recorded before this feature return `trace: null`. A call that does not exist, or was removed by auto-clean, answers 200 as well, with `pruned` `true` and a `null` `trace` — never an error. This endpoint requires the tool access key; a model API key cannot read it. Payloads expire or reset with their calls.
+
+A body repeated within one call is stored once: a `body` of `{"$ref": "client_request"}` (and so on) says it is the same text as the body at that path, and a reader follows the reference. An image inlined in the request (a `data:` URL of at least 16 KiB) is replaced by `{"$blob": id, "mime", "size"}`; its bytes are stored by content hash in `trace_blobs`, so the same picture sent again on every turn of a conversation costs one copy. `GET /stats/blobs/{blob_id}` returns the image (tool access key required); once the last call referencing it is cleaned up it answers 404.
 
 `DELETE /stats` clears every counter and recorded call and returns `{"cleared_at": …}`; calls in flight are still recorded when they finish.
 

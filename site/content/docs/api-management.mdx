@@ -55,6 +55,7 @@ curl -H "Authorization: Bearer $ACCESS_KEY" $API/app/meta
 | `GET /stats/days` | 每个有用量的日期 |
 | `GET /stats/calls` | 逐次调用记录，可筛选、分页 |
 | `GET /stats/calls/{seq}` | 单次调用的完整请求与响应正文 |
+| `GET /stats/blobs/{blob_id}` | 正文中引用的一张内联图片（按内容只存一份） |
 | `GET /stats/live` | 进行中调用的 SSE 实时流 |
 | `DELETE /stats` | 清空用量统计 |
 | `/playground/*` | 见 [Playground API](/docs/api-playground) |
@@ -183,9 +184,26 @@ curl -X POST $API/providers/<provider-id>/accounts \
 
 | 接口 | 参数 | 返回 |
 | --- | --- | --- |
-| `GET /credits` | `provider`（可选） | `rows`（每个账号的 `available`、`unit`、`message`，会请求上游）、`passive`（从正常响应头读到的剩余额度，超过 5 分钟标为 `stale`）、`cooled`（被移出轮换的账号、原因 `rate_limited` 或 `policy_blocked`、剩余秒数）、`checkin` |
+| `GET /credits` | `provider`（可选） | `rows`（每个账号的 `available`、`unit`、`message`、`windows`、`plan`、`is_valid`、`source`，会请求上游）、`passive`（从正常响应头读到的剩余额度，超过 5 分钟标为 `stale`）、`cooled`（被移出轮换的账号、原因 `rate_limited` 或 `policy_blocked`、剩余秒数）、`checkin` |
 | `GET /credits/checkins` | `provider`（可选）、`limit`（1–500，默认 50） | 签到历史，新的在前，包括每日自动签到和手动领取；保留 365 天 |
 | `POST /credits/claim` | 请求体 `{"provider": "<渠道>"}`，省略表示所有渠道 | 每个账号的 `status`、`credits`、`covers_today`、`message`；当天已签过的站点回答 `already` |
+| `POST /credits/refresh` | 请求体 `{"provider": "<渠道>"}`，省略表示所有渠道 | 立即重新读取余额与额度（串行，站点限流） |
+| `GET /credits/quota-profiles` | — | 已知的额度接口档案（`id`、`hosts`、`endpoint`、`windows`、`unit`）和探测时会尝试的路径 |
+| `GET /credits/quota-detection` | `provider`（可选） | 每个账号的额度会从何处读取（`profile`、`endpoint`、`would_probe`）；纯本地判断，不请求任何站点 |
+
+### 额度从哪里来
+
+账号的额度按可信度依次尝试，每一级都会在 `source` 中说明来源：
+
+1. `native`：渠道自己的余额接口（`Provider.balance_of`）。
+2. `profile`：网关已知的站点额度接口。主机按**标签边界**匹配（`api.deepseek.com` 匹配，`api.deepseek.com.evil.example` 不匹配），部分站点还要求路径前缀（`api.kimi.com/coding` 是套餐，`/v1` 不是）。
+3. `probe`：对未知站点，在**同一 origin** 上试探一组常见路径（`/api/user/self`、`/v1/user/info` 等）。只有返回 JSON 且含可识别余额字段才算命中；找到后记入 `quota_endpoints` 表，之后直接使用。
+4. `headers`：站点没有额度接口时，退回限流响应头。
+5. 都没有：返回空，界面显示「尚未读取余额」，而不是 0。
+
+订阅制站点会返回多个时间窗（`windows`，如 5 小时 / 周 / 月），`available` 取最先耗尽的那个。`is_valid` 为 `false` 表示凭据被拒（401/403），与「额度为零」是两回事。
+
+所有查询均为只读 GET，强制 HTTPS（回环除外）、不跟随重定向、响应体上限 2 MiB，且端点必须与账号配置的 origin 同源。账号的 `quota` 选项可手工指定：`{"profile": "deepseek"}` 或 `{"endpoint": "https://…"}`。
 
 ## 登录
 
@@ -254,7 +272,9 @@ curl -H "Authorization: Bearer $ACCESS_KEY" "$API/login/poll?session_id=<会话 
 
 每条记录包括 `seq`、`at`、`model`、`provider`、`account`、`origin`、`effort`、`stream`、`ok`、各类 Token 数、`ttft_ms`、`tps`、`elapsed_ms`、`attempts`、`finish_reason`、`error_code`、`error_message` 等。
 
-`GET /stats/calls/{seq}` 返回 `{id, trace}`。`trace` 包含 `client_request`、`client_response`、渠道转换前的 `request`、标准化分块 `response` 和逐次上游通信 `upstream`。HTTP 正文包含 `body`、`encoding`（`utf-8` 或 `base64`）、`bytes` 与 `complete`；客户端返回另有 `finished` 表示采集已结束，即使连接中断而 `complete=false`。历史调用的 `trace` 为 `null`，不存在或已删除的调用返回 404。该接口需要工具访问密钥，模型 API 密钥不能读取它。正文随记录过期或重置时删除。
+`GET /stats/calls/{seq}` 返回 `{id, trace, pruned}`。`trace` 包含 `client_request`、`client_response`、渠道转换前的 `request`、标准化分块 `response` 和逐次上游通信 `upstream`。HTTP 正文包含 `body`、`encoding`（`utf-8` 或 `base64`）、`bytes` 与 `complete`；客户端返回另有 `finished` 表示采集已结束，即使连接中断而 `complete=false`。升级前记录的调用 `trace` 为 `null`。不存在或已被自动清理的调用同样返回 200，`pruned` 为 `true`、`trace` 为 `null`，不会报错。该接口需要工具访问密钥，模型 API 密钥不能读取它。正文随记录过期或重置时删除。
+
+同一次调用里重复的正文只保存一份：`body` 为 `{"$ref": "client_request"}` 之类对象时，表示它与该路径上的正文相同，读取时跟随引用即可。请求里内联的图片（`data:` URL，不小于 16 KiB）被替换为 `{"$blob": id, "mime", "size"}`，字节按内容哈希存入 `trace_blobs`，同一段对话里反复发送的同一张图片只占一份；用 `GET /stats/blobs/{blob_id}` 取回原图（带工具访问密钥），最后一个引用它的调用被清理后返回 404。
 
 `DELETE /stats` 清空所有计数和调用记录，返回 `{"cleared_at": …}`；正在进行的调用结束时仍会被记录。
 

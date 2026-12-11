@@ -12,17 +12,62 @@ from pydantic import BaseModel, Field
 from hoshimi.api.deps import ServicesDep
 from hoshimi.core.credits import BALANCE_STALE_AFTER_SECONDS
 from hoshimi.core.quota import QUOTA
+from hoshimi.core.quota_profiles import detect, origin_of
+from hoshimi.core.quota_profiles.probe import PROBE_CANDIDATES
+from hoshimi.core.quota_profiles.profiles import PROFILES
 from hoshimi.core.record import Record
 
 router = APIRouter(prefix="/v1", tags=["credits"])
 
 
+class QuotaWindowRow(Record):
+    """One window of an account's allowance, as the API returns it."""
+
+    name: str
+    used: float | None = None
+    total: float | None = None
+    remaining: float | None = None
+    unit: str = ""
+    resets_at: str = ""
+
+
 class BalanceRow(Record):
+    """One account's balance or quota.
+
+    ``available`` and ``unit`` are the whole answer for a station that sells
+    credit and are what this API has always returned. ``windows`` adds what a
+    subscription station reports (five hours, a week, a month), ``plan`` the
+    plan it is on, ``is_valid`` whether the credential still works (``None``
+    when the station does not say), and ``source`` where the reading came
+    from: ``native`` for a lane's own endpoint, ``profile`` for a known
+    station's, ``probe`` for one that was found by trying, ``headers`` for a
+    rate-limit header, ``configured`` for one the operator set by hand.
+    """
+
     provider: str
     account: str
     available: int | None = None
     unit: str = "credits"
     message: str = ""
+    windows: list[QuotaWindowRow] = Field(default_factory=list)
+    plan: str = ""
+    is_valid: bool | None = None
+    source: str = "native"
+
+
+def balance_row(row: Any) -> BalanceRow:
+    """One :class:`BalanceOutcome` as the API returns it."""
+    return BalanceRow(
+        provider=row.provider,
+        account=row.account,
+        available=row.available,
+        unit=row.unit,
+        message=row.message,
+        windows=[QuotaWindowRow(**window.as_dict()) for window in getattr(row, "windows", [])],
+        plan=getattr(row, "plan", "") or "",
+        is_valid=getattr(row, "is_valid", None),
+        source=getattr(row, "source", "native") or "native",
+    )
 
 
 class CheckinState(Record):
@@ -171,6 +216,93 @@ class BalanceRefreshReport(Record):
     at: float = 0.0
 
 
+class QuotaProfileInfo(Record):
+    """A known station's quota profile, for the page that lists them."""
+
+    id: str
+    hosts: list[str]
+    endpoint: str
+    windows: list[str]
+    unit: str
+    notes: str = ""
+    path_prefixes: list[str] = Field(default_factory=list)
+
+
+class QuotaProfileList(Record):
+    profiles: list[QuotaProfileInfo] = Field(default_factory=list)
+    probe_candidates: list[str] = Field(default_factory=list)
+
+
+class QuotaDetection(Record):
+    """How one account's quota would be found, without asking any station."""
+
+    provider: str
+    account: str
+    base_url: str = ""
+    profile: str = ""
+    """The known station this base URL belongs to; empty when none does."""
+    endpoint: str = ""
+    """Where the reading would come from: the profile's endpoint, or a remembered one."""
+    origin: str = ""
+    would_probe: bool = False
+    """True when no profile matches: the documented candidates would be tried, same origin only."""
+
+
+@router.get("/credits/quota-profiles", operation_id="list_quota_profiles")
+def list_quota_profiles() -> QuotaProfileList:
+    """The stations this gateway knows how to read quota from, and the paths probing tries."""
+    return QuotaProfileList(
+        profiles=[
+            QuotaProfileInfo(
+                id=profile.id,
+                hosts=list(profile.hosts),
+                endpoint=profile.endpoint,
+                windows=[spec.name for spec in profile.windows],
+                unit=profile.unit,
+                notes=profile.notes,
+                path_prefixes=list(profile.path_prefixes) + list(profile.path_exact),
+            )
+            for profile in PROFILES
+        ],
+        probe_candidates=list(PROBE_CANDIDATES),
+    )
+
+
+@router.get("/credits/quota-detection", operation_id="get_quota_detection")
+def get_quota_detection(services: ServicesDep, provider: str | None = None) -> list[QuotaDetection]:
+    """How each account's quota would be found — a local answer, no station is asked.
+
+    This is what a page shows to explain a number's origin: which known station
+    the base URL belongs to, or that nothing is known and probing would try.
+    """
+    out: list[QuotaDetection] = []
+    for pid, lane in services.registry.providers.items():
+        if provider is not None and pid != provider:
+            continue
+        base_url = str(getattr(lane, "base_url", "") or (lane.options or {}).get("base_url") or "").strip()
+        profile = detect(base_url) if base_url else None
+        origin = origin_of(base_url) if base_url else ""
+        remembered = ""
+        store = getattr(services.credits, "_quota_store", None) if services.credits is not None else None
+        if store is not None and origin:
+            remembered = store.known(origin).get(origin, "")
+        for account in lane.accounts:
+            if account.anonymous:
+                continue
+            out.append(
+                QuotaDetection(
+                    provider=pid,
+                    account=account.id,
+                    base_url=base_url,
+                    profile=profile.id if profile is not None else "",
+                    endpoint=remembered or (profile.endpoint.replace("{origin}", origin) if profile is not None else ""),
+                    origin=origin,
+                    would_probe=profile is None and bool(origin),
+                )
+            )
+    return out
+
+
 @router.get("/credits", operation_id="get_credits")
 def get_credits(services: ServicesDep, provider: str | None = None) -> BalanceReport:
     """The balances read last, for every account that can answer.
@@ -199,7 +331,7 @@ def get_credits(services: ServicesDep, provider: str | None = None) -> BalanceRe
     else:
         balances, at = services.credits.balance(provider), time.time()
     report.rows = [
-        BalanceRow(provider=row.provider, account=row.account, available=row.available, unit=row.unit, message=row.message)
+        balance_row(row)
         for row in balances
     ]
     report.balances_at = at
@@ -229,7 +361,7 @@ def refresh_credits(services: ServicesDep, body: BalanceRequest | None = None) -
     else:
         rows, at = services.credits.balance(request.provider), time.time()
     return BalanceRefreshReport(
-        rows=[BalanceRow(provider=row.provider, account=row.account, available=row.available, unit=row.unit, message=row.message) for row in rows],
+        rows=[balance_row(row) for row in rows],
         at=at,
     )
 

@@ -82,7 +82,18 @@ const accounts = computed(() =>
     const balance = balanceOf(a.id);
     const parts: string[] = [];
     if (a.expires_at) parts.push(t(a.expires_at <= now() ? 'channels.expiredAgo' : 'channels.expiresIn', { when: relative(a.expires_at - now(), locale.value) }));
-    if (balance?.available !== null && balance?.available !== undefined) parts.push(t('channels.balance', { n: whole(balance.available), unit: t(`channels.units.${balance.unit}`) }));
+    if (balance?.available !== null && balance?.available !== undefined) {
+      parts.push(t('channels.balance', { n: whole(balance.available), unit: t(`channels.units.${balance.unit}`) }));
+      // A subscription station reports several windows at once (five hours, a
+      // week, a month); the one that runs out first is the number above, and
+      // the rest are named here so an operator can see what is behind it.
+      for (const window of balance.windows ?? []) {
+        if (window.remaining === null || window.remaining === undefined) continue;
+        parts.push(t('channels.quotaWindow', { name: window.name, n: whole(window.remaining), total: window.total === null || window.total === undefined ? '' : ` / ${whole(window.total)}`, unit: t(`channels.units.${window.unit}`) }));
+      }
+      if (balance.plan) parts.push(t('channels.plan', { plan: balance.plan }));
+      if (balance.source && balance.source !== 'native') parts.push(t('channels.quotaSource', { source: t(`channels.quotaSources.${balance.source}`) }));
+    }
     else if (balance?.message) parts.push(balance.message);
     // A station with no balance endpoint, or a gateway that has not read one yet, still owes the
     // operator an answer: an empty space reads as "no credits", which is a different claim.

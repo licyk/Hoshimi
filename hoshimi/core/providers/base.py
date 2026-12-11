@@ -168,17 +168,82 @@ class ClaimOutcome:
         }
 
 
+class QuotaWindow:
+    """One window of an account's allowance: what it had, what it used, when it renews.
+
+    A station that sells a subscription reports several of these at once (five
+    hours, a week, a month); one that sells credit reports a single balance.
+    ``total`` is the window's ceiling, ``used`` what has been spent against it
+    and ``remaining`` what is left — a station that reports only two of the
+    three leaves the third as ``None`` rather than guessing which it meant.
+    """
+
+    __slots__ = ("name", "remaining", "resets_at", "total", "unit", "used")
+
+    def __init__(
+        self,
+        name: str,
+        *,
+        used: float | None = None,
+        total: float | None = None,
+        remaining: float | None = None,
+        unit: str = "",
+        resets_at: str = "",
+    ):
+        self.name = name
+        self.used = used
+        self.total = total
+        self.remaining = remaining
+        self.unit = unit
+        self.resets_at = resets_at
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "used": self.used,
+            "total": self.total,
+            "remaining": self.remaining,
+            "unit": self.unit,
+            "resets_at": self.resets_at,
+        }
+
+
 class BalanceOutcome:
-    """One account's remaining balance or quota window."""
+    """One account's remaining balance or quota window.
 
-    __slots__ = ("account", "available", "message", "provider", "unit")
+    ``available`` and ``unit`` are the whole answer for a station that sells
+    credit, and are what every existing lane and the API have always read.
+    The fields after them are what a subscription station adds: the windows it
+    reported, the plan it is on, whether the credential still works, and where
+    the reading came from (``native`` for a lane's own endpoint, ``profile``
+    for a known station's quota endpoint, ``probe`` for one that was found by
+    trying the documented candidates, ``headers`` for a rate-limit header).
+    """
 
-    def __init__(self, provider: str, account: str, available: int | None, *, unit: str = "credit", message: str = ""):
+    __slots__ = ("account", "available", "is_valid", "message", "plan", "provider", "source", "unit", "windows")
+
+    def __init__(
+        self,
+        provider: str,
+        account: str,
+        available: int | None,
+        *,
+        unit: str = "credit",
+        message: str = "",
+        windows: list[QuotaWindow] | None = None,
+        plan: str = "",
+        is_valid: bool | None = None,
+        source: str = "native",
+    ):
         self.provider = provider
         self.account = account
         self.available = available
         self.unit = unit
         self.message = message
+        self.windows = windows or []
+        self.plan = plan
+        self.is_valid = is_valid
+        self.source = source
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -187,6 +252,10 @@ class BalanceOutcome:
             "available": self.available,
             "unit": self.unit,
             "message": self.message,
+            "windows": [window.as_dict() for window in self.windows],
+            "plan": self.plan,
+            "is_valid": self.is_valid,
+            "source": self.source,
         }
 
 
