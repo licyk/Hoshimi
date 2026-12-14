@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { modelKey } from '@/api/catalog';
@@ -92,7 +92,7 @@ async function runProbe() {
     await startProbe.mutateAsync();
     snackbar.show(t('models.probeStarted'));
   } catch (error) {
-    snackbar.error(error instanceof Error ? error.message : t('common.error'));
+    snackbar.error(error instanceof Error ? error : t('common.error'));
   }
 }
 

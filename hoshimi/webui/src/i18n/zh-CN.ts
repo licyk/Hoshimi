@@ -422,10 +422,17 @@ export default {
     hours: '{n} 小时',
     progress: '已完成 {pct}%',
     working: '正在处理…',
+    back: '返回通知列表',
+    tones: {
+      error: '错误',
+      warning: '警告',
+      info: '提示',
+    },
     sources: {
       toast: '操作提示',
       catalog: '模型目录',
       playground: '对话',
+      runtime: '运行时',
     },
   },
   usage: {

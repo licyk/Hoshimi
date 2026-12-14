@@ -1,149 +1,182 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useStartup } from '@/api/queries/app';
 import { useI18n } from '@/i18n';
-import { AppIcon, EmptyState, IconButton, Meter, TRANSITIONS, icons, useLayer, useNotifications } from '@/ui';
+import { AppButton, AppIcon, EmptyState, IconButton, Meter, SideSheet, TRANSITIONS, icons, useNotifications, type Notice } from '@/ui';
 
 /**
- * Everything the gateway has said, in one place at the top right.
+ * Everything the gateway has said, from anywhere in the interface.
  *
- * Messages already come from two sources: the snackbar (a moment, then gone)
- * and the catalogue banner (a bar across the top of the page, which took space
- * from the page it was warning about). Both now also land here, so a failure
- * can be read after it happened and the page keeps its space.
- *
- * It is a menu-kind layer: Escape and a click outside close it, it returns
- * focus to the button, and it paints above the page but below a dialog opened
- * over it.
+ * It is a side sheet, like the live activity one: it slides in over the page,
+ * the page stays where it was, and the list scrolls — a bar across the top
+ * took space from the page it was warning about, and a popover could not hold
+ * a long message. Each row opens into the whole thing, because a stack trace
+ * or a server's structured detail is the part that says what went wrong, and
+ * it is exactly the part that never fit in a line.
  */
 const { t } = useI18n();
 const { items, unseen, dismiss, clear, markSeen } = useNotifications();
-// A start that is preparing a large history store shows its own level, above
-// the messages: it is the reason the page may be missing recorded history, and
-// a percentage says "working" where a still page says "broken".
+const open = ref(false);
+/** The notice being read in full; the list gives way to it. */
+const reading = ref<Notice | null>(null);
+
+// A start that is preparing a large history store shows its own level, at the
+// top: it is the reason the page may be missing recorded history.
 const startup = useStartup();
 const preparing = computed(() => startup.data.value?.tasks.filter((task) => task.state === 'running' || task.state === 'pending') ?? []);
-/** A step's share, or ``null`` when its length is not known (or not reported yet). */
 const fractionOf = (task: { fraction?: number | null }) => (typeof task.fraction === 'number' && Number.isFinite(task.fraction) ? task.fraction : null);
-
-const open = ref(false);
-const panel = ref<HTMLElement | null>(null);
-const trigger = ref<InstanceType<typeof IconButton> | null>(null);
-const layer = useLayer({
-  kind: 'menu',
-  open: () => open.value,
-  close: () => (open.value = false),
-  elements: () => [panel.value, trigger.value?.$el as Element | undefined],
-  initialFocus: () => panel.value?.querySelector<HTMLElement>('[data-notice-close]') ?? null,
-});
 
 watch(open, (value) => {
   // Opening is what "seen" means: the mark on the button is a prompt, not an inbox.
-  if (value) void nextTick(markSeen);
+  if (value) markSeen();
+  else reading.value = null;
 });
 
-const toneOf = (noticeTone: string) => (noticeTone === 'error' ? 'error' : noticeTone === 'warning' ? 'warning' : 'info');
+const toneOf = (notice: Notice) => (notice.tone === 'error' ? 'error' : notice.tone === 'warning' ? 'warning' : 'info');
+const iconOf = (notice: Notice) => (notice.tone === 'error' ? icons.AlertTriangle : notice.tone === 'warning' ? icons.AlertCircle : icons.Info);
+/** A row that can be opened says so: there is more than one line to read. */
+const canOpen = (notice: Notice) => Boolean(notice.detail || notice.context || notice.where);
 /** "3 分钟前": the same wording the rest of the app uses for a past moment. */
-const ago = (at: number) => t('notifications.ago', { when: relativeFrom(at) });
-function relativeFrom(at: number): string {
+function ago(at: number): string {
   const seconds = Math.max(0, Math.round((Date.now() - at) / 1000));
   if (seconds < 60) return t('notifications.seconds', { n: seconds });
   if (seconds < 3600) return t('notifications.minutes', { n: Math.round(seconds / 60) });
   return t('notifications.hours', { n: Math.round(seconds / 3600) });
 }
 const summary = computed(() => (items.value.length ? t('notifications.count', { n: items.value.length }) : t('notifications.empty')));
+const contextRows = computed(() => Object.entries(reading.value?.context ?? {}));
+
+function act(notice: Notice) {
+  notice.action?.();
+  dismiss(notice.id);
+  reading.value = null;
+}
 </script>
 
 <template>
   <div class="host">
-    <IconButton
-      ref="trigger"
-      :icon="icons.Bell"
-      :label="summary"
-      :badge="unseen || null"
-      :aria-expanded="open"
-      @click="open = !open"
-    />
-    <Transition :name="TRANSITIONS.popover">
-      <section
-        v-if="open"
-        ref="panel"
-        class="panel"
-        :style="{ zIndex: layer.zIndex.value }"
-        role="region"
-        :aria-label="t('notifications.title')"
-      >
-        <header class="head">
-          <h2 class="type-title-small">{{ t('notifications.title') }}</h2>
-          <span class="type-label-medium muted">{{ t('notifications.total', { n: items.length }) }}</span>
-          <button v-if="items.length" type="button" class="clear type-label-large state-layer" @click="clear">{{ t('notifications.clear') }}</button>
-        </header>
-        <!-- A long start has its own row, above the messages: a level says the
-             gateway is working, where a still page says it is broken. -->
-        <div v-if="preparing.length" class="preparing" role="status">
-          <div v-for="task in preparing" :key="task.id" class="prep">
-            <span class="type-body-medium prep-label">{{ task.label }}</span>
-            <Meter
-              :value="fractionOf(task)"
-              :indeterminate="fractionOf(task) === null"
-              :label="fractionOf(task) === null ? task.detail || task.label : t('notifications.progress', { pct: Math.round((fractionOf(task) ?? 0) * 100) })"
-              :height="6"
-              class="prep-meter"
-            />
-            <span class="type-label-small muted prep-detail">{{ task.detail || t('notifications.working') }}</span>
-          </div>
+    <IconButton :icon="icons.Bell" :label="summary" :badge="unseen || null" :aria-expanded="open" @click="open = !open" />
+    <SideSheet v-model:open="open" :title="t('notifications.title')" :close-label="t('common.close')">
+      <template #header-actions>
+        <button v-if="items.length && !reading" type="button" class="clear type-label-large state-layer" @click="clear">{{ t('notifications.clear') }}</button>
+      </template>
+
+      <div v-if="preparing.length" class="preparing" role="status">
+        <div v-for="task in preparing" :key="task.id" class="prep">
+          <span class="type-body-medium prep-label">{{ task.label }}</span>
+          <Meter
+            :value="fractionOf(task)"
+            :indeterminate="fractionOf(task) === null"
+            :label="fractionOf(task) === null ? task.detail || task.label : t('notifications.progress', { pct: Math.round((fractionOf(task) ?? 0) * 100) })"
+            :height="6"
+            class="prep-meter"
+          />
+          <span class="type-label-small muted prep-detail">{{ task.detail || t('notifications.working') }}</span>
         </div>
-        <div class="list app-scroll" role="log">
+      </div>
+
+      <!-- The list, or the one notice being read. The same slide carries the
+           change, so opening a notice moves into it rather than swapping. -->
+      <Transition :name="TRANSITIONS.sharedAxisX" mode="out-in">
+        <article v-if="reading" :key="reading.id" class="reader">
+          <header class="reader-head">
+            <IconButton :icon="icons.ArrowLeft" :label="t('common.back')" @click="reading = null" />
+            <div class="reader-titles">
+              <h3 class="type-title-small">{{ t(`notifications.tones.${reading.tone}`) }}</h3>
+              <span class="type-label-small muted">{{ t(`notifications.sources.${reading.source || 'toast'}`, { source: reading.source }) }} · {{ ago(reading.at) }}</span>
+            </div>
+            <IconButton :icon="icons.Trash2" :label="t('notifications.dismiss')" @click="dismiss(reading.id); reading = null" />
+          </header>
+          <p class="type-body-large reader-text">{{ reading.text }}</p>
+          <p v-if="reading.where" class="type-label-medium mono reader-where">{{ reading.where }}</p>
+          <!-- The whole message, pre-wrapped and scrollable: this is the point
+               of the view, and the part that never fit in a row. -->
+          <pre v-if="reading.detail" class="reader-detail app-scroll">{{ reading.detail }}</pre>
+          <dl v-if="contextRows.length" class="reader-context">
+            <template v-for="[key, value] in contextRows" :key="key">
+              <dt class="type-label-medium muted">{{ key }}</dt>
+              <dd class="type-body-small">{{ value }}</dd>
+            </template>
+          </dl>
+          <AppButton v-if="reading.actionLabel && reading.action" variant="filled" class="reader-act" @click="act(reading)">{{ reading.actionLabel }}</AppButton>
+        </article>
+
+        <div v-else class="list-wrap">
           <EmptyState v-if="!items.length && !preparing.length" :icon="icons.BellOff" :title="t('notifications.empty')" :text="t('notifications.emptyHint')" />
           <TransitionGroup v-else :name="TRANSITIONS.list" tag="ul" class="items">
-              <li v-for="notice in items" :key="notice.id" class="notice" :class="toneOf(notice.tone)">
-                <AppIcon :icon="notice.tone === 'error' ? icons.AlertTriangle : notice.tone === 'warning' ? icons.AlertCircle : icons.Info" :size="18" class="dot" />
+            <li v-for="notice in items" :key="notice.id" class="notice" :class="[toneOf(notice), { openable: canOpen(notice) }]">
+              <component
+                :is="canOpen(notice) ? 'button' : 'div'"
+                :type="canOpen(notice) ? 'button' : undefined"
+                class="notice-main"
+                @click="canOpen(notice) && (reading = notice)"
+              >
+                <AppIcon :icon="iconOf(notice)" :size="18" class="dot" />
                 <div class="body">
                   <p class="type-body-medium text">{{ notice.text }}</p>
                   <p class="type-label-small muted meta">
-                    <span v-if="notice.source">{{ t(`notifications.sources.${notice.source}`, { source: notice.source }) }}</span>
+                    <span>{{ t(`notifications.sources.${notice.source || 'toast'}`, { source: notice.source }) }}</span>
                     <span>{{ ago(notice.at) }}</span>
                   </p>
                 </div>
-                <button v-if="notice.actionLabel && notice.action" type="button" class="act type-label-large state-layer" @click="notice.action?.(); dismiss(notice.id)">{{ notice.actionLabel }}</button>
-                <IconButton :icon="icons.X" :label="t('notifications.dismiss')" data-notice-close @click="dismiss(notice.id)" />
-              </li>
+                <AppIcon v-if="canOpen(notice)" :icon="icons.ChevronRight" :size="18" class="chevron" />
+              </component>
+              <button v-if="notice.actionLabel && notice.action" type="button" class="act type-label-large state-layer" @click="act(notice)">{{ notice.actionLabel }}</button>
+              <IconButton :icon="icons.X" :label="t('notifications.dismiss')" class="close" @click="dismiss(notice.id)" />
+            </li>
           </TransitionGroup>
         </div>
-      </section>
-    </Transition>
+      </Transition>
+    </SideSheet>
   </div>
 </template>
 
 <style scoped>
 .host { position: relative; display: inline-flex; }
-.panel {
-  position: absolute; top: calc(100% + var(--app-space-2)); inset-inline-end: 0;
-  display: flex; flex-direction: column; width: min(380px, calc(100vw - 2 * var(--app-space-4))); max-height: min(60vh, 480px);
-  border-radius: var(--md-sys-shape-corner-medium); background: var(--md-sys-color-surface-container-high);
-  box-shadow: var(--app-elevation-3); overflow: hidden;
-}
-.head { display: flex; align-items: center; gap: var(--app-space-2); padding: var(--app-space-3) var(--app-space-3) var(--app-space-2) var(--app-space-4); }
-.head h2 { margin: 0; flex: 1; min-width: 0; }
 .clear { border: 0; background: transparent; color: var(--md-sys-color-primary); border-radius: var(--md-sys-shape-corner-full); padding: var(--app-space-1) var(--app-space-3); cursor: pointer; font: inherit; }
-/* The start's own level, above the messages and below the title. */
-.preparing { display: flex; flex-direction: column; gap: var(--app-space-2); padding: 0 var(--app-space-4) var(--app-space-3); }
+
+/* The start's own level, above the messages. */
+.preparing { display: flex; flex-direction: column; gap: var(--app-space-2); padding-bottom: var(--app-space-3); }
 .prep { display: flex; flex-direction: column; gap: var(--app-space-1); min-width: 0; }
 .prep-label { color: var(--md-sys-color-on-surface); }
 .prep-meter { width: 100%; }
 .prep-detail { min-width: 0; overflow-wrap: anywhere; }
-.list { padding: 0 var(--app-space-2) var(--app-space-2); }
+
+.list-wrap { min-width: 0; }
 .items { display: flex; flex-direction: column; gap: var(--app-space-1); margin: 0; padding: 0; list-style: none; }
-.notice { display: flex; align-items: flex-start; gap: var(--app-space-2); padding: var(--app-space-2) var(--app-space-2) var(--app-space-2) var(--app-space-3); border-radius: var(--md-sys-shape-corner-small); }
+.notice { display: flex; align-items: center; gap: var(--app-space-1); padding: 0 var(--app-space-1) 0 0; border-radius: var(--md-sys-shape-corner-small); }
 .notice.error { background: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container); }
 .notice.warning { background: var(--md-sys-color-tertiary-container); color: var(--md-sys-color-on-tertiary-container); }
 .notice.info { background: var(--md-sys-color-surface-container-highest); color: var(--md-sys-color-on-surface); }
+.notice-main { display: flex; align-items: flex-start; gap: var(--app-space-2); flex: 1; min-width: 0; padding: var(--app-space-2) 0 var(--app-space-2) var(--app-space-3); border: 0; background: transparent; color: inherit; text-align: start; font: inherit; }
+.notice.openable .notice-main { cursor: pointer; }
+.notice.openable:hover { filter: brightness(1.04); }
 .dot { flex: none; margin-top: 2px; }
 .body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-/* A message may name a host or a model id: wrap it rather than push the row wider than the panel. */
-.text { margin: 0; overflow-wrap: anywhere; }
+/* A row is a summary; the whole message is one tap away. */
+.text { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .meta { display: flex; gap: var(--app-space-2); margin: 0; }
+.chevron { flex: none; align-self: center; opacity: 0.7; }
 .act { flex: none; align-self: center; border: 0; background: transparent; color: inherit; padding: 0 var(--app-space-2); height: 32px; border-radius: var(--md-sys-shape-corner-full); cursor: pointer; font: inherit; }
+.close { --md-icon-button-icon-color: currentColor; color: inherit; }
 .muted { color: var(--md-sys-color-on-surface-variant); }
 .notice.error .muted, .notice.warning .muted { color: inherit; opacity: 0.75; }
+
+/* One notice in full. */
+.reader { display: flex; flex-direction: column; gap: var(--app-space-3); min-width: 0; }
+.reader-head { display: flex; align-items: center; gap: var(--app-space-2); }
+.reader-titles { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.reader-text { margin: 0; overflow-wrap: anywhere; }
+.reader-where { margin: 0; color: var(--md-sys-color-on-surface-variant); }
+.reader-detail {
+  /* Long enough to read a stack in place; the page's own scroll lane, so its
+     scrollbar sits where every other one does. */
+  margin: 0; padding: var(--app-space-3); max-height: 50vh;
+  border-radius: var(--md-sys-shape-corner-small); background: var(--md-sys-color-surface-container-highest);
+  font-family: var(--md-ref-typeface-mono, ui-monospace, monospace); font-size: var(--md-sys-typescale-body-small-size); line-height: 1.5;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.reader-context { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--app-space-1) var(--app-space-3); margin: 0; }
+.reader-context dd { margin: 0; overflow-wrap: anywhere; }
+.reader-act { align-self: flex-start; }
 </style>

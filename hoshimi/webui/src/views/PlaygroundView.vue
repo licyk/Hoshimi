@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, provide, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { BASE_URL } from '@/api/baseUrl';
@@ -340,7 +340,7 @@ async function branch(m: MessageView) {
     await chat.branch(m.id);
     snackbar.show(t('playground.branchOpened'));
   } catch (error) {
-    snackbar.error(error instanceof Error ? error.message : t('common.error'));
+    snackbar.error(error instanceof Error ? error : t('common.error'));
   }
 }
 async function copy(text: string, done = t('common.copied')) {
@@ -361,7 +361,7 @@ async function copyRequest(m: MessageView) {
     const command = `curl ${url} \\\n  -H "Authorization: Bearer $HOSHIMI_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d @- <<'JSON'\n${JSON.stringify(body, null, 2)}\nJSON`;
     await copy(command, t('playground.requestCopied'));
   } catch (error) {
-    snackbar.error(error instanceof Error ? error.message : t('common.error'));
+    snackbar.error(error instanceof Error ? error : t('common.error'));
   }
 }
 
@@ -383,7 +383,7 @@ async function select(id: string) {
   try {
     await chat.open(id);
   } catch (error) {
-    snackbar.error(error instanceof Error ? error.message : t('common.error'));
+    snackbar.error(error instanceof Error ? error : t('common.error'));
   }
 }
 const chatMenu = computed(() => [
@@ -414,7 +414,7 @@ async function act(action: ConversationAction, c: ConversationSummary) {
     snackbar.show(action === 'archive' ? t('playground.archivedOne') : t('playground.restoredOne'));
     if (action === 'archive' && c.id === chat.conversation?.id) newChat();
   } catch (error) {
-    snackbar.error(error instanceof Error ? error.message : t('common.error'));
+    snackbar.error(error instanceof Error ? error : t('common.error'));
   }
   void refreshList();
 }
@@ -427,7 +427,7 @@ async function saveRename() {
     else await conversationsApi.update(c.id, { title });
     renaming.value = null;
   } catch (error) {
-    snackbar.error(error instanceof Error ? error.message : t('common.error'));
+    snackbar.error(error instanceof Error ? error : t('common.error'));
   }
   void refreshList();
 }
@@ -443,7 +443,7 @@ async function remove() {
     }
     snackbar.show(t('playground.deletedOne'));
   } catch (error) {
-    snackbar.error(error instanceof Error ? error.message : t('common.error'));
+    snackbar.error(error instanceof Error ? error : t('common.error'));
   } finally {
     deleting.value = false;
     doomed.value = null;
@@ -543,7 +543,7 @@ async function forkChat(title: string) {
     if (title.trim()) await chat.rename(title.trim());
     snackbar.show(t('playground.slash.forked'));
   } catch (error) {
-    snackbar.error(error instanceof Error ? error.message : t('common.error'));
+    snackbar.error(error instanceof Error ? error : t('common.error'));
   }
 }
 async function compactChat(instructions: string) {

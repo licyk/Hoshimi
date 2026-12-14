@@ -3,6 +3,7 @@ import { createPinia } from 'pinia';
 import { createApp } from 'vue';
 import App from '@/App.vue';
 import { ApiError } from '@/api/client';
+import { useNotifications } from '@/ui/useNotifications';
 import { router } from '@/router';
 import '@/theme/tokens.css';
 import { applyScrollbars } from '@/theme/scrollbars';
@@ -24,6 +25,29 @@ const queryClient = new QueryClient({
     },
   },
 });
+
+/**
+ * A failure nobody caught still reaches the operator, in the one place that
+ * keeps it. The console is not a place most people look, and a crash that only
+ * shows up there looks like "nothing happened".
+ *
+ * Recorded, not swallowed: the console keeps its line, and the page behaves as
+ * it did — this only adds the notification, it does not replace any handling.
+ */
+function recordUnhandled(kind: 'error' | 'rejection', event: ErrorEvent | PromiseRejectionEvent) {
+  const reason = event instanceof ErrorEvent ? event.error : event.reason;
+  const error = reason instanceof Error ? reason : new Error(String(reason ?? 'Unknown error'));
+  useNotifications().push(error.message || kind, {
+    tone: 'error',
+    source: 'runtime',
+    // De-duplicated by message: the same fault firing every frame is one notice.
+    key: `runtime:${error.message}`,
+    detail: error.stack ?? error.message,
+    where: kind === 'rejection' ? 'unhandled rejection' : 'uncaught',
+  });
+}
+window.addEventListener('error', (event) => recordUnhandled('error', event));
+window.addEventListener('unhandledrejection', (event) => recordUnhandled('rejection', event));
 
 applyScrollbars();
 createApp(App).use(createPinia()).use(router).use(VueQueryPlugin, { queryClient }).mount('#app');

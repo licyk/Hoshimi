@@ -422,9 +422,16 @@ export default {
     hours: '{n} 時間',
     progress: '{pct}% 完了',
     working: '処理中…',
+    back: '通知一覧に戻る',
+    tones: {
+      error: 'エラー',
+      warning: '警告',
+      info: '通知',
+    },
     sources: {
       toast: '操作',
       catalog: 'モデル一覧',
+      runtime: 'ランタイム',
       playground: 'チャット',
     },
   },

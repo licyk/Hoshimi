@@ -22,6 +22,12 @@ export interface Notice {
   id: number;
   tone: NoticeTone;
   text: string;
+  /** The whole message when ``text`` is a summary of it: a stack, a response body, a list of fields. */
+  detail?: string;
+  /** Structured context for the detail view — the request that failed, the fields that were wrong. */
+  context?: Record<string, string | number | boolean | null>;
+  /** Where it happened, as a label for the detail view ("POST /api/v1/stats"). */
+  where?: string;
   /** When it was raised, so the panel can say how long ago. */
   at: number;
   /** What raised it ("catalog", "playground"), for grouping and for a filter later. */
@@ -46,7 +52,7 @@ export function useNotifications() {
   const unseen = computed(() => state.items.filter((n) => !n.seen).length);
   const tone = computed<NoticeTone>(() => (state.items.some((n) => !n.seen && n.tone === 'error') ? 'error' : state.items.some((n) => !n.seen) ? 'warning' : 'info'));
 
-  function push(text: string, options: { tone?: NoticeTone; source?: string; key?: string; actionLabel?: string; action?: () => void } = {}): number {
+  function push(text: string, options: { tone?: NoticeTone; source?: string; key?: string; actionLabel?: string; action?: () => void; detail?: string; context?: Record<string, string | number | boolean | null>; where?: string } = {}): number {
     const tone = options.tone ?? 'info';
     if (options.key) {
       // The same failure reported again is not a second failure: refresh it in
@@ -57,10 +63,13 @@ export function useNotifications() {
         existing.at = Date.now();
         existing.seen = false;
         existing.tone = tone;
+        existing.detail = options.detail ?? existing.detail;
+        existing.context = options.context ?? existing.context;
+        existing.where = options.where ?? existing.where;
         return existing.id;
       }
     }
-    const notice: Notice = { id: nextId++, tone, text, at: Date.now(), source: options.source ?? '', key: options.key, actionLabel: options.actionLabel, action: options.action, seen: false };
+    const notice: Notice = { id: nextId++, tone, text, at: Date.now(), source: options.source ?? '', key: options.key, actionLabel: options.actionLabel, action: options.action, detail: options.detail, context: options.context, where: options.where, seen: false };
     state.items.unshift(notice);
     if (state.items.length > MAX) state.items.length = MAX;
     return notice.id;

@@ -422,10 +422,17 @@ export default {
     hours: '{n}h',
     progress: '{pct}% done',
     working: 'Working…',
+    back: 'Back to notifications',
+    tones: {
+      error: 'Error',
+      warning: 'Warning',
+      info: 'Notice',
+    },
     sources: {
       toast: 'Action',
       catalog: 'Catalogue',
       playground: 'Chat',
+      runtime: 'Runtime',
     },
   },
   usage: {
