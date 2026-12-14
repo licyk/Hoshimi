@@ -344,6 +344,7 @@ class Database:
         self._conn.row_factory = sqlite3.Row
         self._lock = threading.RLock()
         self._closed = False
+        self._migrated = float(min(self.schema_version, len(MIGRATIONS)))
         with self._lock:
             # Freed pages go back to the file instead of waiting for a VACUUM that nothing
             # scheduled: a table that prunes in place must shrink in place, or the file
