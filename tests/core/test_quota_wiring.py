@@ -77,6 +77,36 @@ def test_each_accounts_own_base_url_decides_its_station_not_the_lanes(tmp_path: 
     assert all(host != "api.openai.com" for host, _ in asked), asked
 
 
+def test_a_lanes_own_endpoint_that_only_knows_sign_ins_falls_through_for_a_key(tmp_path: Any) -> None:
+    """A lane's own balance endpoint is for the credential the lane signs in
+    with. A key pasted by hand is a different credential — MiniMax's
+    ``credit/details`` answers 401 for an ``sk-cp-`` key — and the station's
+    documented quota endpoint is what answers for it."""
+
+    class SignInLane(Lane):
+        id = "signin"
+
+        def balance_of(self, account: Account) -> BalanceOutcome | None:
+            return BalanceOutcome(self.id, account.id, None, message="HTTP 401")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "coding_plan/remains" in request.url.path:
+            return httpx.Response(200, json={"model_remains": [{"model_name": "general", "end_time": 1797250807042, "current_interval_remaining_percent": 100, "current_weekly_status": 3, "current_weekly_remaining_percent": 100}], "base_resp": {"status_code": 0}})
+        return httpx.Response(401, json={})
+
+    lane = SignInLane(
+        httpx.Client(transport=httpx.MockTransport(handler)),
+        [Account({"id": "k1", "api_key": "sk-cp-test", "base_url": "https://api.minimax.cn/v1"})],
+        {},
+    )
+    service, db = _service(tmp_path, handler, lane)
+    rows = service.balance()
+    db.close()
+    assert len(rows) == 1
+    assert rows[0].source == "profile", rows[0].message
+    assert [(w.name, w.percent_used) for w in rows[0].windows] == [("5h", 0.0)]
+
+
 def test_a_lane_without_its_own_answer_falls_through_to_a_probe(tmp_path: Any) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/user/self":

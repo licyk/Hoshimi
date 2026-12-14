@@ -252,6 +252,23 @@ def test_minimax_balance_sums_details_remaining() -> None:
     assert row is not None and row.available == 200
 
 
+def test_minimax_accepts_a_pasted_api_key_as_well_as_a_sign_in_token() -> None:
+    """The lane takes both kinds of credential: a sign-in keeps ``access_token``,
+    a key the operator pasted is ``api_key``. Both are the same bearer."""
+    seen: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["auth"] = request.headers.get("authorization", "")
+        return httpx.Response(200, json={"details": [{"remaining_amount": 42}]})
+
+    for field in ("api_key", "access_token"):
+        account = Account({"id": "m", field: "the-token"}, provider_id="minimax")
+        provider = MinimaxProvider(httpx.Client(transport=httpx.MockTransport(handler)), [account], {})
+        row = provider.balance_of(account)
+        assert row is not None and row.available == 42
+        assert seen["auth"] == "Bearer the-token", field
+
+
 def test_loomy_claim_uses_token_header_and_reads_already_processed() -> None:
     seen: dict[str, str] = {}
 

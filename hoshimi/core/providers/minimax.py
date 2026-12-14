@@ -21,6 +21,7 @@ from hoshimi.core.providers.base import (
     Provider,
     RefreshTokenRejected,
 )
+from hoshimi.core.providers.keyed import account_token
 from hoshimi.core.quota import observe_response
 from hoshimi.core.translate.anthropic import build_anthropic_body, iter_anthropic_chunks
 
@@ -53,7 +54,7 @@ class MinimaxProvider(Provider):
 
     def _headers(self, account: Account) -> dict[str, str]:
         return {
-            "Authorization": f"Bearer {account.get('access_token', '')}",
+            "Authorization": f"Bearer {account_token(account)}",
             "Content-Type": "application/json",
             "Accept": "text/event-stream",
         }
@@ -140,7 +141,7 @@ class MinimaxProvider(Provider):
     # -- credits ---------------------------------------------------------- #
     def _credit_headers(self, account: Account, *, with_body: bool = False) -> dict[str, str]:
         headers = {
-            "Authorization": f"Bearer {account.get('access_token', '')}",
+            "Authorization": f"Bearer {account_token(account)}",
             "Accept": "application/json",
         }
         if with_body:

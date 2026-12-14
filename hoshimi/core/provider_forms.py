@@ -62,6 +62,15 @@ def credential_forms() -> dict[str, tuple[CredentialForm, ...]]:
         ),
         "typesafe": (CredentialForm("api_key", (KEY, CredentialField("classifiers", "list"))),),
     })
+    # A lane that signs in *and* takes a pasted key gets both, so the key is a
+    # first-class way in rather than a detour through another lane. ``minimax``
+    # is the case that prompted this: its adapters read ``api_key`` (the
+    # Coding Plan's ``sk-cp-`` keys) exactly as they read a sign-in's
+    # ``access_token``, but it is not a CANONICAL_PROVIDER, so the generated
+    # forms above never covered it and the page offered sign-in alone.
+    for provider in ("minimax",):
+        if provider not in forms:
+            forms[provider] = (CredentialForm("api_key", (KEY, BASE, MODELS)),)
     for provider, default, choices in (("vercel-ai-gateway", "messages", ("messages", "chat")), ("xai", "responses", ("responses", "chat")), ("openai", "responses", ("responses", "chat"))):
         forms[provider] = (CredentialForm("api_key", (KEY, BASE, MODELS, CredentialField("protocol", "select", choices=choices)), (("protocol", default),)),)
     for provider in ("lmstudio", "llamacpp", "ollama"):

@@ -241,14 +241,11 @@ const editingAccount = ref('');
 const hasAccounts = computed(() => c.value.accounts.length > 0);
 const more = computed<MenuItem[]>(() => [
   ...(hasAccounts.value ? [{ id: 'refresh', label: t('channels.refreshNow'), icon: icons.RotateCcw }, { id: 'claim', label: t('channels.claimNow'), icon: icons.CalendarCheck }] : []),
-  // With both ways in, the one that is not the main action goes here.
-  ...(c.value.loginable && c.value.addable ? [{ id: 'add', label: t('channels.addAccount'), icon: icons.KeyRound }] : []),
   { id: 'usage', label: t('channels.openUsage'), icon: icons.BarChart3 },
 ]);
 function onMore(id: string) {
   if (id === 'refresh') refreshLane();
   else if (id === 'claim') act(claim, c.value.id, t('channels.claimStarted'));
-  else if (id === 'add') adding.value = true;
   else if (id === 'usage') void router.push('/usage');
 }
 
@@ -292,7 +289,10 @@ const today = computed(() => c.value.usage_today);
     </header>
     <div class="actions">
       <AppButton v-if="c.loginable" variant="filled" :icon="icons.LogIn" @click="loginAccount = undefined; loggingIn = true">{{ t('channels.login') }}</AppButton>
-      <AppButton v-else-if="c.addable" variant="filled" :icon="icons.Plus" @click="adding = true">{{ t('channels.addAccount') }}</AppButton>
+      <!-- A lane that takes both kinds of credential offers both here, as two
+           equal ways in. A station reached by an API key behind a sign-in used
+           to be a second-level menu item, which read as "you cannot do that". -->
+      <AppButton v-if="c.addable" :variant="c.loginable ? 'tonal' : 'filled'" :icon="icons.KeyRound" @click="adding = true">{{ t('channels.addKeyButton') }}</AppButton>
       <AppButton v-if="hasAccounts" variant="tonal" :icon="icons.RotateCcw" :loading="refreshing" @click="refreshLane">{{ t('channels.refreshNow') }}</AppButton>
       <AppMenu :items="more" @select="onMore">
         <template #default="{ toggle }"><IconButton :icon="icons.MoreVertical" :label="t('common.more')" @click="toggle" /></template>
@@ -309,7 +309,7 @@ const today = computed(() => c.value.usage_today);
     </Collapse>
 
     <PageSection :title="t('channels.accounts')" :subtitle="t('channels.accountCount', { n: c.accounts.length })" :icon="icons.Users">
-      <EmptyState v-if="!accounts.length" :icon="icons.KeyRound" :title="t('channels.noAccounts')" :text="c.keyless ? t('channels.keylessHint') : c.loginable ? t('channels.signInHint') : t('channels.addHint')" />
+      <EmptyState v-if="!accounts.length" :icon="icons.KeyRound" :title="t('channels.noAccounts')" :text="c.keyless ? t('channels.keylessHint') : c.loginable && c.addable ? t('channels.signInOrKeyHint') : c.loginable ? t('channels.signInHint') : t('channels.addHint')" />
       <ScrollArea v-else :label="t('channels.accounts')" max-height="min(var(--app-height-list), 420px)">
         <TransitionGroup
           :ref="bindAccountsList"
