@@ -144,9 +144,9 @@ hoshimi serve
 
 ### 网页搜索（`web_search`）
 
-- 使用 DuckDuckGo 的轻量页面（无需密钥），或使用 **SearXNG 地址**（`playground.search_url`）中设置的 SearXNG 实例，该实例需要开启 JSON 格式。
+- 走一个搜索引擎池：SearXNG、Degoog、Jina、AnySearch、Tavily 依次使用各自的 JSON 接口，最后是 DuckDuckGo 的轻量页面。一个引擎拒绝（验证码、额度耗尽、地区限制）就降级到下一个，并把它冷却一段时间（验证码 1 分钟、额度 45 分钟、地区限制 1 天）。
 - 默认返回 8 条结果（最多 20 条），每条包括标题、地址和摘要。
-- DuckDuckGo 会限制请求频率；不再响应时稍等片刻，或改用 SearXNG。
+- 结果里会说明哪些引擎被尝试过并拒绝了，模型据此知道这是降级后的答案。
 
 ### 读取网页（`web_fetch`）
 
@@ -296,7 +296,7 @@ hoshimi serve
 | **审查模型** | `playground.review_model` | 空：对话自身使用的模型 |
 | **Shell** | `playground.shell`：`auto`、`bash`、`zsh`、`sh`、`powershell` 或 `cmd` | `auto` |
 | **工作区** | `playground.workspace` | 空：数据目录中的 `workspace` |
-| **SearXNG 地址** | `playground.search_url`（`http(s)` 地址） | 空：DuckDuckGo |
+| **搜索引擎池** | `playground.search`：`searxng_url`、`engines`、`disabled`、`order`、`keys`、`cache_minutes` | `{}`：默认池（SearXNG → Degoog → Jina → AnySearch → Tavily → DuckDuckGo） |
 
 `terminal` 是三个后台命令工具共用的开关。
 
@@ -308,7 +308,7 @@ hoshimi serve
     "review_model": "",
     "shell": "auto",
     "workspace": "~/hoshimi-work",
-    "search_url": ""
+    "search": {}
   }
 }
 ```

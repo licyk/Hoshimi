@@ -17,6 +17,7 @@ from hoshimi.core.agent.tools import GROUPS
 from hoshimi.core.net.admission import admission_options
 from hoshimi.core.net.policy import NetworkPolicy, parse_policy
 from hoshimi.core.paths import config_file_path
+from hoshimi.core.web.engines import Engine
 
 logger = logging.getLogger(__name__)
 
@@ -88,8 +89,9 @@ class Settings:
     # The shell commands run in when a call names none (playground.shell): "auto" (bash, sh without it,
     # PowerShell on Windows), or bash, zsh, sh, powershell or cmd.
     playground_shell: str = "auto"
-    # A SearXNG instance for web_search (playground.search_url); empty searches DuckDuckGo.
-    playground_search_url: str = ""
+    # The engine pool for web_search (playground.search): which engines may be asked, which are turned off, the keys
+    # and the instances. Empty is the default pool (the public SearXNG instances, then the direct APIs, then DuckDuckGo).
+    playground_search: dict[str, Any] = field(default_factory=dict)
     # Compact a conversation by itself as it nears its model's context window (playground.auto_compact).
     playground_auto_compact: bool = True
     # The share of the window at which it is compacted (playground.compact_threshold), 0.5 to 0.95.
@@ -120,8 +122,16 @@ def validate_settings(settings: Settings) -> str | None:
         return f"playground.approval must be {', '.join(APPROVAL_MODES[:-1])} or {APPROVAL_MODES[-1]}."
     if settings.playground_shell != "auto" and settings.playground_shell not in SHELL_KINDS:
         return f"playground.shell must be auto, {', '.join(SHELL_KINDS[:-1])} or {SHELL_KINDS[-1]}."
-    if settings.playground_search_url and not settings.playground_search_url.startswith(("http://", "https://")):
-        return "playground.search_url must be an http(s) address."
+    if settings.playground_search:
+        if not isinstance(settings.playground_search, dict):
+            return "playground.search must be an object."
+        url = settings.playground_search.get("searxng_url") or ""
+        if url and not (isinstance(url, str) and url.startswith(("http://", "https://"))):
+            return "playground.search.searxng_url must be an http(s) address."
+        known = {engine.value for engine in Engine}
+        named = settings.playground_search.get("engines") or settings.playground_search.get("disabled") or []
+        if not isinstance(named, list) or any(not isinstance(name, str) or name.lower() not in known for name in named):
+            return f"playground.search: unknown engine (known: {', '.join(engine.value for engine in Engine)})."
     if not 0.5 <= settings.playground_compact_threshold <= 0.95:
         return "playground.compact_threshold must be between 0.5 and 0.95."
     return None
@@ -211,7 +221,6 @@ def settings_from_dict(data: dict[str, Any], settings: Settings | None = None) -
         for key, attribute, default in (
             ("workspace", "playground_workspace", ""),
             ("approval", "playground_approval", DEFAULT_APPROVAL),
-            ("search_url", "playground_search_url", ""),
             ("shell", "playground_shell", "auto"),
         ):
             if key not in playground:
@@ -220,6 +229,13 @@ def settings_from_dict(data: dict[str, Any], settings: Settings | None = None) -
             if value is not None and not isinstance(value, str):
                 raise ValueError(f"playground.{key} must be a string")
             setattr(settings, attribute, (value or "").strip() or default)
+        if "search" in playground:
+            value = playground["search"]
+            if value is None:
+                value = {}
+            if not isinstance(value, dict):
+                raise ValueError("playground.search must be an object")
+            settings.playground_search = dict(value)
         # Old names: approval "auto" is "workspace"; shell "pwsh" is "powershell".
         settings.playground_approval = LEGACY_MODES.get(settings.playground_approval, settings.playground_approval)
         if settings.playground_shell != "auto":
@@ -340,7 +356,7 @@ def settings_to_dict(settings: Settings) -> dict[str, Any]:
         data["server"]["model_api_key"] = settings.model_api_key
     if settings.default_model:
         data["server"]["default_model"] = settings.default_model
-    playground = {
+    playground: dict[str, Any] = {
         key: value
         for key, value, default in (
             ("system_prompt", settings.playground_system_prompt, ""),
@@ -351,13 +367,14 @@ def settings_to_dict(settings: Settings) -> dict[str, Any]:
             ("approval", settings.playground_approval, DEFAULT_APPROVAL),
             ("review_model", settings.playground_review_model, ""),
             ("shell", settings.playground_shell, "auto"),
-            ("search_url", settings.playground_search_url, ""),
             ("auto_compact", settings.playground_auto_compact, True),
             ("compact_threshold", settings.playground_compact_threshold, 0.85),
             ("compact_model", settings.playground_compact_model, ""),
         )
         if value != default
     }
+    if settings.playground_search:
+        playground["search"] = settings.playground_search
     if playground:
         data["playground"] = playground
     if settings.providers:

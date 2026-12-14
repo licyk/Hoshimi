@@ -13,6 +13,7 @@ from hoshimi.core.net.policy import NetworkPolicy
 
 if TYPE_CHECKING:
     from hoshimi.core.agent.terminals import TerminalManager
+    from hoshimi.core.web.options import SearchOptions
 
 OUTPUT_LIMIT = 32_000
 """The most of one tool's output a model is sent, in characters; the middle of a longer one is cut."""
@@ -38,8 +39,8 @@ class ToolContext:
     """Set when the reply is stopped: a tool that waits checks it and gives up."""
     terminals: TerminalManager | None = None
     network: NetworkPolicy = field(default_factory=NetworkPolicy)
-    search_url: str = ""
-    """A SearXNG instance to search with; empty searches DuckDuckGo."""
+    search: SearchOptions | None = None
+    """What the engine pool is told to do (``playground.search``); ``None`` is the default pool."""
     shell: str = "auto"
     """The shell a command runs in when its call names none (``playground.shell``)."""
     transport: Any = None

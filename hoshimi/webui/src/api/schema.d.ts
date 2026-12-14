@@ -3099,11 +3099,10 @@ export interface components {
              * @default
              */
             review_model: string;
-            /**
-             * Search Url
-             * @default
-             */
-            search_url: string;
+            /** Search */
+            search: {
+                [key: string]: unknown;
+            };
             /**
              * Shell
              * @default auto

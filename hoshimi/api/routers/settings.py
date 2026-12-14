@@ -105,8 +105,9 @@ class PlaygroundSettingsView(Record):
     """The shell they run in, in effect (``auto`` resolved, or the one chosen when it is not installed)."""
     shells: list[str] = Field(default_factory=list)
     """The shells installed on this machine."""
-    search_url: str = ""
-    """A SearXNG instance for ``web_search``; empty searches DuckDuckGo."""
+    search: dict[str, Any] = Field(default_factory=dict)
+    """The engine pool for ``web_search``: engines, disabled, order, keys, searxng_url, instances, language, region,
+    cache_minutes. Empty is the default pool."""
     auto_compact: bool = True
     """Compact a conversation by itself as it nears its model's context window."""
     compact_threshold: float = 0.85
@@ -161,7 +162,7 @@ def _view(services: Services, request: Request | None = None) -> SettingsView:
             tools=list(settings.playground_tools), workspace=settings.playground_workspace, workspace_path=str(PlaygroundRunner(services).workspace()),
             approval=approval_mode(settings.playground_approval) or DEFAULT_APPROVAL, review_model=settings.playground_review_model,
             shell=settings.playground_shell, shell_in_effect=default_shell(settings.playground_shell).kind, shells=available_shells(),
-            search_url=settings.playground_search_url, auto_compact=settings.playground_auto_compact,
+            search=dict(settings.playground_search), auto_compact=settings.playground_auto_compact,
             compact_threshold=settings.playground_compact_threshold, compact_model=settings.playground_compact_model,
         ),
         server=ServerView(

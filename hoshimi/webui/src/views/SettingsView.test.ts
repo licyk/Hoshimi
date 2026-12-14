@@ -10,7 +10,7 @@ const settings = ref({
   data_dir: '/data', config_path: '/data/config.json', restart_required: false, network: { mode: 'auto', proxy_configured: false, system_proxy: false }, providers: [],
   server: { host: '127.0.0.1', port: 10600, allow_cidrs: ['10.0.0.0/8'], allow_hosts: [], allow_origins: [], auto_checkin: true, auto_refresh: true, default_model: null, access_token_configured: false, model_api_key_configured: false, strict_port: false, stats_auto_clean: true, stats_keep_days: 90 },
   listening: { host: '127.0.0.1', port: 10601, requested_port: 10600, fallback: true },
-  playground: { system_prompt: '', title_model: '', vision_model: 'auto', tools: ['read'], workspace: '', workspace_path: '/data/workspace', approval: 'review', review_model: '', shell: 'auto', shell_in_effect: 'bash', shells: ['bash', 'sh'], search_url: '', auto_compact: true, compact_threshold: 0.85, compact_model: '' },
+  playground: { system_prompt: '', title_model: '', vision_model: 'auto', tools: ['read'], workspace: '', workspace_path: '/data/workspace', approval: 'review', review_model: '', shell: 'auto', shell_in_effect: 'bash', shells: ['bash', 'sh'], search: {} as Record<string, unknown>, auto_compact: true, compact_threshold: 0.85, compact_model: '' },
 });
 
 vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ replace: ({ query }: { query: Record<string, string> }) => (route.query = query), push: vi.fn() }) }));
@@ -75,7 +75,7 @@ describe('settings', () => {
   it('turns tools on one by one, in their order, for every chat, and sets when they ask first', async () => {
     route.query = { tab: 'tools' };
     const w = mount(SettingsView, { global: { plugins: [createPinia()] } });
-    expect(w.findAll('h2').map((h) => h.text())).toEqual(['Tools', 'How tools run']);
+    expect(w.findAll('h2').map((h) => h.text())).toEqual(['Tools', 'How tools run', 'Web search']);
     const toggle = (label: string) => w.findAll('.switch').find((s) => s.text() === label)!.trigger('click');
     await toggle('Run commands');
     await toggle('Read files');
@@ -96,6 +96,20 @@ describe('settings', () => {
     await workspace.setValue('~/agent');
     await workspace.trigger('change');
     expect(state.update.mock.calls.at(-1)![0]).toEqual({ playground: { workspace: '~/agent' } });
+  });
+
+  it('turns search engines off into the pool\'s disabled list, and names a SearXNG of its own', async () => {
+    route.query = { tab: 'tools' };
+    const w = mount(SettingsView, { global: { plugins: [createPinia()] } });
+    const toggle = (label: string) => w.findAll('.switch').find((s) => s.text() === label)!.trigger('click');
+    // Every engine starts on: the default pool names none.
+    expect(w.findAll('.switch').filter((s) => s.attributes('aria-pressed') === 'true').length).toBeGreaterThan(0);
+    await toggle('DuckDuckGo');
+    expect(state.update.mock.calls.at(-1)![0]).toEqual({ playground: { search: { disabled: ['duckduckgo'] } } });
+    const address = w.find('input[aria-label="SearXNG address"]');
+    await address.setValue('https://searx.example.org');
+    await address.trigger('change');
+    expect(state.update.mock.calls.at(-1)![0]).toEqual({ playground: { search: { searxng_url: 'https://searx.example.org' } } });
   });
 
   it('saves an allow-list as a list the moment it changes', async () => {

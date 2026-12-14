@@ -19,6 +19,9 @@ from hoshimi.core.agent.runtime import Approvals
 from hoshimi.core.agent.terminals import Shell, TerminalManager, default_shell, find_shell, pick_shell, shell_kind
 from hoshimi.core.agent.tools import TOOLS, parse_arguments, run_tool, tools_for
 from hoshimi.core.agent.web import check_url, html_to_markdown
+from hoshimi.core.web.engines import Engine
+from hoshimi.core.web.options import SearchOptions
+from hoshimi.core.web.service import reset_search_service
 
 posix = pytest.mark.skipif(os.name == "nt", reason="POSIX shell")
 
@@ -429,6 +432,8 @@ DUCK = """<table><tr><td><a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%
 
 
 def test_web_search_reads_duckduckgo_results(ctx: ToolContext) -> None:
+    reset_search_service()
+    ctx.search = SearchOptions(engines=(Engine.DUCKDUCKGO,), cache_minutes=0)
     ctx.transport = httpx.MockTransport(lambda request: httpx.Response(200, html=DUCK))
     result = call("web_search", ctx, query="httpx")
     assert result.ok
@@ -436,19 +441,24 @@ def test_web_search_reads_duckduckgo_results(ctx: ToolContext) -> None:
 
 
 def test_web_search_can_ask_searxng(ctx: ToolContext) -> None:
+    reset_search_service()
     seen: list[httpx.URL] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request.url)
         return httpx.Response(200, json={"results": [{"title": "T", "url": "https://t.example/", "content": "snip"}]})
 
-    ctx.search_url, ctx.transport = "https://searx.example/", httpx.MockTransport(handler)
+    ctx.search = SearchOptions(engines=(Engine.SEARXNG,), searxng_url="https://searx.example", cache_minutes=0)
+    ctx.transport = httpx.MockTransport(handler)
     assert "1. T\n   https://t.example/\n   snip" in call("web_search", ctx, query="q").output
     assert str(seen[0]) == "https://searx.example/search?q=q&format=json"
 
 
-def test_web_search_says_when_duckduckgo_refuses(ctx: ToolContext) -> None:
+def test_web_search_says_which_engines_refused_when_all_of_them_do(ctx: ToolContext) -> None:
+    reset_search_service()
+    ctx.search = SearchOptions(engines=(Engine.DUCKDUCKGO,), cache_minutes=0)
     ctx.transport = httpx.MockTransport(lambda request: httpx.Response(202, html="<html></html>"))
     result = call("web_search", ctx, query="q")
-    assert not result.ok and "SearXNG" in result.output
+    assert not result.ok
+    assert "No results for “q”." in result.output and "duckduckgo" in result.output
 

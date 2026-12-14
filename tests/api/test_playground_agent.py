@@ -536,7 +536,7 @@ def test_the_tools_are_set_in_settings(client: Any, services: Services) -> None:
     assert client.patch("/api/v1/settings", json={"playground": {"approval": "auto"}}).json()["playground"]["approval"] == "workspace"
     saved = client.patch("/api/v1/settings", json={"playground": {"review_model": "judge", "shell": "sh"}}).json()["playground"]
     assert (saved["review_model"], saved["shell"], saved["shell_in_effect"]) == ("judge", "sh", "sh")
-    for bad in ({"tools": ["rm"]}, {"approval": "never"}, {"search_url": "searx.local"}, {"shell": "fish"}):
+    for bad in ({"tools": ["rm"]}, {"approval": "never"}, {"search": {"searxng_url": "searx.local"}}, {"search": {"engines": ["nope"]}}, {"shell": "fish"}):
         assert client.patch("/api/v1/settings", json={"playground": bad}).status_code == 400, bad
 
 # -- steering ------------------------------------------------------------------------------ #

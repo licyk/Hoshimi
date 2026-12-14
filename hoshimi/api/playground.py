@@ -89,6 +89,7 @@ from hoshimi.core.errors import ConflictError, HoshimiError, ValidationError
 from hoshimi.core.failure import context_limit_in, is_context_overflow
 from hoshimi.core.net.identity import InferenceIdentity
 from hoshimi.core.providers.base import ContextOverflow
+from hoshimi.core.web.options import SearchOptions
 
 logger = logging.getLogger(__name__)
 
@@ -569,7 +570,7 @@ class PlaygroundRunner:
     def context(self, conversation_id: str, cancel: threading.Event) -> ToolContext:
         return ToolContext(
             workspace=self.workspace(), conversation_id=conversation_id, cancel=cancel, terminals=self.services.agent.terminals,
-            network=self.services.settings.network, search_url=self.services.settings.playground_search_url, shell=self.services.settings.playground_shell,
+            network=self.services.settings.network, search=SearchOptions.from_dict(self.services.settings.playground_search), shell=self.services.settings.playground_shell,
         )
 
     def request(self, conversation_id: str, message_id: str) -> dict[str, Any]:

@@ -1,7 +1,8 @@
 """``web_search`` and ``web_fetch``: looking things up, and reading a page.
 
-Search asks DuckDuckGo's light page (no key), or a SearXNG instance named in
-Settings (``playground.search_url``). A fetched page comes back as Markdown,
+Search goes through the engine pool in :mod:`hoshimi.core.web`: the engines
+Settings allows (``playground.search``), in its order, falling over from one
+to the next when an engine refuses. A fetched page comes back as Markdown,
 converted here with the standard library: headings, paragraphs, links, lists,
 code and tables survive; scripts, styles and navigation do not, and a page's
 ``<main>`` or ``<article>`` is preferred over the rest of it.
@@ -21,14 +22,16 @@ import socket
 from html import unescape
 from html.parser import HTMLParser
 from typing import Any
-from urllib.parse import parse_qs, urljoin, urlparse
+from urllib.parse import urljoin, urlparse
 
 import httpx
 
 from hoshimi.core.agent.base import Tool, ToolContext, ToolError, ToolResult, clip, integer, string
 from hoshimi.core.net.policy import proxy_route
+from hoshimi.core.web.options import SearchOptions
+from hoshimi.core.web.providers import USER_AGENT
+from hoshimi.core.web.service import search_service
 
-USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
 TIMEOUT = 60.0
 """Seconds a request may wait for a reply, or between two parts of one: long enough for a slow connection."""
 CONNECT_TIMEOUT = 30.0
@@ -39,7 +42,6 @@ FETCH_CHARS = 60_000
 """The most of a page a model is sent unless it asks for less."""
 MAX_REDIRECTS = 5
 SEARCH_RESULTS = 8
-DUCKDUCKGO = "https://lite.duckduckgo.com/lite/"
 
 
 def _client(ctx: ToolContext, url: str) -> httpx.Client:
@@ -297,73 +299,25 @@ def _tidy(text: str) -> str:
 
 
 # -- searching ---------------------------------------------------------------------- #
-class _DuckDuckGo(HTMLParser):
-    """Results of DuckDuckGo's light page: a ``result-link`` anchor, then a ``result-snippet`` cell."""
-
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self.results: list[dict[str, str]] = []
-        self.field: str | None = None
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        attr = dict(attrs)
-        classes = str(attr.get("class") or "").split()
-        if tag == "a" and "result-link" in classes:
-            href = str(attr.get("href") or "")
-            target = parse_qs(urlparse(href).query).get("uddg", [""])[0] if "duckduckgo.com/l/" in href else href
-            if target.startswith("//"):
-                target = "https:" + target
-            self.results.append({"title": "", "url": target, "snippet": ""})
-            self.field = "title"
-        elif tag == "td" and "result-snippet" in classes and self.results:
-            self.field = "snippet"
-
-    def handle_endtag(self, tag: str) -> None:
-        if (tag == "a" and self.field == "title") or (tag == "td" and self.field == "snippet"):
-            self.field = None
-
-    def handle_data(self, data: str) -> None:
-        if self.field and self.results:
-            self.results[-1][self.field] += data
-
-
-def search(ctx: ToolContext, query: str, count: int) -> list[dict[str, str]]:
-    if ctx.search_url:
-        url = ctx.search_url.rstrip("/") + "/search"
-        with _client(ctx, url) as client:
-            response = client.get(url, params={"q": query, "format": "json"}, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-        if response.status_code != 200:
-            raise ToolError(f"The search service answered {response.status_code}; check playground.search_url (SearXNG needs its JSON format turned on).")
-        try:
-            rows = response.json().get("results") or []
-        except ValueError:
-            raise ToolError("The search service did not answer with JSON; SearXNG needs its JSON format turned on.") from None
-        results = [{"title": str(r.get("title") or ""), "url": str(r.get("url") or ""), "snippet": str(r.get("content") or "")} for r in rows if isinstance(r, dict)]
-    else:
-        with _client(ctx, DUCKDUCKGO) as client:
-            response = client.get(DUCKDUCKGO, params={"q": query}, headers={"User-Agent": USER_AGENT, "Accept": "text/html"})
-        if response.status_code != 200:
-            raise ToolError("DuckDuckGo did not answer the search (it limits how often it is asked); try again shortly, or set a SearXNG address in Settings.")
-        parser = _DuckDuckGo()
-        parser.feed(response.text)
-        results = [r for r in parser.results if r["url"].startswith("http") and "duckduckgo.com/y.js" not in r["url"]]
-    tidy = [{k: re.sub(r"\s+", " ", v).strip() for k, v in r.items()} for r in results]
-    return [r for r in tidy if r["url"]][:count]
-
-
 def _web_search(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     query = string(args, "query").strip()
     count = integer(args, "max_results", SEARCH_RESULTS, low=1, high=20)
-    try:
-        results = search(ctx, query, count)
-    except httpx.HTTPError as exc:
-        raise ToolError(f"The search failed: {exc.__class__.__name__}{': ' + str(exc) if str(exc) else ''}") from None
-    if not results:
-        return ToolResult(f"No results for “{query}”.", meta={"query": query, "results": 0})
+    options = ctx.search or SearchOptions()
+    outcome = search_service().search(query, count, options, transport=ctx.transport, network=ctx.network)
+    if not outcome.results:
+        reason = "; ".join(f"{failure.engine.value}: {failure.reason}" for failure in outcome.failures)
+        message = f"No results for “{query}”."
+        if reason:
+            message += f" Engines tried: {reason}."
+        return ToolResult(clip(message), ok=False, meta={"query": query, "results": 0})
     lines = [f"Results for “{query}”:"]
-    for i, r in enumerate(results, 1):
-        lines.append(f"\n{i}. {r['title'] or r['url']}\n   {r['url']}" + (f"\n   {r['snippet']}" if r["snippet"] else ""))
-    return ToolResult(clip("\n".join(lines)), meta={"query": query, "results": len(results)})
+    for i, r in enumerate(outcome.results, 1):
+        lines.append(f"\n{i}. {r.title or r.url}\n   {r.url}" + (f"\n   {r.snippet}" if r.snippet else ""))
+    # A search that had to fall back says so, so the model knows the answer is from one engine of several and which ones
+    # refused; without this a degraded answer reads as a complete one.
+    if outcome.failures:
+        lines.append("\nOther engines tried: " + "; ".join(f"{f.engine.value} ({f.reason})" for f in outcome.failures) + ".")
+    return ToolResult(clip("\n".join(lines)), meta={"query": query, "results": len(outcome.results), "degraded": [f.engine.value for f in outcome.failures]})
 
 
 WEB_SEARCH = Tool(

@@ -84,12 +84,14 @@ def _hit(hit: Any, engine: str) -> SearchResult | None:
     return SearchResult(title=title, url=url, snippet=snippet, source=engine, engines=(engine,), published_at=published)
 
 
-def decode(body: bytes | str, engine: str) -> list[SearchResult]:
+def decode(body: Any, engine: str) -> list[SearchResult]:
     """The hits in one JSON answer, before normalisation. Raises :class:`InvalidResponse` when there is nothing to read."""
-    try:
-        data = json.loads(body)
-    except ValueError:
-        raise InvalidResponse("not JSON") from None
+    data = body
+    if not isinstance(data, dict):
+        try:
+            data = json.loads(body)
+        except (ValueError, TypeError):
+            raise InvalidResponse("not JSON") from None
     if not isinstance(data, dict):
         raise InvalidResponse("not an object")
     for field in _ERROR_CODES:

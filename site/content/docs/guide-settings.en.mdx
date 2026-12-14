@@ -66,7 +66,7 @@ Commands and file edits run on this computer with the permissions of the user ru
 | **Edit files** | `apply_patch` | Create, change and delete files in the workspace |
 | **Run commands** | `shell` | Run a command and wait for its output |
 | **Background commands** | `terminal` | Start commands that keep running (servers, watchers), read their output, type into them and stop them |
-| **Search the web** | `web_search` | Search the web with DuckDuckGo, or with your own SearXNG |
+| **Search the web** | `web_search` | Search with a pool of engines: one refusing steps aside for the next (SearXNG, Degoog, Jina, AnySearch, Tavily, DuckDuckGo) |
 | **Read web pages** | `web_fetch` | Read public web pages as text; local and private network addresses are refused |
 
 **How tools run**:
@@ -77,7 +77,7 @@ Commands and file edits run on this computer with the permissions of the user ru
 | **Review model** | `playground.review_model` | **The chat’s own model** | Judges tool calls under **Automatic review**. A fast, careful model is a good choice |
 | **Shell** | `playground.shell` | **Automatic** (`auto`) | Where commands run when the model names no shell. **Automatic** is bash (`sh` without it; PowerShell on Windows, `cmd` without it), and its help text shows the one in effect ("Now bash"). The menu lists only the shells installed here; a model can still ask for any other of them |
 | **Workspace** | `playground.workspace` | `workspace` in the data folder | Where tools start, and the only folder whose files they can edit. The help text shows the path in effect |
-| **SearXNG address** | `playground.search_url` | Empty | Search with your own SearXNG (its JSON format turned on); must be an `http://` or `https://` address. Empty uses DuckDuckGo |
+| **Search engine pool** | `playground.search` | `{}` (the default pool) | See `playground.search` in [Settings](/docs/config): `searxng_url`, `engines`, `disabled`, `order`, `keys`. The switches put an engine you do not want in `disabled`; the SearXNG address is your own instance (JSON format on), empty tries the public instances in turn |
 
 ## Access
 

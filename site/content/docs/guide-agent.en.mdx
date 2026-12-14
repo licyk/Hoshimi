@@ -144,9 +144,9 @@ This lasts only for that terminal window. To keep it, and for a Hoshimi started 
 
 ### Search the web (`web_search`)
 
-- Asks DuckDuckGo's light page (no key needed), or a SearXNG instance set in **SearXNG address** (`playground.search_url`), whose JSON format must be turned on.
+- Walks a pool of engines: SearXNG, Degoog, Jina, AnySearch and Tavily through their JSON APIs, then DuckDuckGo's light page. An engine that refuses (a captcha, an exhausted quota, a region) steps aside for the next and is kept out for a while (captcha 1 min, quota 45 min, region a day).
 - Returns up to 8 results by default (at most 20), each with its title, address and a snippet.
-- DuckDuckGo limits how often it is asked; if it stops answering, wait a little or set up SearXNG.
+- The answer says which engines were tried and refused, so the model knows it is reading a degraded answer.
 
 ### Read web pages (`web_fetch`)
 
@@ -296,7 +296,7 @@ There is no sandbox. Tools run as the user running Hoshimi, on that machine, wit
 | **Review model** | `playground.review_model` | empty: the chat's own model |
 | **Shell** | `playground.shell`: `auto`, `bash`, `zsh`, `sh`, `powershell` or `cmd` | `auto` |
 | **Workspace** | `playground.workspace` | empty: `workspace` in the data folder |
-| **SearXNG address** | `playground.search_url` (an `http(s)` address) | empty: DuckDuckGo |
+| **Search engine pool** | `playground.search`: `searxng_url`, `engines`, `disabled`, `order`, `keys`, `cache_minutes` | `{}`: the default pool (SearXNG → Degoog → Jina → AnySearch → Tavily → DuckDuckGo) |
 
 `terminal` is the switch for the three background-command tools.
 
@@ -308,7 +308,7 @@ There is no sandbox. Tools run as the user running Hoshimi, on that machine, wit
     "review_model": "",
     "shell": "auto",
     "workspace": "~/hoshimi-work",
-    "search_url": ""
+    "search": {}
   }
 }
 ```

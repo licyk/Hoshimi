@@ -124,7 +124,7 @@ Hoshimi 不认识的顶层键和字段在读取时被忽略，并且**在下一�
 | `playground.approval` | `"review"`、`"ask"`、`"workspace"` 或 `"full"` | `"review"` | 工具何时先询问、询问谁：`review` 由模型判断命令、文件更改以及工作区外的访问，无法判断时询问你；`ask` 在这些操作前询问你；`workspace` 只在读写工作区外的文件时询问；`full` 从不询问。仍接受旧名称 `"auto"`（即 `workspace`）。空字符串按 `review` 处理 |
 | `playground.review_model` | 字符串 | `""` | 在 `review` 模式下判断工具调用的模型；空则使用对话自身的模型 |
 | `playground.shell` | `"auto"`、`"bash"`、`"zsh"`、`"sh"`、`"powershell"` 或 `"cmd"` | `"auto"` | 模型未指定 shell 时命令运行所用的 shell：`auto` 为 bash（没有 bash 时用 `sh`；Windows 上用 PowerShell，没有时用 `cmd`）。`"pwsh"` 按 `powershell` 处理。所选 shell 未安装时按 `auto` 处理 |
-| `playground.search_url` | 字符串 | `""` | `web_search` 使用的 SearXNG 地址（需开启其 JSON 格式），必须以 `http://` 或 `https://` 开头；空则使用 DuckDuckGo |
+| `playground.search` | 对象 | `{}` | `web_search` 的搜索引擎池：`engines`（只允许这些引擎）、`disabled`（去掉这些）、`order`（尝试顺序）、`keys`（各引擎的密钥）、`searxng_url`（自己的 SearXNG，需开启 JSON 格式；空则轮流尝试公共实例）、`instances`（自建实例池）。空对象即默认池：SearXNG、Degoog、Jina、AnySearch、Tavily、DuckDuckGo 依次尝试，一个拒绝会降级到下一个，并按失败类型冷却（验证码 1 分钟、额度 45 分钟、地区限制 1 天） |
 | `playground.auto_compact` | 布尔值 | `true` | 对话接近模型上下文窗口时自动压缩；被拒绝为过长的请求无论如何都会压缩 |
 | `playground.compact_threshold` | 数字 0.5–0.95 | `0.85` | 对话达到窗口的多大比例时压缩；剩余空间不足以容纳回复时会更早压缩 |
 | `playground.compact_model` | 字符串 | `""` | 撰写压缩总结的模型；空则使用对话自身的模型 |
@@ -188,7 +188,8 @@ Hoshimi 不认识的顶层键和字段在读取时被忽略，并且**在下一�
 | `playground.tools: unknown tool '…'` | 工具名拼错 |
 | `playground.approval must be ask, workspace, review or full.` | 询问模式拼错 |
 | `playground.shell must be auto, bash, zsh, sh, powershell or cmd.` | shell 名称拼错 |
-| `playground.search_url must be an http(s) address.` | SearXNG 地址不是 http(s) |
+| `playground.search.searxng_url must be an http(s) address.` | SearXNG 地址不是 http(s) |
+| `playground.search: unknown engine (known: …).` | 引擎名拼错 |
 | `playground.compact_threshold must be between 0.5 and 0.95.` | 压缩阈值超出范围 |
 | `security.allow_origins requires server.access_token …` | 设置了允许的来源却没有工具访问密钥 |
 | `Refusing to bind a non-loopback host without both security.allow_cidrs and server.access_token. …` | 监听非回环地址却缺少网段白名单或工具访问密钥 |

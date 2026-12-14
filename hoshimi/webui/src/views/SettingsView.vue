@@ -112,6 +112,31 @@ function setTool(group: ToolGroup, on: boolean) {
   const current = s.value?.playground.tools ?? [];
   save({ playground: { tools: on ? TOOL_GROUPS.filter((g) => g === group || current.includes(g)) : current.filter((g) => g !== group) } });
 }
+// Web search: the engine pool. Every engine on is the default pool (Settings names none); an engine turned
+// off goes to ``disabled``, unless ``engines`` is an allow-list, in which case the switch adds and removes
+// from it. The pool falls over from one engine to the next, so an engine off is one it will not ask.
+const SEARCH_ENGINES = ['searxng', 'degoog', 'jina', 'anysearch', 'tavily', 'duckduckgo'] as const;
+const searchSettings = () => (s.value?.playground.search ?? {}) as Record<string, unknown>;
+const searchList = (key: 'engines' | 'disabled') => {
+  const value = searchSettings()[key];
+  return Array.isArray(value) ? (value as string[]) : [];
+};
+function saveSearch(patch: Record<string, unknown>) {
+  save({ playground: { search: { ...searchSettings(), ...patch } } });
+}
+function engineOn(engine: string): boolean {
+  const allowed = searchList('engines');
+  return allowed.length ? allowed.includes(engine) : !searchList('disabled').includes(engine);
+}
+function setEngine(engine: string, on: boolean) {
+  const allowed = searchList('engines');
+  if (allowed.length) {
+    saveSearch({ engines: on ? [...allowed, engine] : allowed.filter((e) => e !== engine) });
+    return;
+  }
+  const disabled = searchList('disabled');
+  saveSearch({ disabled: on ? disabled.filter((e) => e !== engine) : [...disabled, engine] });
+}
 const locale = computed({ get: () => prefs.prefs.locale, set: (v: string | null) => (prefs.prefs.locale = (v ?? 'auto') as typeof prefs.prefs.locale) });
 
 // Automation
@@ -254,7 +279,23 @@ async function copy(text: string) {
             :supporting-text="t('settings.workspaceHelp', { path: s.playground.workspace_path })"
             @change="save({ playground: { workspace: $event } })"
           />
-          <TextField :model-value="s.playground.search_url" :label="t('settings.searchUrl')" placeholder="https://searx.example.org" :supporting-text="t('settings.searchUrlHelp')" @change="save({ playground: { search_url: $event } })" />
+        </PageSection>
+        <PageSection :title="t('settings.search')" :subtitle="t('settings.searchHint')">
+          <TextField
+            :model-value="String(searchSettings().searxng_url ?? '')"
+            :label="t('settings.searchUrl')"
+            placeholder="https://searx.example.org"
+            :supporting-text="t('settings.searchUrlHelp')"
+            @change="saveSearch({ searxng_url: $event })"
+          />
+          <Switch
+            v-for="engine in SEARCH_ENGINES"
+            :key="engine"
+            :model-value="engineOn(engine)"
+            :label="t(`settings.searchEngines.${engine}`)"
+            :supporting-text="t(`settings.searchEngineHelp.${engine}`)"
+            @update:model-value="setEngine(engine, $event)"
+          />
         </PageSection>
       </div>
 
