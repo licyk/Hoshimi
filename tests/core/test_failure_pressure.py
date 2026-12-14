@@ -250,7 +250,9 @@ def test_a_quota_refusal_holds_the_account_for_the_fallback_when_unnamed() -> No
     list(lane.stream("m", {}))
 
     assert lane.calls == ["full", "spare"]
-    assert lane.cooler.snapshot()[0]["seconds_left"] == 3600.0
+    # A hold is measured against a clock that has moved on by the time this
+    # line runs: the length is what was asked for, give or take that moment.
+    assert lane.cooler.snapshot()[0]["seconds_left"] == pytest.approx(3600.0, abs=1.0)
 
 
 # -- fixtures ---------------------------------------------------------------- #

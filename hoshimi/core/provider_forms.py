@@ -27,24 +27,26 @@ KEY = CredentialField("api_key", "secret", True)
 MODELS = CredentialField("models", "list")
 REGION = CredentialField("region")
 BASE = CredentialField("base_url")
+NAME = CredentialField("name")
+"""What the operator calls this account. Optional, and never the identifier."""
 GOOGLE_WIRE = CredentialField("protocol", "select", choices=("gemini", "chat"))
 
 
 def credential_forms() -> dict[str, tuple[CredentialForm, ...]]:
     """Describe only forms whose fields the adapter actually accepts."""
-    forms: dict[str, tuple[CredentialForm, ...]] = {d.id: (CredentialForm("api_key", (KEY, BASE, MODELS)),) for d in CANONICAL_PROVIDERS if d.implemented and "api_key" in d.auth}
+    forms: dict[str, tuple[CredentialForm, ...]] = {d.id: (CredentialForm("api_key", (NAME, KEY, BASE, MODELS)),) for d in CANONICAL_PROVIDERS if d.implemented and "api_key" in d.auth}
     forms.update({
         "eac": (
             CredentialForm("bundled", (), (("relay", "bundled"),)),
             CredentialForm("worker", (CredentialField("base_url", required=True), CredentialField("signing_secret", "secret", True))),
             CredentialForm("direct", (CredentialField("base_url", required=True), CredentialField("access_token", "secret", True))),
         ),
-        "kilo": (CredentialForm("api_key", (KEY,)),),
-        "zhipu": (CredentialForm("api_key", (KEY,)),),
+        "kilo": (CredentialForm("api_key", (NAME, KEY)),),
+        "zhipu": (CredentialForm("api_key", (NAME, KEY)),),
         # The Qoder CLI lanes take a Personal Access Token, not an API key: the
         # adapter exchanges it for a job token on first use and on renewal.
-        "qodercli": (CredentialForm("token", (CredentialField("personal_token", "secret", True),)),),
-        "qodercli-cn": (CredentialForm("token", (CredentialField("personal_token", "secret", True),)),),
+        "qodercli": (CredentialForm("token", (NAME, CredentialField("personal_token", "secret", True))),),
+        "qodercli-cn": (CredentialForm("token", (NAME, CredentialField("personal_token", "secret", True))),),
         "azure": (CredentialForm("api_key", (KEY, CredentialField("resource", required=True), CredentialField("models", "list", True), CredentialField("deployments", "json"))),),
         "cloudflare-workers-ai": (CredentialForm("api_key", (KEY, CredentialField("account_id", required=True), MODELS)),),
         "cloudflare-ai-gateway": (CredentialForm("api_key", (KEY, CredentialField("account_id", required=True), CredentialField("gateway_id", required=True), MODELS)),),
@@ -70,12 +72,12 @@ def credential_forms() -> dict[str, tuple[CredentialForm, ...]]:
     # forms above never covered it and the page offered sign-in alone.
     for provider in ("minimax",):
         if provider not in forms:
-            forms[provider] = (CredentialForm("api_key", (KEY, BASE, MODELS)),)
+            forms[provider] = (CredentialForm("api_key", (NAME, KEY, BASE, MODELS)),)
     for provider, default, choices in (("vercel-ai-gateway", "messages", ("messages", "chat")), ("xai", "responses", ("responses", "chat")), ("openai", "responses", ("responses", "chat"))):
         forms[provider] = (CredentialForm("api_key", (KEY, BASE, MODELS, CredentialField("protocol", "select", choices=choices)), (("protocol", default),)),)
     for provider in ("lmstudio", "llamacpp", "ollama"):
         definition = next(d for d in CANONICAL_PROVIDERS if d.id == provider)
-        forms[provider] = (CredentialForm("local", (BASE, CredentialField("api_key", "secret"), MODELS), (("base_url", definition.base_url),)),)
+        forms[provider] = (CredentialForm("local", (NAME, BASE, CredentialField("api_key", "secret"), MODELS), (("base_url", definition.base_url),)),)
     return forms
 
 
@@ -83,7 +85,7 @@ def account_form(provider: str, data: dict[str, Any]) -> CredentialForm:
     """Recover the existing method, including legacy accounts without UI metadata."""
     forms = credential_forms().get(provider, ())
     if provider == "agg":
-        forms = (CredentialForm("api_key", (KEY, CredentialField("preset"), BASE, MODELS)),)
+        forms = (CredentialForm("api_key", (NAME, KEY, CredentialField("preset"), BASE, MODELS)),)
     matches = [form for form in forms
                if all(data.get(f.key) for f in form.fields if f.required)
                and all(data.get(key, value) == value for key, value in form.defaults if key in {"auth", "relay"})]

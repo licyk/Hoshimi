@@ -9,6 +9,7 @@ import EditAccountDialog from '@/components/EditAccountDialog.vue';
 import CatalogFailure from '@/components/CatalogFailure.vue';
 import LoginDialog from '@/components/LoginDialog.vue';
 import NetworkSettings from '@/components/NetworkSettings.vue';
+import RenameAccountDialog from '@/components/RenameAccountDialog.vue';
 import { compact, percent, ratio, relative, when } from '@/format';
 import { useI18n } from '@/i18n';
 import { quotaBars, splitBalance } from '@/quota';
@@ -190,6 +191,9 @@ watch(
   { immediate: true },
 );
 const accountMenu = (account: ChannelAccount): MenuItem[] => [
+  // Renaming is not editing the credential, so it is offered for a sign-in
+  // account too — which has no editable credential at all.
+  { id: 'rename', label: t('channels.renameAccount'), icon: icons.Tag },
   ...(account.edit_mode === 'config' ? [{ id: 'edit', label: t('channels.editAccount'), icon: icons.Pencil }] : []),
   // Older OAuth providers sometimes stored only an API key, indistinguishable
   // from a pasted key. Keep re-login available for those existing entries too.
@@ -198,9 +202,13 @@ const accountMenu = (account: ChannelAccount): MenuItem[] => [
   { id: 'forget', label: t('channels.forget'), icon: icons.Trash2, danger: true },
 ];
 const forgetting = ref<string | null>(null);
+const renaming = ref<string | null>(null);
+/** The account being renamed, so the dialog opens on the label it has now. */
+const renamed = computed(() => accounts.value.find((a) => a.id === renaming.value) ?? null);
 const confirmOpen = computed({ get: () => forgetting.value !== null, set: (v: boolean) => !v && (forgetting.value = null) });
 function onAccountMenu(id: string, account: string) {
   if (id === 'forget') forgetting.value = account;
+  else if (id === 'rename') renaming.value = account;
   else if (id === 'edit') { editingAccount.value = account; editing.value = true; }
   else if (id === 'relogin') { loginAccount.value = account; loggingIn.value = true; }
   else if (id === 'refresh') refreshLane();
@@ -365,7 +373,11 @@ const today = computed(() => c.value.usage_today);
             </button>
             <span class="state-dot" :class="a.tone" aria-hidden="true" />
             <div class="account-text">
-              <span class="type-body-large mono id" :title="a.id">{{ a.id }}</span>
+              <!-- A name the operator gave, with the id beside it: the id is what
+                   the config and every balance row key on, so it stays visible
+                   rather than being replaced by the label. -->
+              <span class="type-body-large id" :title="a.name || a.id">{{ a.name || a.id }}</span>
+              <span v-if="a.name" class="type-label-small muted mono account-id" :title="a.id">{{ a.id }}</span>
               <!-- The allowance is what an operator opens this page for, and it
                    used to be the tail of one nowrap line: with two windows and a
                    plan it was cut to an ellipsis and read as "no balance". The
@@ -462,6 +474,15 @@ const today = computed(() => c.value.usage_today);
 
     <AddAccountDialog v-model:open="adding" :provider="c.id" :name="c.display_name" />
     <EditAccountDialog v-model:open="editing" :provider="c.id" :account-id="editingAccount" />
+    <RenameAccountDialog
+      v-if="renamed"
+      :open="renaming !== null"
+      :provider="c.id"
+      :account="renamed.id"
+      :name="renamed.name"
+      :id="renamed.id"
+      @update:open="(value: boolean) => { if (!value) renaming = null; }"
+    />
     <LoginDialog v-model:open="loggingIn" :provider="c.id" :name="c.display_name" :account-id="loginAccount" />
     <ConfirmDialog
       v-model:open="confirmOpen"

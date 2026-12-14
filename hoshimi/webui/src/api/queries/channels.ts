@@ -135,6 +135,24 @@ export function useDeleteAccount() {
 }
 
 /**
+ * Give one account a name, or clear it.
+ *
+ * A label only: the id, the credential and every balance row stay where they
+ * were, which is why this works for a sign-in account too.
+ */
+export function useRenameAccount() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ provider, account, name }: { provider: string; account: string; name: string }) =>
+      unwrap(api.PATCH('/api/v1/providers/{provider_id}/accounts/{account_id}/name', { params: { path: { provider_id: provider, account_id: account } }, body: { name } })),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: keys.channels });
+      qc.invalidateQueries({ queryKey: keys.providers });
+    },
+  });
+}
+
+/**
  * Save the order a lane's accounts are tried in. The server writes it to the config file and
  * rebuilds the pool, so the order survives a restart rather than only this page.
  */

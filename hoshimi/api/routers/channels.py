@@ -55,6 +55,12 @@ class ChannelAccount(Record):
     """
 
     id: str
+    name: str = ""
+    """What the operator calls this account; empty means the row shows its ``id``.
+
+    A label, never an identifier: the id is what the pool, the config and the
+    balance rows all key on, so renaming must not move any of them.
+    """
     plan_authorized: bool | None = None
     edit_mode: Literal["config", "login"] | None = None
     needs_login: bool = False
@@ -206,6 +212,7 @@ def _account(
     cfg = services.settings.providers.get(provider_id)
     raw = next((raw for index, raw in enumerate(cfg.accounts if cfg else []) if str(raw.get("id") or f"{provider_id}-{index}") == account_id), None)
     if raw is not None:
+        row.name = str(raw.get("name") or "").strip()
         if provider_id == "openai":
             row.plan_authorized = raw.get("plan_authorized")
         row.edit_mode = account_edit_mode(provider_id, raw, loginable=provider_id in login_providers())

@@ -59,6 +59,7 @@ vi.mock('@/components/EditAccountDialog.vue', () => ({ default: { template: '<di
 vi.mock('@/components/CatalogFailure.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('@/components/LoginDialog.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('@/components/NetworkSettings.vue', () => ({ default: { template: '<div />' } }));
+vi.mock('@/components/RenameAccountDialog.vue', () => ({ default: { props: ['open', 'provider', 'account', 'name', 'id'], template: '<div class="rename-dialog" />' } }));
 vi.mock('@/ui', async () => {
   // The real hook only holds refs until a gesture starts, so using it is
   // cheaper than mirroring its shape — and cannot drift from it. It must come
@@ -147,5 +148,20 @@ describe('how a channel offers its ways in', () => {
     expect(bars.map((b) => b.find('.quota-detail').text())).toEqual(['channels.quotaWindowPercent', 'channels.quotaWindowPercent']);
     // The windows are not also in the one-line text, which is what got cut.
     expect(w.find('.line').text()).toBe('channels.plan · channels.quotaSource');
+  });
+
+  it('shows the name an account was given, and keeps its id beside it', () => {
+    const accounts = (over: Record<string, unknown>) => [{
+      id: 'glm', needs_login: false, refreshable: false, expires_at: null, failures: 0, last_error: null, last_ok: null,
+      cooled_reason: '', cooled_seconds: 0, cooled_models: [], usage_today: { input: 0, output: 0, reasoning: 0, cache_read: 0, cache_write: 0, calls: 0, failed: 0, no_usage: 0 }, last_used_at: null, ...over,
+    }];
+    const named = mount(ChannelDetail, { props: { channel: channel({ accounts: accounts({ name: 'work relay' }) }), balances: undefined } });
+    expect(named.find('.id').text()).toBe('work relay');
+    // The id is what the config keys on, so it stays visible rather than being replaced.
+    expect(named.find('.account-id').text()).toBe('glm');
+
+    const unnamed = mount(ChannelDetail, { props: { channel: channel({ accounts: accounts({ name: '' }) }), balances: undefined } });
+    expect(unnamed.find('.id').text()).toBe('glm');
+    expect(unnamed.find('.account-id').exists()).toBe(false);
   });
 });

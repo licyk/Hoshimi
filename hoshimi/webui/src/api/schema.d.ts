@@ -1006,6 +1006,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/providers/{provider_id}/accounts/{account_id}/name": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Rename Provider Account
+         * @description Give one account a name, for either kind of credential.
+         *
+         *     The account's ``id`` is what the pool, the config and every balance row key
+         *     on, so a name cannot be the identifier — it would move the account out from
+         *     under all of them. This writes only the label, which is why it works for a
+         *     sign-in account as well: renaming is not editing the credential, and a
+         *     sign-in account's credential is not editable here by design.
+         */
+        patch: operations["rename_provider_account"];
+        trace?: never;
+    };
     "/api/v1/refresh": {
         parameters: {
             query?: never;
@@ -1426,6 +1452,17 @@ export interface components {
             provider: string;
             /** Removed From Config */
             removed_from_config: boolean;
+        };
+        /**
+         * AccountRename
+         * @description A label the operator gave one account. Never an identifier.
+         */
+        AccountRename: {
+            /**
+             * Name
+             * @default
+             */
+            name: string;
         };
         /**
          * AccountStatus
@@ -1854,6 +1891,11 @@ export interface components {
             last_ok: number | null;
             /** Last Used At */
             last_used_at: string | null;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
             /**
              * Needs Login
              * @default false
@@ -6592,6 +6634,78 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AccountRemoval"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rename_provider_account: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: string;
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountRename"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountAddition"];
                 };
             };
             /** @description Bad Request */

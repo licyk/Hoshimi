@@ -132,6 +132,49 @@ class AccountAddition(Record):
     accounts: int
 
 
+class AccountRename(Record):
+    """A label the operator gave one account. Never an identifier."""
+
+    name: str = Field(default="", max_length=64)
+    """Empty clears the label, and the row shows its id again."""
+
+
+@router.patch("/providers/{provider_id}/accounts/{account_id}/name", operation_id="rename_provider_account", responses=ERROR_RESPONSES)
+def rename_provider_account(provider_id: str, account_id: str, rename: AccountRename, services: ServicesDep) -> AccountAddition:
+    """Give one account a name, for either kind of credential.
+
+    The account's ``id`` is what the pool, the config and every balance row key
+    on, so a name cannot be the identifier — it would move the account out from
+    under all of them. This writes only the label, which is why it works for a
+    sign-in account as well: renaming is not editing the credential, and a
+    sign-in account's credential is not editable here by design.
+    """
+    # Refuses an id this lane does not have, before anything is written.
+    configured_account(provider_id, account_id, services)
+    label = rename.name.strip()
+    if len(label) > 64:
+        raise ValidationError("A name is at most 64 characters.")
+    if "\n" in label or "\r" in label or "\t" in label:
+        raise ValidationError("A name cannot contain line breaks or tabs.")
+    candidate = copy.deepcopy(services.settings)
+    cfg = candidate.providers[provider_id]
+    for index, entry in enumerate(cfg.accounts):
+        if _config_account_id(provider_id, entry, index) == account_id:
+            # Everything else is carried across untouched: this is a label.
+            updated = dict(entry)
+            if label:
+                updated["name"] = label
+            else:
+                updated.pop("name", None)
+            cfg.accounts[index] = updated
+            break
+    else:
+        raise NotFoundError(f"No account '{account_id}' on '{provider_id}'.")
+    save_settings(candidate)
+    services.apply_settings(candidate)
+    return AccountAddition(provider=provider_id, account=account_id, accounts=len(cfg.accounts))
+
+
 class AccountDetail(Record):
     """The actual saved values, fetched only when opening an account editor."""
 
