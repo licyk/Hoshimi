@@ -235,6 +235,7 @@ def query_quota(
     headers: dict[str, str] | None = None,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     allow_http: bool = False,
+    allow_probe: bool = True,
 ) -> QuotaReading | None:
     """What this account still has, from the most trustworthy source that answers.
 
@@ -244,6 +245,11 @@ def query_quota(
     ``headers`` are the last response's headers, the only source that costs no
     round trip. ``None`` means no source could answer — the caller shows
     "this station exposes no quota API" rather than a made-up number.
+
+    ``allow_probe`` is what separates the documented endpoint from the guess:
+    a station a profile names does not need the twelve candidate paths tried
+    against it, and an operator who set an endpoint by hand does not want them
+    either. The readers that call this decide; this only obeys.
     """
     configured = configured or {}
     profile: QuotaProfile | None = None
@@ -273,6 +279,10 @@ def query_quota(
                 if guessed:
                     return QuotaReading(provider=provider, account=account, windows=guessed, source="configured", endpoint=url)
         origin = origin_of(base_url)
+        if not allow_probe:
+            # Nothing documented and nothing configured: this station has no
+            # quota endpoint this gateway knows, which is a real answer.
+            return None
         remembered = (known_endpoints or {}).get(origin)
         everything = [f"{origin}{path}" for path in PROBE_CANDIDATES]
         if remembered:

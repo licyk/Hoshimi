@@ -19,6 +19,7 @@ const channel = (over: Record<string, unknown> = {}) => ({
   requires_authorization: false,
   loginable: true,
   addable: true,
+  credential_kind: 'both' as const,
   forms: [],
   models: 0,
   options: [],
@@ -65,7 +66,7 @@ vi.mock('@/ui', async () => {
   const { useReorder } = await vi.importActual<typeof import('@/ui/useReorder')>('@/ui/useReorder');
   const slot = { template: '<div><slot /></div>' };
   return {
-    AppButton: { props: ['variant', 'icon'], template: '<button class="action"><slot /></button>' },
+    AppButton: { props: ['variant', 'icon'], template: '<button class="action" :data-variant="variant"><slot /></button>' },
     AppIcon: slot,
     // The menu's items are asserted as data, so the stub only has to not render them as buttons.
     AppMenu: { props: ['items'], template: '<div class="menu" :data-items="JSON.stringify(items.map((i) => i.id))" />' },
@@ -103,12 +104,45 @@ describe('how a channel offers its ways in', () => {
   });
 
   it('offers the single way in a lane actually has', () => {
-    expect(actions(mount(ChannelDetail, { props: { channel: channel({ addable: false }), balances: undefined } }))).toEqual(['channels.login']);
-    expect(actions(mount(ChannelDetail, { props: { channel: channel({ loginable: false }), balances: undefined } }))).toEqual(['channels.addKeyButton']);
+    expect(actions(mount(ChannelDetail, { props: { channel: channel({ addable: false, credential_kind: 'sign_in' }), balances: undefined } }))).toEqual(['channels.login']);
+    expect(actions(mount(ChannelDetail, { props: { channel: channel({ loginable: false, credential_kind: 'key' }), balances: undefined } }))).toEqual(['channels.addKeyButton']);
+  });
+
+  it('makes the key the primary action when it is the only one, and secondary beside a sign-in', () => {
+    const both = mount(ChannelDetail, { props: { channel: channel(), balances: undefined } });
+    expect(both.findAll('.action').map((b) => b.attributes('data-variant'))).toEqual(['filled', 'tonal']);
+    const keyOnly = mount(ChannelDetail, { props: { channel: channel({ loginable: false, credential_kind: 'key' }), balances: undefined } });
+    expect(keyOnly.findAll('.action').map((b) => b.attributes('data-variant'))).toEqual(['filled']);
   });
 
   it('says both ways exist when there are no accounts yet', () => {
     const w = mount(ChannelDetail, { props: { channel: channel(), balances: undefined } });
     expect(w.find('.empty').text()).toBe('channels.signInOrKeyHint');
+  });
+
+  it('gives the allowance its own wrapping row instead of the tail of one cut-off line', () => {
+    // Two windows, a plan and a source is more than fits one nowrap line on a
+    // narrow page; it used to be ellipsised away, which reads as "no balance".
+    const withAccount = channel({
+      accounts: [{ id: 'glm', needs_login: false, refreshable: false, expires_at: null, failures: 0, last_error: null, last_ok: null, cooled_reason: '', cooled_seconds: 0, cooled_models: [], usage_today: { input: 0, output: 0, reasoning: 0, cache_read: 0, cache_write: 0, calls: 0, failed: 0, no_usage: 0 }, last_used_at: null }],
+    });
+    const balances = {
+      rows: [{
+        provider: 'openai', account: 'glm', available: null, unit: 'token', message: '',
+        windows: [
+          { name: '5h', used: null, total: null, remaining: null, unit: 'token', resets_at: '', percent_used: 0 },
+          { name: 'weekly', used: null, total: null, remaining: null, unit: 'token', resets_at: '', percent_used: 40 },
+        ],
+        plan: 'pro', is_valid: null, source: 'profile',
+      }],
+      balances_at: 0, balances_stale: false,
+      checkin: { last_date: '', last_result: '', last_at: 0, auto_checkin: false },
+      cooled: [], passive: [],
+    };
+    const w = mount(ChannelDetail, { props: { channel: withAccount, balances } });
+    const chips = w.findAll('.quota-chip').map((c) => c.text());
+    expect(chips).toEqual(['channels.quotaWindowPercent', 'channels.quotaWindowPercent']);
+    // The windows are not also in the one-line text, which is what got cut.
+    expect(w.find('.line').text()).toBe('channels.plan · channels.quotaSource');
   });
 });

@@ -38,10 +38,9 @@ from hoshimi.core.providers.base import (
     BalanceOutcome,
     ClaimOutcome,
     Provider,
-    QuotaWindow,
 )
-from hoshimi.core.quota_profiles import origin_of, query_quota
 from hoshimi.core.quota_profiles.store import QuotaEndpointStore
+from hoshimi.core.quota_readers import LaneReader, ProfileReader, QuotaReader, read_quota
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from hoshimi.core.config import Settings
@@ -255,27 +254,27 @@ class CreditsService:
     def balance(self, provider_id: str | None = None) -> list[BalanceOutcome]:
         """One row per (provider, account) that can answer; unsupported lanes are skipped.
 
-        A lane's own ``balance_of`` wins: it speaks that station's protocol and
-        has already been right for it. Only a lane that answers nothing there
-        falls through to the quota profiles, which know the documented endpoint
-        of a station reached by base URL and API key — and, for a station none
-        of them names, probe for one.
+        The readers are asked in order of trust (see
+        :mod:`hoshimi.core.quota_readers`): the lane's own endpoint, then the
+        station's documented quota endpoint, then the probe. A reader with
+        nothing to say hands over; one that answers with a reason is the answer.
         """
         out: list[BalanceOutcome] = []
         for pid, provider in self._ordered(provider_id):
             for account in self._real_accounts(provider):
                 try:
-                    outcome = provider.balance_of(account)
+                    outcome = read_quota(self._readers, pid, provider, account)
                 except Exception as exc:  # noqa: BLE001 - one station must not kill the sweep
                     logger.warning("balance of %s/%s failed: %s", pid, account.id, exc)
                     outcome = BalanceOutcome(pid, account.id, None, message=str(exc))
-                if outcome is None or (outcome.available is None and not outcome.windows):
-                    probed = self._probed_balance(pid, provider, account)
-                    if probed is not None:
-                        outcome = probed
                 if outcome is not None:
                     out.append(outcome)
         return out
+
+    @property
+    def _readers(self) -> list[QuotaReader]:
+        """The chain, rebuilt per sweep so a replaced store is picked up."""
+        return [LaneReader(), ProfileReader(self._quota_store)]
 
     # -- the quota profiles ----------------------------------------------- #
     def _probed_balance(self, pid: str, provider: Provider, account: Account) -> BalanceOutcome | None:
@@ -284,58 +283,16 @@ class CreditsService:
         ``None`` when the lane has no base URL to reason from, or nothing
         answered — which is the honest answer for a station with no quota API,
         and leaves the row out rather than showing a zero.
+
+        The work is the :class:`~hoshimi.core.quota_readers.ProfileReader`; this
+        stays as the service's own door onto it, because the page's detection
+        endpoint and the tests both ask "what would the profile say here".
         """
-        # The account's own address decides its station: the ``openai`` lane is
-        # one lane with a default host, and every account on it may point
-        # somewhere else — a Zhipu key, a MiniMax key — each with its own
-        # quota endpoint. The lane's address is only what an account inherits
-        # when it names none.
-        base_url = str(account.get("base_url") or getattr(provider, "base_url", "") or (provider.options or {}).get("base_url") or "").strip()
-        if not base_url:
-            return None
-        key = next((str(account.get(name, "")).strip() for name in ("api_key", "access_token", "token") if str(account.get(name, "")).strip()), "")
-        if not key:
-            return None
-        origin = origin_of(base_url)
-        known = self._quota_store.known(origin) if self._quota_store is not None else {}
-        configured = account.get("quota") if isinstance(account.get("quota"), dict) else None
         try:
-            reading = query_quota(
-                provider.client,
-                provider=pid,
-                account=account.id,
-                base_url=base_url,
-                key=key,
-                configured=configured,
-                known_endpoints=known,
-            )
+            return ProfileReader(self._quota_store).read(pid, provider, account)
         except Exception as exc:  # noqa: BLE001 - a station must not kill the sweep
             logger.warning("quota of %s/%s failed: %s", pid, account.id, exc)
             return BalanceOutcome(pid, account.id, None, message=str(exc), source="profile")
-        if reading is None:
-            if known and self._quota_store is not None:
-                # What was remembered no longer answers; probe again next round.
-                self._quota_store.forget(origin)
-            return None
-        if not reading.windows and reading.message:
-            # The station was asked and did not answer — a refusal, a transport
-            # failure, an unreadable body. That is a row with a reason on it,
-            # not an absence: an operator must be able to see that a station
-            # stopped reporting rather than find the account quietly gone.
-            return BalanceOutcome(pid, account.id, None, message=reading.message, source=reading.source or "profile")
-        if reading.source == "probe" and reading.endpoint and self._quota_store is not None:
-            self._quota_store.remember(origin, reading.endpoint)
-        return BalanceOutcome(
-            pid,
-            account.id,
-            reading.available,
-            unit=reading.unit,
-            message=reading.message,
-            windows=[QuotaWindow(**window) for window in reading.windows],
-            plan=reading.plan,
-            is_valid=reading.is_valid,
-            source=reading.source,
-        )
 
     # -- the balance snapshot ---------------------------------------------- #
     def balance_snapshot(self, provider_id: str | None = None) -> tuple[list[BalanceOutcome], float]:

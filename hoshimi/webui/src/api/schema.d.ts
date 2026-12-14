@@ -1858,6 +1858,12 @@ export interface components {
             client_profile: string | null;
             /** Configured */
             configured: boolean;
+            /**
+             * Credential Kind
+             * @default key
+             * @enum {string}
+             */
+            credential_kind: "key" | "sign_in" | "both";
             /** Diagnostics */
             diagnostics: components["schemas"]["NetworkDiagnostic"][];
             /** Display Name */

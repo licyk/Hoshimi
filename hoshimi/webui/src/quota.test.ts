@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { balanceLines } from '@/quota';
+import { balanceLines, splitBalance } from '@/quota';
 
 // Only the keys this helper reaches for, resolved the way the real catalogue does
 // (so a missing key would surface as the key itself rather than pass silently).
@@ -63,5 +63,23 @@ describe('an account\'s balance lines', () => {
     ],
   ])('says something for %s', (_label, live, expected) => {
     expect(balanceLines(live as never, t, when)).toEqual(expected);
+  });
+
+  it('keeps the allowance apart from what is beside it, so a narrow page can wrap it', () => {
+    // The whole point: the numbers must be separable from the plan/source line,
+    // because only then can the row wrap them instead of cutting them off.
+    const live = {
+      provider: 'openai', account: 'glm', available: null, unit: 'token', message: '',
+      windows: [
+        { name: '5h', used: null, total: null, remaining: null, unit: 'token', resets_at: '', percent_used: 0 },
+        { name: 'weekly', used: null, total: null, remaining: null, unit: 'token', resets_at: '2026-12-20T05:41:39+00:00', percent_used: 40 },
+      ],
+      plan: 'pro', is_valid: null, source: 'profile',
+    };
+    const { quota, other } = splitBalance(live as never, t, when);
+    expect(quota).toEqual(['5h：已用 0%', 'weekly：已用 40%，2 小时后重置']);
+    expect(other).toEqual(['套餐 pro', '来源 已知渠道接口']);
+    // Nothing is dropped: what balanceLines showed is exactly the two halves.
+    expect([...quota, ...other]).toEqual(balanceLines(live as never, t, when));
   });
 });

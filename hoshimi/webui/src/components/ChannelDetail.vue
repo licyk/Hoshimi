@@ -11,7 +11,7 @@ import LoginDialog from '@/components/LoginDialog.vue';
 import NetworkSettings from '@/components/NetworkSettings.vue';
 import { compact, percent, ratio, relative, when } from '@/format';
 import { useI18n } from '@/i18n';
-import { balanceLines } from '@/quota';
+import { splitBalance } from '@/quota';
 import { captureLayout, liftLeaving, playFlip, settle } from '@/ui/flip';
 import {
   AppButton,
@@ -83,9 +83,11 @@ const accounts = computed(() =>
     const balance = balanceOf(a.id);
     const parts: string[] = [];
     if (a.expires_at) parts.push(t(a.expires_at <= now() ? 'channels.expiredAgo' : 'channels.expiresIn', { when: relative(a.expires_at - now(), locale.value) }));
-    // What the station says this account still has — a number, windows as counts
-    // or as percentages used, a plan, a refusal — is put into words in one place.
-    parts.push(...balanceLines(balance, t, when));
+    // The allowance is its own wrapping row (see the template): a narrow page
+    // must wrap it, not cut it off. What is left here is the account's state
+    // and the reading's provenance, which reads fine on one line.
+    const reading = splitBalance(balance, t, when);
+    parts.push(...reading.other);
     if (a.cooled_reason) parts.push(t('channels.cooledFor', { reason: t(`channels.cooled.${a.cooled_reason}`), when: relative(a.cooled_seconds * 1000, locale.value) }));
     // A hold that named one model is not a paused account: the lane still
     // serves every other id, so it is said in those words instead.
@@ -101,6 +103,7 @@ const accounts = computed(() =>
       state,
       tone: TONES[state],
       line: parts.join(' · '),
+      quota: reading.quota,
       tokens: a.usage_today.input + a.usage_today.output,
       lastUsed: a.last_used_at ? relative(new Date(a.last_used_at).getTime() - now(), locale.value) : '',
       exact: a.expires_at ? new Date(a.expires_at).toLocaleString() : '',
@@ -288,11 +291,14 @@ const today = computed(() => c.value.usage_today);
       <Switch v-model="enabled" inline :label="t('common.enabled')" />
     </header>
     <div class="actions">
+      <!-- ``credential_kind`` is the server's single answer for how this lane is
+           entered (see provider_capabilities); the page does not re-derive it
+           from two booleans, which is how the two used to disagree. -->
       <AppButton v-if="c.loginable" variant="filled" :icon="icons.LogIn" @click="loginAccount = undefined; loggingIn = true">{{ t('channels.login') }}</AppButton>
       <!-- A lane that takes both kinds of credential offers both here, as two
            equal ways in. A station reached by an API key behind a sign-in used
            to be a second-level menu item, which read as "you cannot do that". -->
-      <AppButton v-if="c.addable" :variant="c.loginable ? 'tonal' : 'filled'" :icon="icons.KeyRound" @click="adding = true">{{ t('channels.addKeyButton') }}</AppButton>
+      <AppButton v-if="c.addable" :variant="c.credential_kind === 'both' ? 'tonal' : 'filled'" :icon="icons.KeyRound" @click="adding = true">{{ t('channels.addKeyButton') }}</AppButton>
       <AppButton v-if="hasAccounts" variant="tonal" :icon="icons.RotateCcw" :loading="refreshing" @click="refreshLane">{{ t('channels.refreshNow') }}</AppButton>
       <AppMenu :items="more" @select="onMore">
         <template #default="{ toggle }"><IconButton :icon="icons.MoreVertical" :label="t('common.more')" @click="toggle" /></template>
@@ -356,6 +362,14 @@ const today = computed(() => c.value.usage_today);
             <span class="state-dot" :class="a.tone" aria-hidden="true" />
             <div class="account-text">
               <span class="type-body-large mono id" :title="a.id">{{ a.id }}</span>
+              <!-- The allowance is what an operator opens this page for, and it
+                   used to be the tail of one nowrap line: with two windows and a
+                   plan it was cut to an ellipsis and read as "no balance". The
+                   windows are their own wrapping row, so a narrow page wraps
+                   them onto more lines rather than losing them. -->
+              <ul v-if="a.quota.length" class="quota-chips">
+                <li v-for="chip in a.quota" :key="chip" class="type-body-small quota-chip">{{ chip }}</li>
+              </ul>
               <span v-if="a.line" class="type-body-small muted line" :title="a.exact">{{ a.line }}</span>
               <ErrorNotice v-if="a.state === 'failing'" :message="a.last_error" compact announcement="off" />
             </div>
@@ -490,7 +504,28 @@ const today = computed(() => c.value.usage_today);
 .state-dot.error { background: var(--md-sys-color-error); }
 .account-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 .id, .line { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The allowance wraps instead of being cut: a plan reports two windows at once,
+   and "5h: 0% used, weekly: 100% used" does not fit one nowrap line on a narrow
+   page. Each window is its own chip so a wrap happens between numbers, never
+   inside one. */
+.quota-chips { display: flex; flex-wrap: wrap; gap: var(--app-space-1); margin: 0; padding: 0; list-style: none; min-width: 0; }
+.quota-chip {
+  padding: 0 var(--app-space-2); border-radius: var(--md-sys-shape-corner-small);
+  background: var(--md-sys-color-surface-container-highest); color: var(--md-sys-color-on-surface-variant);
+  white-space: nowrap; font-variant-numeric: tabular-nums;
+}
 .account-usage { display: flex; flex-direction: column; align-items: flex-end; text-align: end; }
+/* A narrow page has three fixed-width things on this row (the token count, the
+   state badge, the actions menu) beside the text. Letting the text keep a
+   sensible minimum and the row wrap is what keeps the allowance visible when
+   the page is too narrow to hold everything on one line. */
+.account { flex-wrap: wrap; row-gap: var(--app-space-1); }
+.account-text { flex-basis: 12ch; }
+@media (max-width: 720px) {
+  .account { align-items: flex-start; }
+  .account-text { flex-basis: 100%; order: 3; }
+  .account-usage { margin-inline-start: auto; }
+}
 .checkins { display: flex; flex-direction: column; gap: var(--app-space-2); margin: 0; padding: 0; list-style: none; }
 .checkin { display: flex; align-items: center; gap: var(--app-space-3); min-width: 0; }
 .checkin-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }

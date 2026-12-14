@@ -21,23 +21,36 @@ export type ResetWhen = (iso: string) => string;
  * space reads as "no credits", which is a different claim.
  */
 export function balanceLines(row: BalanceRow | null | undefined, t: Translate, when: ResetWhen): string[] {
-  if (!row) return [t('channels.balanceUnknown')];
-  const lines: string[] = [];
+  const { quota, other } = splitBalance(row, t, when);
+  return other.length ? [...quota, ...other] : quota.length ? quota : [t('channels.balanceUnknown')];
+}
+
+/**
+ * The same reading, split into the allowance itself and everything beside it.
+ *
+ * A page that has room puts the allowance first and lets the rest wrap under
+ * it; one that does not must not lose the numbers in an ellipsis, so the two
+ * are separable and the allowance can be its own wrapping row.
+ */
+export function splitBalance(row: BalanceRow | null | undefined, t: Translate, when: ResetWhen): { quota: string[]; other: string[] } {
+  if (!row) return { quota: [], other: [t('channels.balanceUnknown')] };
+  const quota: string[] = [];
+  const other: string[] = [];
   const has = (value: number | null | undefined): value is number => value !== null && value !== undefined;
-  if (has(row.available)) lines.push(t('channels.balance', { n: whole(row.available), unit: t(`channels.units.${row.unit}`) }));
+  if (has(row.available)) quota.push(t('channels.balance', { n: whole(row.available), unit: t(`channels.units.${row.unit}`) }));
   for (const window of row.windows ?? []) {
     if (has(window.remaining)) {
-      lines.push(t('channels.quotaWindow', { name: window.name, n: whole(window.remaining), total: has(window.total) ? ` / ${whole(window.total)}` : '', unit: t(`channels.units.${window.unit}`) }));
+      quota.push(t('channels.quotaWindow', { name: window.name, n: whole(window.remaining), total: has(window.total) ? ` / ${whole(window.total)}` : '', unit: t(`channels.units.${window.unit}`) }));
     } else if (has(window.percent_used)) {
       const pct = Math.round(window.percent_used);
-      lines.push(window.resets_at ? t('channels.quotaWindowPercentReset', { name: window.name, pct, when: when(window.resets_at) }) : t('channels.quotaWindowPercent', { name: window.name, pct }));
+      quota.push(window.resets_at ? t('channels.quotaWindowPercentReset', { name: window.name, pct, when: when(window.resets_at) }) : t('channels.quotaWindowPercent', { name: window.name, pct }));
     }
   }
-  if (row.plan) lines.push(t('channels.plan', { plan: row.plan }));
-  if (row.source && row.source !== 'native') lines.push(t('channels.quotaSource', { source: t(`channels.quotaSources.${row.source}`) }));
+  if (row.plan) other.push(t('channels.plan', { plan: row.plan }));
+  if (row.source && row.source !== 'native') other.push(t('channels.quotaSource', { source: t(`channels.quotaSources.${row.source}`) }));
   // The station was asked and answered with a refusal, a failure, an unreadable
   // body: that is a row with a reason on it.
-  if (!lines.length && row.message) lines.push(row.message);
-  if (!lines.length) lines.push(t('channels.balanceUnknown'));
-  return lines;
+  if (!quota.length && !other.length && row.message) other.push(row.message);
+  if (!quota.length && !other.length) other.push(t('channels.balanceUnknown'));
+  return { quota, other };
 }

@@ -28,7 +28,8 @@ from hoshimi.api.routers.settings import NetworkView, network_view
 from hoshimi.api.routers.stats import UsageTotals
 from hoshimi.core.context import Services
 from hoshimi.core.login import login_providers
-from hoshimi.core.provider_forms import account_edit_mode, credential_forms
+from hoshimi.core.provider_capabilities import lane_capabilities
+from hoshimi.core.provider_forms import account_edit_mode
 from hoshimi.core.quota import QUOTA
 from hoshimi.core.record import Record
 from hoshimi.core.refresh import account_expiry_ms, is_refreshable
@@ -78,6 +79,13 @@ class ChannelView(Record):
     requires_authorization: bool = False
     loginable: bool = False
     addable: bool = False
+    credential_kind: Literal["key", "sign_in", "both"] = "key"
+    """Which ways in this lane takes, derived once in ``provider_capabilities``.
+
+    ``loginable`` and ``addable`` stay for the existing clients; the kind is
+    what says whether the two are alternatives or both are on offer, so a
+    page does not have to infer it from two booleans and get it wrong.
+    """
     forms: list[CredentialFormView] = Field(default_factory=list)
     models: int | None = None
     options: list[str] = Field(default_factory=list)
@@ -108,8 +116,10 @@ def build_report(services: Services) -> ChannelsReport:
     now = time.time()
     settings = services.settings
     forms = {row.id: row.forms for row in list_provider_forms()}
-    form_ids = set(credential_forms())
-    loginable = set(login_providers())
+    # One answer per lane for what kind of credential it takes, decided in
+    # provider_capabilities — not reassembled from the forms and the flows here,
+    # which is how `minimax` ended up offering sign-in and nothing else.
+    capabilities = lane_capabilities()
     diagnostics = network_diagnostics(services)
     quota = {row["provider"]: row for row in QUOTA.snapshot(now=now)}
     renewal = {(row["provider"], row["account"]): row for row in services.refresher.status()} if services.refresher is not None else {}
@@ -132,8 +142,9 @@ def build_report(services: Services) -> ChannelsReport:
             keyless=summary.keyless,
             configured=cfg is not None,
             requires_authorization=summary.requires_authorization,
-            loginable=pid in loginable,
-            addable=pid == "agg" or pid in form_ids,
+            loginable=capabilities[pid].loginable if pid in capabilities else False,
+            addable=pid == "agg" or (capabilities[pid].addable if pid in capabilities else False),
+            credential_kind=capabilities[pid].kind.value if pid in capabilities else "key",
             forms=forms.get(pid, []),
             models=summary.models,
             options=sorted(options),
