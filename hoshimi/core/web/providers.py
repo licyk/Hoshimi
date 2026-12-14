@@ -17,6 +17,9 @@ from hoshimi.core.web.engines import Engine, facts
 from hoshimi.core.web.errors import EngineRefused
 from hoshimi.core.web.html_engines import search_html
 from hoshimi.core.web.httpclient import USER_AGENT, Client, refuse_from_response
+from hoshimi.core.web.keyed_engines import KEYED, body
+from hoshimi.core.web.keyed_engines import headers as keyed_headers
+from hoshimi.core.web.keyed_engines import params as keyed_params
 from hoshimi.core.web.normalize import SearchResult, normalize_results
 from hoshimi.core.web.options import PUBLIC_DEGOOG, PUBLIC_SEARXNG, SearchOptions
 from hoshimi.core.web.wire import InvalidResponse, decode
@@ -119,6 +122,18 @@ def _search_tavily(client: httpx.Client, query: str, count: int, key: str) -> li
     return _results(payload, Engine.TAVILY, count)
 
 
+def _search_keyed(client: httpx.Client, engine: Engine, query: str, count: int, options: SearchOptions, key: str) -> list[SearchResult]:
+    """One of the engines in :mod:`hoshimi.core.web.keyed_engines`: its own address, key header and request."""
+    spec = KEYED[engine]
+    headers = keyed_headers(engine, key)
+    if spec.verb == "GET":
+        url = spec.keyless_endpoint if not key and spec.keyless_endpoint else spec.endpoint
+        payload = _get_json(client, url, params=keyed_params(engine, query, count, options, key), headers=headers, engine=engine)
+    else:
+        payload = _post_json(client, spec.endpoint, body=body(engine, query, count, options), headers=headers, engine=engine)
+    return _results(payload, engine, count)
+
+
 def search_one(engine: Engine, query: str, count: int, options: SearchOptions, key: str = "", *, transport: Any = None, network: NetworkPolicy | None = None) -> list[SearchResult]:
     """Ask one engine once (one key, one instance round). Raises :class:`EngineRefused` when it refuses."""
     network = network or NetworkPolicy()
@@ -138,4 +153,7 @@ def search_one(engine: Engine, query: str, count: int, options: SearchOptions, k
     if engine is Engine.TAVILY:
         with Client(facts(engine).endpoint, transport, network) as client:
             return _search_tavily(client, query, count, key)
+    if engine in KEYED:
+        with Client(KEYED[engine].endpoint, transport, network) as client:
+            return _search_keyed(client, engine, query, count, options, key)
     raise EngineRefused(FailureClass.UNKNOWN, f"{engine.value} is not supported by this gateway")

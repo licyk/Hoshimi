@@ -9,7 +9,7 @@ import { APPROVAL_MODES, TOOL_GROUPS, type ToolGroup } from '@/api/types';
 import NetworkSettings from '@/components/NetworkSettings.vue';
 import { useI18n } from '@/i18n';
 import { usePreferencesStore } from '@/stores/preferences';
-import { AppButton, AppIcon, AxisPanes, ChipInput, Collapse, DataList, NumberField, PageSection, PickerMenu, SegmentedButton, SelectField, Skeleton, Switch, Tabs, TextField, TokenField, icons, useSnackbar } from '@/ui';
+import { AppButton, AppIcon, AxisPanes, ChipInput, Collapse, DataList, ExpansionPanel, NumberField, PageSection, PickerMenu, SegmentedButton, SelectField, Skeleton, Switch, Tabs, TextField, TokenField, icons, useSnackbar } from '@/ui';
 
 /**
  * Settings in tabs, one concern each, sliding along the shared axis as the tab changes; the tab
@@ -116,6 +116,17 @@ function setTool(group: ToolGroup, on: boolean) {
 // off goes to ``disabled``, unless ``engines`` is an allow-list, in which case the switch adds and removes
 // from it. The pool falls over from one engine to the next, so an engine off is one it will not ask.
 const SEARCH_ENGINES = ['searxng', 'degoog', 'jina', 'anysearch', 'tavily', 'duckduckgo', 'bing', 'baidu-html'] as const;
+/** The engines that ask for a key: not in the pool until one is given, so they are a list of keys rather than switches. */
+const KEYED_ENGINES = [
+  'exa', 'firecrawl', 'keenable', 'parallel', 'serpbase', 'serply', 'outcrawl', 'google', 'you', 'tinyfish',
+  'kimi', 'deepseek-tools', 'baidu', 'doubao', 'metaso', 'yuanbao',
+] as const;
+const SEARCH_KEY_ENV: Record<string, string> = {
+  exa: 'EXA_API_KEY', firecrawl: 'FIRECRAWL_API_KEY', keenable: 'KEENABLE_API_KEY', parallel: 'PARALLEL_API_KEY',
+  serpbase: 'SERPBASE_API_KEY', serply: 'SERPLY_API_KEY', outcrawl: 'OUTCRAWL_API_KEY', google: 'GOOGLE_CSE_API_KEY',
+  you: 'YDC_API_KEY', tinyfish: 'TINYFISH_API_KEY', kimi: 'MOONSHOT_API_KEY', 'deepseek-tools': 'DEEPSEEK_TOOLS_API_KEY',
+  baidu: 'BAIDU_API_KEY', doubao: 'DOUBAO_SEARCH_API_KEY', metaso: 'METASO_API_KEY', yuanbao: 'TENCENTCLOUD_WSA_APIKEY',
+};
 const searchSettings = () => (s.value?.playground.search ?? {}) as Record<string, unknown>;
 const searchList = (key: 'engines' | 'disabled') => {
   const value = searchSettings()[key];
@@ -136,6 +147,14 @@ function setEngine(engine: string, on: boolean) {
   }
   const disabled = searchList('disabled');
   saveSearch({ disabled: on ? disabled.filter((e) => e !== engine) : [...disabled, engine] });
+}
+const searchKeys = () => ((searchSettings().keys ?? {}) as Record<string, string>);
+/** A key is saved per engine; one cleared from the field leaves ``keys``, which takes the engine out of the pool. */
+function setSearchKey(engine: string, value: string) {
+  const keys = { ...searchKeys() };
+  if (value.trim()) keys[engine] = value.trim();
+  else delete keys[engine];
+  saveSearch({ keys });
 }
 const locale = computed({ get: () => prefs.prefs.locale, set: (v: string | null) => (prefs.prefs.locale = (v ?? 'auto') as typeof prefs.prefs.locale) });
 
@@ -296,6 +315,19 @@ async function copy(text: string) {
             :supporting-text="t(`settings.searchEngineHelp.${engine}`)"
             @update:model-value="setEngine(engine, $event)"
           />
+          <ExpansionPanel :label="t('settings.searchKeys')" :supporting-text="t('settings.searchKeysHelp')">
+            <TextField
+              v-for="engine in KEYED_ENGINES"
+              :key="engine"
+              type="password"
+              autocomplete="off"
+              :model-value="searchKeys()[engine] ?? ''"
+              :label="t(`settings.searchEngines.${engine}`)"
+              :placeholder="SEARCH_KEY_ENV[engine]"
+              :supporting-text="t('settings.searchKeyHelp', { env: SEARCH_KEY_ENV[engine] })"
+              @change="setSearchKey(engine, $event)"
+            />
+          </ExpansionPanel>
         </PageSection>
       </div>
 

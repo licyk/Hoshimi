@@ -32,6 +32,7 @@ vi.mock('@/ui', () => {
     TextField: { props: ['label', 'modelValue'], emits: ['change'], template: '<input class="text-field" :aria-label="label" :value="modelValue" @change="$emit(\'change\', $event.target.value)" />' },
     AxisPanes: slot,
     Collapse: { props: ['show'], template: '<div v-if="show"><slot /></div>' },
+    ExpansionPanel: { props: ['label', 'supportingText'], template: '<section class="panel"><h3>{{ label }}</h3><slot /></section>' },
     PageSection: { props: ['title'], template: '<section><h2>{{ title }}</h2><slot /></section>' },
     Tabs: { props: ['tabs', 'modelValue'], emits: ['update:modelValue'], template: '<nav><button v-for="t in tabs" :key="t.value" class="tab" @click="$emit(\'update:modelValue\', t.value)">{{ t.label }}</button></nav>' },
     ChipInput: { props: ['label', 'values'], emits: ['change'], template: '<div class="chips" :data-label="label"><button class="add" @click="$emit(\'change\', [...values, \'192.168.0.0/16\'])">{{ values.join(\' \') }}</button></div>' },
@@ -110,6 +111,14 @@ describe('settings', () => {
     await address.setValue('https://searx.example.org');
     await address.trigger('change');
     expect(state.update.mock.calls.at(-1)![0]).toEqual({ playground: { search: { searxng_url: 'https://searx.example.org' } } });
+    // An engine that needs a key joins the pool only once it has one, and leaves again when cleared.
+    const exa = w.find('input[aria-label="Exa"]');
+    await exa.setValue('ex-key');
+    await exa.trigger('change');
+    expect(state.update.mock.calls.at(-1)![0]).toEqual({ playground: { search: { keys: { exa: 'ex-key' } } } });
+    await exa.setValue('');
+    await exa.trigger('change');
+    expect(state.update.mock.calls.at(-1)![0]).toEqual({ playground: { search: { keys: {} } } });
   });
 
   it('saves an allow-list as a list the moment it changes', async () => {

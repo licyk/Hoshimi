@@ -96,6 +96,23 @@ def is_cjk(text: str) -> bool:
     return any(lo <= ord(char) <= hi for char in text for lo, hi in _CJK_RANGES)
 
 
+def _clean_extra(raw: Any) -> dict[Engine, dict[str, str]]:
+    """``{engine: {field: value}}``: per-engine settings that are not a key or an instance."""
+    out: dict[Engine, dict[str, str]] = {}
+    if not isinstance(raw, dict):
+        return out
+    for name, value in raw.items():
+        try:
+            engine = Engine(str(name).strip().lower())
+        except ValueError:
+            continue
+        if isinstance(value, dict):
+            cleaned = {str(key): str(item) for key, item in value.items() if item is not None and str(item).strip()}
+            if cleaned:
+                out[engine] = cleaned
+    return out
+
+
 @dataclass(frozen=True)
 class SearchOptions:
     """Settings ``playground.search``: the pool, what is turned off, the keys and the instances."""
@@ -109,6 +126,8 @@ class SearchOptions:
     searxng_url: str = ""
     """The operator's own SearXNG; empty tries the public instances."""
     instances: dict[Engine, tuple[str, ...]] = field(default_factory=dict)
+    extra: dict[Engine, dict[str, str]] = field(default_factory=dict)
+    """Per-engine settings that are not a key or an instance: Google's ``cse_id``, Metaso's ``scope``."""
     language: str = "auto"
     region: str = ""
     safe_search: str = "off"
@@ -130,6 +149,7 @@ class SearchOptions:
             keys=_clean_keys(raw.get("keys")),
             searxng_url=str(raw.get("searxng_url") or "").strip().rstrip("/"),
             instances=_clean_instances(raw.get("instances")),
+            extra=_clean_extra(raw.get("extra")),
             language=str(raw.get("language") or "auto").strip() or "auto",
             region=str(raw.get("region") or "").strip(),
             safe_search=str(raw.get("safe_search") or "off").strip().lower() or "off",
@@ -139,6 +159,10 @@ class SearchOptions:
     def enabled(self, engine: Engine) -> bool:
         """Whether Settings lets this engine be asked: not disabled, and either no allow-list or on it."""
         if engine in self.disabled:
+            return False
+        # An engine that asks for a key cannot be asked without one: leaving it in the pool would only add
+        # "no key" to the failures of every search.
+        if not facts(engine).keyless and not self.keys_for(engine):
             return False
         if not self.engines:
             return True

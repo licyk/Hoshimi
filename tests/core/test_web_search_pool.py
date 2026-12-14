@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from hoshimi.core.web.backoff import FailureClass
-from hoshimi.core.web.engines import Engine
+from hoshimi.core.web.engines import Engine, facts
 from hoshimi.core.web.options import PUBLIC_SEARXNG, SearchOptions
 from hoshimi.core.web.runtime import Cooldown, EngineRuntime
 from hoshimi.core.web.service import SearchCache, WebSearchService
@@ -101,7 +101,15 @@ class TestService:
 
         def handler(request: httpx.Request) -> httpx.Response:
             calls.append(str(request.url))
-            if "searx" in str(request.url) or "opnxng" in str(request.url) or "priv.au" in str(request.url) or "searx.be" in str(request.url) or "tiekoetter" in str(request.url) or "inetol" in str(request.url) or "paulgo" in str(request.url):
+            if (
+                "searx" in str(request.url)
+                or "opnxng" in str(request.url)
+                or "priv.au" in str(request.url)
+                or "searx.be" in str(request.url)
+                or "tiekoetter" in str(request.url)
+                or "inetol" in str(request.url)
+                or "paulgo" in str(request.url)
+            ):
                 return httpx.Response(502, text="bad gateway")
             if "degoog" in str(request.url) or "dggoog" in str(request.url) or "degoog.org" in str(request.url):
                 return httpx.Response(200, json={"results": []})
@@ -145,7 +153,8 @@ class TestService:
         options = SearchOptions.from_dict({"cache_minutes": 0})
         outcome = WebSearchService().search("q", 3, options, transport=transport(lambda request: httpx.Response(502, text="bad")))
         assert outcome.results == []
-        assert {f.engine for f in outcome.failures} == set(Engine)
+        # The pool is the engines that can be asked without a key: an engine that wants one is not in it.
+        assert {f.engine for f in outcome.failures} == {e for e in Engine if facts(e).keyless}
         assert all(f.reason == "HTTP 502" for f in outcome.failures if f.engine not in (Engine.SEARXNG, Engine.DEGOOG))
 
     def test_a_cooling_engine_is_skipped_without_being_asked(self) -> None:
