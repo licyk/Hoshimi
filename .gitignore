@@ -24,6 +24,7 @@ dist/
 .ruff_cache/
 .venv/
 venv/
+uv.lock
 # Local pytest temp dirs left behind by sandboxed test runs where the
 # platform tmp is locked. They cannot be cleaned by an unprivileged
 # process; ignore them so they never enter the repo.

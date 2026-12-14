@@ -10,6 +10,7 @@ import pytest
 
 from hoshimi.core import db as db_module
 from hoshimi.core.db import DB_FILE_NAME, MEMORY, MIGRATIONS, Database, open_store_database, retire_legacy_file
+from hoshimi.core.startup import StartupProgress
 
 
 def test_a_new_database_runs_every_migration_once(tmp_path: Path) -> None:
@@ -48,6 +49,18 @@ def test_a_newer_schema_is_used_with_a_warning(tmp_path: Path, monkeypatch: pyte
     db = Database(path)
     assert db.schema_version == len(MIGRATIONS) + 5
     assert len(warnings) == 1 and "newer Hoshimi" in warnings[0]
+
+
+def test_rebuilding_an_existing_database_reports_startup_progress(tmp_path: Path) -> None:
+    path = tmp_path / DB_FILE_NAME
+    with sqlite3.connect(path) as conn:
+        conn.execute(f"PRAGMA user_version = {len(MIGRATIONS)}")
+    progress = StartupProgress()
+
+    db = Database(path, progress=progress)
+
+    assert progress.snapshot()["tasks"][0]["state"] == "done"
+    db.close()
 
 
 def test_a_failed_transaction_rolls_back() -> None:
