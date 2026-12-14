@@ -285,7 +285,12 @@ class CreditsService:
         answered — which is the honest answer for a station with no quota API,
         and leaves the row out rather than showing a zero.
         """
-        base_url = str(getattr(provider, "base_url", "") or (provider.options or {}).get("base_url") or "").strip()
+        # The account's own address decides its station: the ``openai`` lane is
+        # one lane with a default host, and every account on it may point
+        # somewhere else — a Zhipu key, a MiniMax key — each with its own
+        # quota endpoint. The lane's address is only what an account inherits
+        # when it names none.
+        base_url = str(account.get("base_url") or getattr(provider, "base_url", "") or (provider.options or {}).get("base_url") or "").strip()
         if not base_url:
             return None
         key = next((str(account.get(name, "")).strip() for name in ("api_key", "access_token", "token") if str(account.get(name, "")).strip()), "")

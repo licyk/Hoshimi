@@ -42,6 +42,41 @@ def _lane(handler: Any, base_url: str = "https://relay.example/v1") -> Lane:
     return Lane(httpx.Client(transport=httpx.MockTransport(handler)), [Account({"id": "a1", "api_key": "sk-test"})], {"base_url": base_url})
 
 
+def test_each_accounts_own_base_url_decides_its_station_not_the_lanes(tmp_path: Any) -> None:
+    """The ``openai`` lane is one lane with a default host, and every account
+    on it points somewhere else — a Zhipu key, a MiniMax key, an Intern one.
+    The station is the account's, so the profile must be chosen per account."""
+    asked: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append((request.url.host, request.url.path))
+        if request.url.host == "open.bigmodel.cn":
+            return httpx.Response(200, json={"code": 200, "msg": "ok", "success": True, "data": {"level": "pro", "limits": [{"type": "TOKENS_LIMIT", "unit": 3, "number": 5, "percentage": 52, "nextResetTime": 1797233659748}]}})
+        if request.url.host == "api.minimax.cn":
+            return httpx.Response(200, json={"model_remains": [{"model_name": "general", "end_time": 1797250807042, "current_interval_remaining_percent": 100, "current_weekly_status": 3, "current_weekly_remaining_percent": 100}], "base_resp": {"status_code": 0}})
+        return httpx.Response(404, json={})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    lane = Lane(
+        client,
+        [
+            Account({"id": "glm", "api_key": "z", "base_url": "https://open.bigmodel.cn/api/v1"}),
+            Account({"id": "mm", "api_key": "sk-cp-x", "base_url": "https://api.minimax.cn/v1"}),
+        ],
+        # The lane's own default, which is OpenAI's and belongs to neither.
+        {"base_url": "https://api.openai.com/v1"},
+    )
+    service, db = _service(tmp_path, handler, lane)
+    rows = {row.account: row for row in service.balance()}
+    db.close()
+    assert {name: (row.plan, [(w.name, w.percent_used) for w in row.windows]) for name, row in rows.items()} == {
+        "glm": ("pro", [("5h", 52.0)]),
+        "mm": ("", [("5h", 0.0)]),
+    }
+    # Neither account was asked at the lane's default host.
+    assert all(host != "api.openai.com" for host, _ in asked), asked
+
+
 def test_a_lane_without_its_own_answer_falls_through_to_a_probe(tmp_path: Any) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/user/self":

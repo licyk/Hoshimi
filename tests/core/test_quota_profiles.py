@@ -10,7 +10,7 @@ import pytest
 from hoshimi.core.providers.base import BalanceOutcome, QuotaWindow
 from hoshimi.core.quota_profiles import detect, origin_of, query_quota
 from hoshimi.core.quota_profiles.extract import guess_windows, iso_time, number, windows
-from hoshimi.core.quota_profiles.profiles import DEEPSEEK, KIMI, PROFILES, ZHIPU
+from hoshimi.core.quota_profiles.profiles import DEEPSEEK, KIMI, MINIMAX, PROFILES, ZHIPU
 from hoshimi.core.quota_profiles.safety import UnsafeEndpoint, check_endpoint, host_matches, same_origin
 
 
@@ -482,3 +482,67 @@ def test_a_percentage_only_window_is_carried_through_to_the_api_row() -> None:
     assert window.percent_used == 12.0
     assert window.as_dict()["percent_used"] == 12.0
     assert QuotaWindow("5h", used=3, total=10).as_dict()["percent_used"] is None
+
+
+# -- MiniMax: the Coding Plan's own answer, as measured on api.minimax.cn ----- #
+# ``sk-cp-`` keys are the Coding Plan; ``/v1/quotas`` is a 404 on both domains
+# and ``/v1/api/openplatform/coding_plan/remains`` answers on the configured
+# host as well as on api.minimaxi.com. The whole plan is one item (``general``):
+# a five-hour bucket and, when the plan has one, a weekly bucket, each as a
+# percentage *remaining*.
+MINIMAX_REMAINS = {
+    "model_remains": [
+        {
+            "start_time": 1797232807042,
+            "end_time": 1797250807042,
+            "remains_time": 17999993,
+            "current_interval_total_count": 0,
+            "current_interval_usage_count": 0,
+            "model_name": "general",
+            "current_weekly_total_count": 0,
+            "current_weekly_usage_count": 0,
+            "weekly_start_time": 1797018724430,
+            "weekly_end_time": 1797623524430,
+            "weekly_remains_time": 390717381,
+            "current_interval_status": 1,
+            "current_interval_remaining_percent": 100,
+            "current_weekly_status": 2,
+            "current_weekly_remaining_percent": 0,
+        },
+        {"model_name": "video", "current_interval_remaining_percent": 50, "current_weekly_status": 1, "current_weekly_remaining_percent": 50},
+    ],
+    "base_resp": {"status_code": 0, "status_msg": "success"},
+}
+
+
+def test_minimax_reads_the_coding_plan_from_its_own_host_with_one_item_per_plan() -> None:
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(f"{request.url.host}{request.url.path}")
+        assert request.headers["authorization"] == "Bearer sk-cp-test"
+        return httpx.Response(200, json=MINIMAX_REMAINS)
+
+    reading = query_quota(_client(handler), provider="p", account="a", base_url="https://api.minimax.cn/v1", key="sk-cp-test")
+    assert reading is not None and reading.source == "profile"
+    assert asked == ["api.minimax.cn/v1/api/openplatform/coding_plan/remains"]
+    # Remaining percentages become percentages used, the way the reference
+    # implementation shows them; the video bucket is not the plan and is skipped.
+    assert [(w["name"], w["percent_used"]) for w in reading.windows] == [("5h", 0.0), ("weekly", 100.0)]
+    assert reading.windows[0]["resets_at"] == iso_time(1797250807042) and reading.windows[1]["resets_at"] == iso_time(1797623524430)
+    assert all(w["remaining"] is None for w in reading.windows)
+
+
+def test_minimax_weekly_bucket_is_shown_when_exhausted_and_dropped_when_the_plan_has_none() -> None:
+    spec = MINIMAX.windows
+    exhausted = {**MINIMAX_REMAINS, "model_remains": [{**MINIMAX_REMAINS["model_remains"][0], "current_weekly_status": 2, "current_weekly_remaining_percent": 0}]}
+    assert [w["name"] for w in windows(exhausted, spec[0])] + [w["name"] for w in windows(exhausted, spec[1])] == ["5h", "weekly"]
+    # status 3 = no weekly limit; the station leaves the percentage at 100 and it must not be shown.
+    none = {**MINIMAX_REMAINS, "model_remains": [{**MINIMAX_REMAINS["model_remains"][0], "current_weekly_status": 3, "current_weekly_remaining_percent": 100}]}
+    assert [w["name"] for w in windows(none, spec[0])] + [w["name"] for w in windows(none, spec[1])] == ["5h"]
+
+
+def test_minimax_base_resp_error_is_reported() -> None:
+    body = {"base_resp": {"status_code": 1004, "status_msg": "login fail"}, "model_remains": None}
+    reading = query_quota(_client(lambda r: httpx.Response(200, json=body)), provider="p", account="a", base_url="https://api.minimax.cn/v1", key="k")
+    assert reading is not None and reading.windows == [] and "login fail" in reading.message

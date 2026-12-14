@@ -281,16 +281,16 @@ def get_quota_detection(services: ServicesDep, provider: str | None = None) -> l
     for pid, lane in services.registry.providers.items():
         if provider is not None and pid != provider:
             continue
-        base_url = str(getattr(lane, "base_url", "") or (lane.options or {}).get("base_url") or "").strip()
-        profile = detect(base_url) if base_url else None
-        origin = origin_of(base_url) if base_url else ""
-        remembered = ""
         store = getattr(services.credits, "_quota_store", None) if services.credits is not None else None
-        if store is not None and origin:
-            remembered = store.known(origin).get(origin, "")
         for account in lane.accounts:
             if account.anonymous:
                 continue
+            # Per account, as the balance sweep reads it: an account's own
+            # address is its station, and the lane's is only the default.
+            base_url = str(account.get("base_url") or getattr(lane, "base_url", "") or (lane.options or {}).get("base_url") or "").strip()
+            profile = detect(base_url) if base_url else None
+            origin = origin_of(base_url) if base_url else ""
+            remembered = store.known(origin).get(origin, "") if store is not None and origin else ""
             out.append(
                 QuotaDetection(
                     provider=pid,

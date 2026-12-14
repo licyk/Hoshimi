@@ -69,6 +69,12 @@ class WindowSpec:
     """``unit`` values that name a window outright: ``(3, "five_hour")`` is Zhipu's five-hour bucket."""
     percent_used: Path | None = None
     """A window the station reports only as a percentage used, never as counts."""
+    percent_remaining: Path | None = None
+    """The same, as a percentage *left*: read as ``100 - value``."""
+    item_where: tuple[Path, str] | None = None
+    """Take, from the collection, only the one item whose field here equals this value (MiniMax's ``general`` plan)."""
+    only_when: tuple[Path, tuple[int, ...]] | None = None
+    """Read the window only when this integer field is one of these (MiniMax's weekly status: 1 timed, 2 exhausted, 3 none)."""
     window_count: int = 0
     """When a collection holds several windows, keep at most this many (0 = as many as it has)."""
 
@@ -107,6 +113,10 @@ class QuotaProfile:
     """With "coding plan" in a failed answer's ``msg``, one of these words means *no plan*, not a fault."""
     no_plan_subject: str = "codingplan"
     """What the failed answer's ``msg`` must mention (whitespace and separators removed) for :attr:`no_plan_message` to apply."""
+    error_path: Path | None = None
+    """A business error's status: a non-zero number here is a refusal, whatever HTTP said."""
+    error_message: Path | None = None
+    """Where that refusal's words are, for the row's ``message``."""
 
 
 # -- balance stations ------------------------------------------------------ #
@@ -232,11 +242,32 @@ ZHIPU_BALANCE = QuotaProfile(
 MINIMAX = QuotaProfile(
     id="minimax",
     hosts=("api.minimaxi.com", "api.minimax.cn", "api.minimax.io"),
-    endpoint="{origin}/v1/quotas",
+    # The Coding Plan's own answer. ``/v1/quotas`` — what this said before —
+    # is a 404 on every one of these hosts (measured 2026-12-14).
+    endpoint="{origin}/v1/api/openplatform/coding_plan/remains",
     windows=(
-        WindowSpec("5h", collection=("data", "tiers"), name_key=("name",), used=("used",), total=("total",), remaining=("remaining",), unit="token", resets_at=("reset_at",)),
+        WindowSpec(
+            "5h",
+            collection=("model_remains",),
+            item_where=(("model_name",), "general"),
+            percent_remaining=("current_interval_remaining_percent",),
+            resets_at=("end_time",),
+            unit="token",
+        ),
+        WindowSpec(
+            "weekly",
+            collection=("model_remains",),
+            item_where=(("model_name",), "general"),
+            percent_remaining=("current_weekly_remaining_percent",),
+            only_when=(("current_weekly_status",), (1, 2)),
+            resets_at=("weekly_end_time",),
+            unit="token",
+        ),
     ),
     unit="token",
+    error_path=("base_resp", "status_code"),
+    error_message=("base_resp", "status_msg"),
+    notes="The Coding Plan (sk-cp- keys), as percentages remaining. The weekly bucket is shown when it exists — status 1, or 2 when it is exhausted — and not when the plan has none (status 3).",
 )
 
 ZENMUX = QuotaProfile(

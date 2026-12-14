@@ -29,6 +29,75 @@ PAID_TOKEN = ("tid=abc;exp=1795703057;iat=1795616657;sku=max_monthly_subscriber_
               "proxy-ep=proxy.individual.githubcopilot.com;st=dotcom")
 
 
+# -- the allowance, as a real Copilot Free account answered it (2026-12-14) ---- #
+# ``GET https://api.github.com/copilot_internal/user`` with the *GitHub* token
+# (``token ghu_…``, the device-flow refresh token the login saved), not the
+# Copilot session token. Copilot Free has no premium requests at all — the
+# station says so with ``has_quota: false`` and a zero entitlement, which is a
+# different fact from "used up" — and what it does have is chat: 169 of 200.
+COPILOT_USER_FREE = {
+    "copilot_plan": "individual",
+    "access_type_sku": "free_limited_copilot",
+    "quota_reset_date": "2027-01-01",
+    "quota_snapshots": {
+        "chat": {"quota_id": "chat", "percent_remaining": 84.7, "unlimited": False, "has_quota": True, "credits_used": 30, "remaining": 169, "entitlement": 200},
+        "completions": {"quota_id": "completions", "percent_remaining": 100.0, "unlimited": False, "has_quota": True, "credits_used": 0, "remaining": 2000, "entitlement": 2000},
+        "premium_interactions": {"quota_id": "premium_interactions", "percent_remaining": 0.0, "unlimited": False, "has_quota": False, "credits_used": 0, "remaining": 0, "entitlement": 0},
+    },
+}
+
+
+def _copilot_account() -> Account:
+    return Account({"id": "gh-1", "access_token": FREE_TOKEN, "refresh_token": "ghu_githubtoken", "copilot_sku": "free_limited_copilot"})
+
+
+def test_copilot_balance_asks_github_with_the_github_token_and_reads_every_bucket() -> None:
+    asked: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append((str(request.url), request.headers.get("authorization", "")))
+        return httpx.Response(200, json=COPILOT_USER_FREE)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        lane = CopilotProvider(client, [_copilot_account()])
+        outcome = lane.balance_of(_copilot_account())
+    # Not the session token, and not the Copilot API host: this is GitHub's own
+    # account endpoint, and it takes the GitHub token the login kept.
+    assert asked == [("https://api.github.com/copilot_internal/user", "token ghu_githubtoken")]
+    assert outcome is not None
+    assert outcome.source == "native" and outcome.plan == "Copilot Free"
+    # Chat is the bucket a free account lives on; it leads.
+    assert outcome.available == 169 and outcome.unit == "credits"
+    assert [(w.name, w.remaining, w.total) for w in outcome.windows] == [("chat", 169.0, 200.0)]
+    assert outcome.windows[0].resets_at == "2027-01-01"
+    # A bucket the plan does not include is left out, not shown as 0 of 0.
+    assert all(w.name != "premium_interactions" for w in outcome.windows)
+
+
+def test_copilot_balance_shows_premium_requests_when_the_plan_has_them() -> None:
+    paid = COPILOT_USER_FREE | {"access_type_sku": "pro_monthly_subscriber_quota"} | {
+        "quota_snapshots": COPILOT_USER_FREE["quota_snapshots"] | {"premium_interactions": {"has_quota": True, "remaining": 42, "entitlement": 300, "unlimited": False}}
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=paid)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        lane = CopilotProvider(client, [_copilot_account()])
+        outcome = lane.balance_of(_copilot_account())
+    assert outcome is not None
+    assert [(w.name, w.remaining, w.total) for w in outcome.windows] == [("chat", 169.0, 200.0), ("premium requests", 42.0, 300.0)]
+
+
+def test_copilot_balance_needs_the_github_token_and_says_so() -> None:
+    # An account whose GitHub token was not kept cannot be asked; the row
+    # says that rather than vanishing.
+    with httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(500))) as client:
+        lane = CopilotProvider(client, [Account({"id": "gh-2", "access_token": FREE_TOKEN})])
+        outcome = lane.balance_of(Account({"id": "gh-2", "access_token": FREE_TOKEN}))
+    assert outcome is not None and outcome.available is None and "github token" in outcome.message.lower()
+
+
 def _row(model_id: str, *, input_price: float, output_price: float, restricted: list[str] | None = None,
          kind: str = "chat", policy: str | None = None) -> dict:
     """One catalogue row, in the shape Copilot answers with."""

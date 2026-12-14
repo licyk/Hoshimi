@@ -136,6 +136,17 @@ def _business_error(body: Any) -> str:
     return ""
 
 
+def _status_error(body: Any, profile: QuotaProfile) -> str:
+    """A refusal the station puts in a status *number* rather than in ``success``."""
+    if profile.error_path is None:
+        return ""
+    code = number(at(body, profile.error_path))
+    if code is None or code == 0:
+        return ""
+    message = text(at(body, profile.error_message)) if profile.error_message is not None else ""
+    return f"API error {int(code)}" + (f": {message}" if message else "")
+
+
 def _request(client: httpx.Client, url: str, headers: dict[str, str], timeout: float, profile: QuotaProfile | None) -> httpx.Response:
     method = profile.method if profile is not None else "GET"
     params = dict(profile.query) if profile is not None else None
@@ -188,7 +199,7 @@ def query_with_profile(
         return None
     found, plan, valid = _from_body(body, profile)
     if not found:
-        error = _business_error(body)
+        error = _business_error(body) or _status_error(body, profile)
         return QuotaReading(provider=profile.id, account="", message=error, source="profile", endpoint=url) if error else None
     return QuotaReading(provider=profile.id, account="", windows=found, plan=plan, is_valid=valid, source="profile", endpoint=url)
 

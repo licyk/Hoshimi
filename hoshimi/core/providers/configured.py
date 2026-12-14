@@ -5,14 +5,14 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Iterator
 from dataclasses import replace
-from typing import Any
+from typing import Any, ClassVar
 
 import httpx
 
 from hoshimi.core.catalog import ModelSpec, default_spec
 from hoshimi.core.net.identity import identity
 from hoshimi.core.provider_definitions import CANONICAL_PROVIDERS, REGULAR_PROVIDER_IDS, ProviderDefinition
-from hoshimi.core.providers.base import Account, ProviderError
+from hoshimi.core.providers.base import Account, BalanceOutcome, ProviderError, QuotaWindow
 from hoshimi.core.providers.catalog_profiles import CATALOG_PROFILES, CatalogProfile, Field, catalog_url, discover_catalog
 from hoshimi.core.providers.compat import gateway_chat_body, provider_chat_body
 from hoshimi.core.providers.copilot import AUTO_MODEL_ID, AutoRoute, AutoSessionCache, auto_prompt, free_usable, is_free_account, model_kind, resolve_auto
@@ -20,6 +20,20 @@ from hoshimi.core.providers.keyed import KeyedProvider, account_token, spec_from
 from hoshimi.core.providers.request_profiles import CHAT_PROFILES
 from hoshimi.core.providers.transports import request_payload, stream_http
 from hoshimi.core.translate.chat import image_data_urls
+
+
+def _number(value: Any) -> float | None:
+    """A JSON number, or a numeric string; ``None`` rather than a guess."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value.strip())
+        except ValueError:
+            return None
+    return None
 
 REGULAR_IDS = REGULAR_PROVIDER_IDS
 
@@ -238,6 +252,72 @@ class CopilotProvider(ConfiguredProvider):
     def __init__(self, client: httpx.Client, accounts: list[Account], options: dict[str, Any] | None = None):
         super().__init__(client, accounts, options)
         self.auto_routes = AutoSessionCache()
+
+    # -- the allowance -------------------------------------------------- #
+    # GitHub's own account endpoint, not Copilot's API host, and it takes the
+    # *GitHub* token — the device-flow token the login kept as ``refresh_token``
+    # — rather than the Copilot session token inference runs on. Measured on
+    # 2026-12-14 against a Free account: HTTP 200 with every bucket at once.
+    USAGE_URL: ClassVar[str] = "https://api.github.com/copilot_internal/user"
+    USAGE_HEADERS: ClassVar[dict[str, str]] = {
+        "Accept": "application/json",
+        "editor-version": "vscode/1.110.1",
+        "editor-plugin-version": "copilot-chat/0.38.2",
+        "user-agent": "GitHubCopilotChat/0.38.2",
+        "x-github-api-version": "2025-10-01",
+    }
+    PLAN_NAMES: ClassVar[dict[str, str]] = {
+        "free_limited_copilot": "Copilot Free",
+        "individual_trial": "Copilot Pro trial",
+        "pro_monthly_subscriber_quota": "Copilot Pro",
+        "max_monthly_subscriber_quota": "Copilot Max",
+        "pro_plus_monthly_subscriber_quota": "Copilot Pro+",
+        "business_monthly_subscriber_quota": "Copilot Business",
+        "enterprise_monthly_subscriber_quota": "Copilot Enterprise",
+    }
+    BUCKETS: ClassVar[tuple[tuple[str, str], ...]] = (("chat", "chat"), ("premium_interactions", "premium requests"))
+    """The buckets to show, in the order an operator reads them: the chat
+    allowance a free account lives on first, then the premium requests a paid
+    plan adds. ``completions`` is left out: it is the legacy tab-completion
+    allowance, which nothing here calls."""
+
+    def balance_of(self, account: Account) -> BalanceOutcome | None:
+        github_token = str(account.get("refresh_token") or "").strip()
+        if not github_token.startswith("ghu_") and not github_token.startswith("gho_"):
+            return BalanceOutcome(self.id, account.id, None, message="no GitHub token kept for this account; sign in again to read the allowance")
+        try:
+            response = self.client.get(self.USAGE_URL, headers={**self.USAGE_HEADERS, "Authorization": f"token {github_token}"}, timeout=20.0)
+        except httpx.HTTPError as exc:
+            return BalanceOutcome(self.id, account.id, None, message=str(exc))
+        if response.status_code in (401, 403):
+            return BalanceOutcome(self.id, account.id, None, message=f"Authentication failed (HTTP {response.status_code})", is_valid=False)
+        if response.status_code >= 400:
+            return BalanceOutcome(self.id, account.id, None, message=f"HTTP {response.status_code}")
+        try:
+            payload = response.json()
+        except ValueError:
+            return BalanceOutcome(self.id, account.id, None, message="non-JSON response")
+        snapshots = payload.get("quota_snapshots") if isinstance(payload, dict) else None
+        if not isinstance(snapshots, dict):
+            return BalanceOutcome(self.id, account.id, None, message="response missing quota_snapshots")
+        resets_at = str(payload.get("quota_reset_date") or "")
+        windows: list[QuotaWindow] = []
+        for key, name in self.BUCKETS:
+            bucket = snapshots.get(key)
+            if not isinstance(bucket, dict) or bucket.get("unlimited"):
+                continue
+            # ``has_quota: false`` is a plan without the bucket (Free has no
+            # premium requests); its zero is not "used up" and is not shown.
+            if bucket.get("has_quota") is False:
+                continue
+            remaining, total = _number(bucket.get("remaining")), _number(bucket.get("entitlement"))
+            if remaining is None and total is None:
+                continue
+            windows.append(QuotaWindow(name, used=_number(bucket.get("credits_used")), total=total, remaining=remaining, unit="credits", resets_at=resets_at, percent_used=(100.0 - bucket["percent_remaining"]) if isinstance(bucket.get("percent_remaining"), (int, float)) else None))
+        if not windows:
+            return BalanceOutcome(self.id, account.id, None, message="response carried no quota buckets")
+        plan = self.PLAN_NAMES.get(str(payload.get("access_type_sku") or ""), str(payload.get("copilot_plan") or ""))
+        return BalanceOutcome(self.id, account.id, int(windows[0].remaining) if windows[0].remaining is not None else None, unit="credits", windows=windows, plan=plan)
 
     def accepts_row(self, row: dict[str, Any]) -> bool:
         """Whether this lane may run the row on any of its accounts."""

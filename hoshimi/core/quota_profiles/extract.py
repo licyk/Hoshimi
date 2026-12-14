@@ -83,6 +83,10 @@ def text(value: Any) -> str:
 
 def window(body: Any, spec: WindowSpec, name: str = "") -> dict[str, Any] | None:
     """One window read from ``body``; ``None`` when it says nothing this spec can read."""
+    if spec.only_when is not None:
+        allowed = number(at(body, spec.only_when[0]))
+        if allowed is None or int(allowed) not in spec.only_when[1]:
+            return None
     used, total, remaining = number(at(body, spec.used)), number(at(body, spec.total)), number(at(body, spec.remaining))
     if remaining is None and used is not None and total is not None:
         remaining = max(0.0, total - used)
@@ -96,6 +100,15 @@ def window(body: Any, spec: WindowSpec, name: str = "") -> dict[str, Any] | None
         # percentage is unreadable (a string, null): the station listed it, so
         # the operator is shown it at 0% rather than wondering where it went.
         percent = min(100.0, max(0.0, number(at(body, spec.percent_used)) or 0.0))
+    elif spec.percent_remaining is not None:
+        left = number(at(body, spec.percent_remaining))
+        if left is not None:
+            percent = min(100.0, max(0.0, 100.0 - left))
+        elif used is None and total is None and remaining is None:
+            # The bucket is there but says no percentage: it is a window at
+            # nothing read, which the reference implementation shows as 0 used
+            # rather than dropping.
+            percent = 0.0
     if used is None and total is None and remaining is None and percent is None:
         return None
     return {
@@ -114,6 +127,9 @@ def _items(body: Any, spec: WindowSpec) -> list[Any]:
     items = at(body, spec.collection)
     if not isinstance(items, list):
         return []
+    if spec.item_where is not None:
+        field, wanted = spec.item_where
+        items = [item for item in items if at(item, field) == wanted]
     if spec.type_key is None:
         return list(items)
     wanted = {value.lower() for value in spec.type_values}
@@ -194,7 +210,10 @@ def windows(body: Any, spec: WindowSpec) -> list[dict[str, Any]]:
     for index, item in enumerate(items):
         if spec.window_count and len(out) >= spec.window_count:
             break
-        name = text(at(item, spec.name_key)) or f"{spec.name} {index + 1}"
+        # A spec that already says which item it wants (by type, or by one
+        # field's value) has named the window; only a station that lists
+        # several unnamed windows needs the running number.
+        name = text(at(item, spec.name_key)) or (spec.name if spec.item_where is not None or spec.type_key is not None else f"{spec.name} {index + 1}")
         found = window(item, spec, name)
         if found:
             out.append(found)
