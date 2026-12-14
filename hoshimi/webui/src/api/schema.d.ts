@@ -38,6 +38,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/app/startup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Startup Report
+         * @description How the start is going — readable before the database is.
+         *
+         *     This endpoint deliberately depends on nothing that waits: it is how a page
+         *     learns that an upgrade is rebuilding the file, and it has to answer while
+         *     that is true.
+         */
+        get: operations["get_startup"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/app/update": {
         parameters: {
             query?: never;
@@ -1075,7 +1099,7 @@ export interface paths {
          *     ``24h`` reads hourly buckets (kept 120 days); ``7d``/``30d``/``90d`` read
          *     daily buckets (kept forever); ``previous`` is the equal-length span just
          *     before. ``day`` is one local calendar day (``date``) in hours, 23 or 25
-         *     across a DST change; its ``previous`` is the day before — only up to the
+         *     across a DST change; its ``previous`` is the day before 鈥?only up to the
          *     same time of day when ``date`` is today. A future or malformed ``date``
          *     is a 400.
          */
@@ -1104,7 +1128,7 @@ export interface paths {
          * @description An image a stored payload references (``{"$blob": id}``), by content.
          *
          *     Kept while any call's payload references it; gone once retention or a
-         *     reset removed the last of them, which answers 404 — an ``<img>`` that
+         *     reset removed the last of them, which answers 404 鈥?an ``<img>`` that
          *     fails to load is the right outcome for a picture nothing keeps any more.
          *     Management authentication applies.
          */
@@ -1152,7 +1176,7 @@ export interface paths {
          *     A call that retention removed answers 200 with ``pruned`` true and no
          *     trace: a client that still holds the row from a page it loaded earlier
          *     shows "nothing kept", never an error. (A ``seq`` this database never
-         *     issued answers the same way — there is nothing to tell apart.)
+         *     issued answers the same way 鈥?there is nothing to tell apart.)
          *     Management authentication applies.
          */
         get: operations["get_stats_call"];
@@ -1173,7 +1197,7 @@ export interface paths {
         };
         /**
          * List Usage Days
-         * @description Every local day with any usage, oldest first — what a calendar marks.
+         * @description Every local day with any usage, oldest first 鈥?what a calendar marks.
          */
         get: operations["list_usage_days"];
         put?: never;
@@ -1196,8 +1220,7 @@ export interface paths {
          * @description A snapshot of the calls in flight, today's totals and the latest calls, then every change.
          *
          *     Frames are ``data: <json>\n\n``; a ``{"type":"ping"}`` heartbeat goes out
-         *     every 15 seconds. The stream ends if the reader falls too far behind —
-         *     reconnecting brings a fresh snapshot, which replaces anything missed.
+         *     every 15 seconds. The stream ends if the reader falls too far behind 鈥?    reconnecting brings a fresh snapshot, which replaces anything missed.
          */
         get: operations["stream_stats_live"];
         put?: never;
@@ -1624,7 +1647,7 @@ export interface components {
          * CallPayloads
          * @description What one call carried. ``$blob`` objects name an image stored once in ``trace_blobs``
          *     (``/stats/blobs/{id}``); a body of ``{"$ref": path}`` names the first copy of a body this
-         *     trace repeats (``client_request``, ``request``, ``upstream[0].request`` …).
+         *     trace repeats (``client_request``, ``request``, ``upstream[0].request`` 鈥?.
          */
         CallPayloads: {
             /** Client Request */
@@ -3414,6 +3437,78 @@ export interface components {
             provider: string;
         };
         /**
+         * StartupReport
+         * @description What the gateway is preparing, and what is usable while it does.
+         */
+        StartupReport: {
+            /**
+             * Database Ready
+             * @default false
+             */
+            database_ready: boolean;
+            /**
+             * Ready
+             * @default false
+             */
+            ready: boolean;
+            /**
+             * Started At
+             * @default 0
+             */
+            started_at: number;
+            /** Tasks */
+            tasks: components["schemas"]["StartupTaskView"][];
+            /**
+             * Waiting For
+             * @default
+             */
+            waiting_for: string;
+        };
+        /**
+         * StartupTaskView
+         * @description One step of the start, as the page draws it.
+         */
+        StartupTaskView: {
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+            /**
+             * Done
+             * @default 0
+             */
+            done: number;
+            /**
+             * Finished At
+             * @default 0
+             */
+            finished_at: number;
+            /** Fraction */
+            fraction: number | null;
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /**
+             * Message
+             * @default
+             */
+            message: string;
+            /**
+             * Started At
+             * @default 0
+             */
+            started_at: number;
+            /** State */
+            state: string;
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
+        };
+        /**
          * StationView
          * @description One station an ``agg`` account may name in place of a URL.
          */
@@ -3687,8 +3782,8 @@ export interface components {
          *     ``since`` and ``until`` bound the range as ISO local datetimes (``until``
          *     exclusive); ``date`` is the calendar day of a ``day`` range, else null.
          *     ``hourly`` says the series has real hours behind it: false for the day
-         *     ranges (``7d``…) and for a ``day`` whose hours are gone — pruned, or
-         *     imported from a ``stats.json`` that only kept days — in which case its
+         *     ranges (``7d``鈥? and for a ``day`` whose hours are gone 鈥?pruned, or
+         *     imported from a ``stats.json`` that only kept days 鈥?in which case its
          *     totals and breakdowns are still exact and only the series is empty.
          *     ``server_time`` is the moment the report was taken.
          */
@@ -3833,6 +3928,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AppMeta"];
+                };
+            };
+        };
+    };
+    get_startup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StartupReport"];
                 };
             };
         };

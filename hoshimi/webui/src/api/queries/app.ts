@@ -22,6 +22,21 @@ export const useUpdate = () =>
 
 export const useHealth = () => useQuery({ queryKey: keys.health, queryFn: () => unwrap(api.GET('/api/v1/app/health')) });
 
+/**
+ * What this start is preparing, and what is usable while it does.
+ *
+ * An upgrade can rebuild a large history database once, which takes minutes.
+ * The server answers this the whole time — the page shows a level instead of
+ * looking hung — and polls only until it is done, so an idle gateway asks
+ * nothing.
+ */
+export const useStartup = () =>
+  useQuery({
+    queryKey: keys.startup,
+    queryFn: () => unwrap(api.GET('/api/v1/app/startup')),
+    refetchInterval: (query) => (query.state.data?.ready ? false : 1_000),
+  });
+
 export const useSettings = () => useQuery({ queryKey: keys.settings, queryFn: () => unwrap(api.GET('/api/v1/settings')) });
 
 export const useProviders = () => useQuery({ queryKey: keys.providers, queryFn: () => unwrap(api.GET('/api/v1/providers')) });

@@ -1,4 +1,4 @@
-"""Usage accounting: what the gateway served over a range, call by call, and live."""
+﻿"""Usage accounting: what the gateway served over a range, call by call, and live."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import Field
 
-from hoshimi.api.deps import ServicesDep
+from hoshimi.api.deps import ReadyServicesDep
 from hoshimi.api.errors import ERROR_RESPONSES
 from hoshimi.api.heartbeat import HEARTBEAT_SECONDS, PING
 from hoshimi.core.context import Services
@@ -84,8 +84,8 @@ class UsageReport(Record):
     ``since`` and ``until`` bound the range as ISO local datetimes (``until``
     exclusive); ``date`` is the calendar day of a ``day`` range, else null.
     ``hourly`` says the series has real hours behind it: false for the day
-    ranges (``7d``…) and for a ``day`` whose hours are gone — pruned, or
-    imported from a ``stats.json`` that only kept days — in which case its
+    ranges (``7d``鈥? and for a ``day`` whose hours are gone 鈥?pruned, or
+    imported from a ``stats.json`` that only kept days 鈥?in which case its
     totals and breakdowns are still exact and only the series is empty.
     ``server_time`` is the moment the report was taken.
     """
@@ -148,7 +148,7 @@ class CallPage(Record):
 class CallPayloads(Record):
     """What one call carried. ``$blob`` objects name an image stored once in ``trace_blobs``
     (``/stats/blobs/{id}``); a body of ``{"$ref": path}`` names the first copy of a body this
-    trace repeats (``client_request``, ``request``, ``upstream[0].request`` …)."""
+    trace repeats (``client_request``, ``request``, ``upstream[0].request`` 鈥?."""
 
     request: Any = None
     response: dict[str, Any]
@@ -276,7 +276,7 @@ def call_record(row: dict[str, Any], names: dict[str, str]) -> CallRecord:
 
 @router.get("/stats", operation_id="get_stats", responses=ERROR_RESPONSES)
 def get_stats(
-    services: ServicesDep,
+    services: ReadyServicesDep,
     range_: Annotated[Literal["24h", "day", "7d", "30d", "90d"], Query(alias="range")] = "7d",
     date: Annotated[str | None, Query(description="The calendar day of `range=day`, `YYYY-MM-DD` in the server's local time (default today).")] = None,
 ) -> UsageReport:
@@ -285,7 +285,7 @@ def get_stats(
     ``24h`` reads hourly buckets (kept 120 days); ``7d``/``30d``/``90d`` read
     daily buckets (kept forever); ``previous`` is the equal-length span just
     before. ``day`` is one local calendar day (``date``) in hours, 23 or 25
-    across a DST change; its ``previous`` is the day before — only up to the
+    across a DST change; its ``previous`` is the day before 鈥?only up to the
     same time of day when ``date`` is today. A future or malformed ``date``
     is a 400.
     """
@@ -303,14 +303,14 @@ def get_stats(
 
 
 @router.get("/stats/days", operation_id="list_usage_days")
-def list_usage_days(services: ServicesDep) -> UsageDays:
-    """Every local day with any usage, oldest first — what a calendar marks."""
+def list_usage_days(services: ReadyServicesDep) -> UsageDays:
+    """Every local day with any usage, oldest first 鈥?what a calendar marks."""
     return UsageDays.model_validate(services.stats.days())
 
 
 @router.get("/stats/calls", operation_id="list_stats_calls")
 def list_stats_calls(
-    services: ServicesDep,
+    services: ReadyServicesDep,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     before: Annotated[int | None, Query(description="Return calls older than this seq (the previous page's `next`).")] = None,
     model: str | None = None,
@@ -341,13 +341,13 @@ def list_stats_calls(
 
 
 @router.get("/stats/calls/{seq}", operation_id="get_stats_call")
-def get_stats_call(seq: int, services: ServicesDep) -> CallDetail:
+def get_stats_call(seq: int, services: ReadyServicesDep) -> CallDetail:
     """Full captured payloads; historical calls have a null trace.
 
     A call that retention removed answers 200 with ``pruned`` true and no
     trace: a client that still holds the row from a page it loaded earlier
     shows "nothing kept", never an error. (A ``seq`` this database never
-    issued answers the same way — there is nothing to tell apart.)
+    issued answers the same way 鈥?there is nothing to tell apart.)
     Management authentication applies.
     """
     detail = services.stats.call_trace(seq)
@@ -357,11 +357,11 @@ def get_stats_call(seq: int, services: ServicesDep) -> CallDetail:
 
 
 @router.get("/stats/blobs/{blob_id}", operation_id="get_stats_blob")
-def get_stats_blob(blob_id: str, services: ServicesDep) -> Response:
+def get_stats_blob(blob_id: str, services: ReadyServicesDep) -> Response:
     """An image a stored payload references (``{"$blob": id}``), by content.
 
     Kept while any call's payload references it; gone once retention or a
-    reset removed the last of them, which answers 404 — an ``<img>`` that
+    reset removed the last of them, which answers 404 鈥?an ``<img>`` that
     fails to load is the right outcome for a picture nothing keeps any more.
     Management authentication applies.
     """
@@ -373,18 +373,17 @@ def get_stats_blob(blob_id: str, services: ServicesDep) -> Response:
 
 
 @router.delete("/stats", operation_id="reset_stats")
-def reset_stats(services: ServicesDep) -> StatsReset:
+def reset_stats(services: ReadyServicesDep) -> StatsReset:
     """Forget every counter and recorded call. Calls in flight are still recorded when they end."""
     return StatsReset(cleared_at=services.stats.reset())
 
 
 @router.get("/stats/live", operation_id="stream_stats_live", response_class=LiveStreamResponse, responses={200: {"model": LIVE_EVENT_SCHEMA}})
-def stream_stats_live(services: ServicesDep, request: Request) -> StreamingResponse:
+def stream_stats_live(services: ReadyServicesDep, request: Request) -> StreamingResponse:
     """A snapshot of the calls in flight, today's totals and the latest calls, then every change.
 
     Frames are ``data: <json>\\n\\n``; a ``{"type":"ping"}`` heartbeat goes out
-    every 15 seconds. The stream ends if the reader falls too far behind —
-    reconnecting brings a fresh snapshot, which replaces anything missed.
+    every 15 seconds. The stream ends if the reader falls too far behind 鈥?    reconnecting brings a fresh snapshot, which replaces anything missed.
     """
     return LiveStreamResponse(live_frames(services, request), headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 

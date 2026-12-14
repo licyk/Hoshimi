@@ -1,6 +1,7 @@
 """App version, health and what the interface needs to know about this server."""
 
 from fastapi import APIRouter, Request
+from pydantic import Field
 
 from hoshimi.api.deps import ServicesDep
 from hoshimi.core.net.ports import is_loopback
@@ -59,6 +60,52 @@ def get_version() -> AppVersion:
 @router.get("/health", operation_id="get_health")
 def get_health(services: ServicesDep) -> Health:
     return Health(status="ok", auth_required=bool(services.settings.access_token))
+
+
+class StartupTaskView(Record):
+    """One step of the start, as the page draws it."""
+
+    id: str
+    label: str
+    state: str
+    done: float = 0.0
+    total: float = 0.0
+    fraction: float | None = None
+    """How far along, or ``None`` for a step whose length is not known up front."""
+    detail: str = ""
+    message: str = ""
+    started_at: float = 0.0
+    finished_at: float = 0.0
+
+
+class StartupReport(Record):
+    """What the gateway is preparing, and what is usable while it does."""
+
+    ready: bool = False
+    """Every step is done or has failed; nothing left to wait for."""
+    database_ready: bool = False
+    """The history store is open: recorded history, conversations and stats answer."""
+    waiting_for: str = ""
+    started_at: float = 0.0
+    tasks: list[StartupTaskView] = Field(default_factory=list)
+
+
+@router.get("/startup", operation_id="get_startup")
+def get_startup_report(services: ServicesDep) -> StartupReport:
+    """How the start is going — readable before the database is.
+
+    This endpoint deliberately depends on nothing that waits: it is how a page
+    learns that an upgrade is rebuilding the file, and it has to answer while
+    that is true.
+    """
+    snapshot = services.startup.snapshot()
+    return StartupReport(
+        ready=snapshot["ready"],
+        database_ready=services.readiness.database,
+        waiting_for=snapshot["waiting_for"] or services.readiness.waiting_for,
+        started_at=snapshot["started_at"],
+        tasks=[StartupTaskView(**task) for task in snapshot["tasks"]],
+    )
 
 
 @router.get("/update", operation_id="get_app_update")

@@ -4,6 +4,7 @@ export const keys = {
   version: ['app', 'version'] as const,
   update: ['app', 'update'] as const,
   health: ['app', 'health'] as const,
+  startup: ['app', 'startup'] as const,
   settings: ['settings'] as const,
   providers: ['providers'] as const,
   network: ['network', 'diagnostics'] as const,

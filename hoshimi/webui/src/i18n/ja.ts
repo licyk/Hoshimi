@@ -413,6 +413,8 @@ export default {
     seconds: '{n} 秒',
     minutes: '{n} 分',
     hours: '{n} 時間',
+    progress: '{pct}% 完了',
+    working: '処理中…',
     sources: {
       toast: '操作',
       catalog: 'モデル一覧',

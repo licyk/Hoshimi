@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
+import { useStartup } from '@/api/queries/app';
 import { useI18n } from '@/i18n';
-import { AppIcon, EmptyState, IconButton, TRANSITIONS, icons, useLayer, useNotifications } from '@/ui';
+import { AppIcon, EmptyState, IconButton, Meter, TRANSITIONS, icons, useLayer, useNotifications } from '@/ui';
 
 /**
  * Everything the gateway has said, in one place at the top right.
@@ -17,6 +18,13 @@ import { AppIcon, EmptyState, IconButton, TRANSITIONS, icons, useLayer, useNotif
  */
 const { t } = useI18n();
 const { items, unseen, dismiss, clear, markSeen } = useNotifications();
+// A start that is preparing a large history store shows its own level, above
+// the messages: it is the reason the page may be missing recorded history, and
+// a percentage says "working" where a still page says "broken".
+const startup = useStartup();
+const preparing = computed(() => startup.data.value?.tasks.filter((task) => task.state === 'running' || task.state === 'pending') ?? []);
+/** A step's share, or ``null`` when its length is not known (or not reported yet). */
+const fractionOf = (task: { fraction?: number | null }) => (typeof task.fraction === 'number' && Number.isFinite(task.fraction) ? task.fraction : null);
 
 const open = ref(false);
 const panel = ref<HTMLElement | null>(null);
@@ -70,8 +78,23 @@ const summary = computed(() => (items.value.length ? t('notifications.count', { 
           <span class="type-label-medium muted">{{ t('notifications.total', { n: items.length }) }}</span>
           <button v-if="items.length" type="button" class="clear type-label-large state-layer" @click="clear">{{ t('notifications.clear') }}</button>
         </header>
+        <!-- A long start has its own row, above the messages: a level says the
+             gateway is working, where a still page says it is broken. -->
+        <div v-if="preparing.length" class="preparing" role="status">
+          <div v-for="task in preparing" :key="task.id" class="prep">
+            <span class="type-body-medium prep-label">{{ task.label }}</span>
+            <Meter
+              :value="fractionOf(task)"
+              :indeterminate="fractionOf(task) === null"
+              :label="fractionOf(task) === null ? task.detail || task.label : t('notifications.progress', { pct: Math.round((fractionOf(task) ?? 0) * 100) })"
+              :height="6"
+              class="prep-meter"
+            />
+            <span class="type-label-small muted prep-detail">{{ task.detail || t('notifications.working') }}</span>
+          </div>
+        </div>
         <div class="list app-scroll" role="log">
-          <EmptyState v-if="!items.length" :icon="icons.BellOff" :title="t('notifications.empty')" :text="t('notifications.emptyHint')" />
+          <EmptyState v-if="!items.length && !preparing.length" :icon="icons.BellOff" :title="t('notifications.empty')" :text="t('notifications.emptyHint')" />
           <TransitionGroup v-else :name="TRANSITIONS.list" tag="ul" class="items">
               <li v-for="notice in items" :key="notice.id" class="notice" :class="toneOf(notice.tone)">
                 <AppIcon :icon="notice.tone === 'error' ? icons.AlertTriangle : notice.tone === 'warning' ? icons.AlertCircle : icons.Info" :size="18" class="dot" />
@@ -103,6 +126,12 @@ const summary = computed(() => (items.value.length ? t('notifications.count', { 
 .head { display: flex; align-items: center; gap: var(--app-space-2); padding: var(--app-space-3) var(--app-space-3) var(--app-space-2) var(--app-space-4); }
 .head h2 { margin: 0; flex: 1; min-width: 0; }
 .clear { border: 0; background: transparent; color: var(--md-sys-color-primary); border-radius: var(--md-sys-shape-corner-full); padding: var(--app-space-1) var(--app-space-3); cursor: pointer; font: inherit; }
+/* The start's own level, above the messages and below the title. */
+.preparing { display: flex; flex-direction: column; gap: var(--app-space-2); padding: 0 var(--app-space-4) var(--app-space-3); }
+.prep { display: flex; flex-direction: column; gap: var(--app-space-1); min-width: 0; }
+.prep-label { color: var(--md-sys-color-on-surface); }
+.prep-meter { width: 100%; }
+.prep-detail { min-width: 0; overflow-wrap: anywhere; }
 .list { padding: 0 var(--app-space-2) var(--app-space-2); }
 .items { display: flex; flex-direction: column; gap: var(--app-space-1); margin: 0; padding: 0; list-style: none; }
 .notice { display: flex; align-items: flex-start; gap: var(--app-space-2); padding: var(--app-space-2) var(--app-space-2) var(--app-space-2) var(--app-space-3); border-radius: var(--md-sys-shape-corner-small); }

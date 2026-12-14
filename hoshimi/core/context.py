@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -19,8 +21,11 @@ from hoshimi.core.paths import config_file_path, default_data_dir
 from hoshimi.core.probe import PROBE_FILE_NAME, ProbeStore
 from hoshimi.core.refresh import Refresher
 from hoshimi.core.registry import Registry, build_registry
+from hoshimi.core.startup import Readiness, StartupProgress
 from hoshimi.core.stats import STATS_FILE_NAME, StatsStore
 from hoshimi.core.updates import UpdateChecker
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -42,7 +47,11 @@ class Services:
 
     settings: Settings
     registry: Registry
-    db: Database = field(default_factory=Database)
+    # In-memory stand-ins until the history store is open: a start that has to
+    # rebuild a large file replaces them from its own thread, so a request that
+    # arrives meanwhile reads an empty store rather than failing — and an
+    # endpoint whose answer would be a lie before then waits on ``readiness``.
+    db: Database | None = field(default_factory=Database)
     probe: ProbeStore = field(default_factory=ProbeStore)
     stats: StatsStore = field(default_factory=StatsStore)
     refresher: Refresher | None = None
@@ -51,11 +60,21 @@ class Services:
     updates: UpdateChecker | None = None
     conversations: ConversationStore = field(default_factory=ConversationStore)
     agent: AgentRuntime = field(default_factory=AgentRuntime)
+    # What the start-up is doing, and what is usable yet. A page reads both so it
+    # can show a level for a long rebuild and work with what does not need it.
+    startup: StartupProgress = field(default_factory=StartupProgress)
+    readiness: Readiness = field(default_factory=Readiness)
+    history_opened: threading.Event = field(default_factory=threading.Event)
+    """Set once the history store is open or its opening has failed, so a waiting request wakes either way."""
 
     def __post_init__(self) -> None:
         MODELSDEV.network = self.settings.network
-        self.stats.auto_clean = self.settings.stats_auto_clean
-        self.stats.keep_days = self.settings.stats_keep_days
+        if self.readiness.database:
+            # A directly-built Services is already open; nothing should wait on it.
+            self.history_opened.set()
+        if self.stats is not None:
+            self.stats.auto_clean = self.settings.stats_auto_clean
+            self.stats.keep_days = self.settings.stats_keep_days
         if self.updates is not None:
             self.updates.network = self.settings.network
 
@@ -83,9 +102,27 @@ class Services:
         # Writes are batched; whatever the last second counted lands now. Then
         # the database closes — a second close (the lifespan and the serve
         # command both close) is a no-op.
-        self.stats.close()
-        self.probe.close()
-        self.db.close()
+        if self.stats is not None:
+            self.stats.close()
+        if self.probe is not None:
+            self.probe.close()
+        if self.db is not None:
+            self.db.close()
+
+    def wait_for_history(self, timeout: float | None = None) -> bool:
+        """Block until the history store is open; ``False`` when it failed or timed out.
+
+        A request that reads recorded history calls this rather than reading a
+        store that is still being built. The wait is bounded so a broken file
+        cannot hang a caller forever.
+        """
+        # An event, not a poll: a waiting request wakes the moment the store is
+        # ready instead of spending its turn sleeping, and a failure wakes it
+        # just as promptly so it can answer "not ready" rather than hang.
+        if self.readiness.database:
+            return True
+        signalled = self.history_opened.wait(None if timeout is None else timeout)
+        return bool(signalled and self.readiness.database)
 
     def apply_settings(self, settings: Settings) -> bool:
         """Adopt a new configuration: rebuild the lanes it actually moved.
@@ -164,11 +201,16 @@ def pool_inputs(settings: Settings) -> PoolInputs:
     return PoolInputs(accounts=accounts, options=options, disabled=disabled)
 
 
-def build_services(settings: Settings | None = None) -> Services:
+def build_services(settings: Settings | None = None, *, background: bool = False) -> Services:
     """Load this gateway's configuration and build the provider registry.
 
     Supplied ``settings`` already carry any command-line overrides; otherwise
     ``config.json`` is read from Hoshimi's data directory.
+
+    ``background`` opens the history store on its own thread instead of before
+    returning: that is what the server does, so a long rebuild does not hold the
+    socket. A command or a test that wants the stores ready to read leaves it
+    off and gets the old, blocking behaviour.
     """
     if settings is None:
         settings = load_settings()
@@ -199,17 +241,71 @@ def build_services(settings: Settings | None = None) -> Services:
     refresher = Refresher(settings=settings, registry=registry)
     login = LoginManager(settings=settings, on_persist=rebuild_after_login, on_account_persist=refresher.credentials_updated)
     login.bind_openai_rotation(registry)
-    # One connection for every store; each imports (then renames) its old JSON file once.
-    db = Database(data_dir / DB_FILE_NAME)
-    return Services(
+    # Everything above reads ``config.json`` and the network: the catalogue, the
+    # channels, the settings and a sign-in all work without the history store.
+    # Opening it is the one long step (an upgrade rebuilds a large file once),
+    # so it is the one step that runs on its own thread; the stores that read
+    # recorded history are attached when it is ready.
+    startup = StartupProgress()
+    readiness = Readiness()
+    services = Services(
         settings=settings,
         registry=registry,
-        db=db,
-        probe=ProbeStore(data_dir / PROBE_FILE_NAME, db=db),
-        stats=StatsStore(data_dir / STATS_FILE_NAME, db=db, keep_days=settings.stats_keep_days, auto_clean=settings.stats_auto_clean),
         refresher=refresher,
-        credits=CreditsService(settings=settings, registry=registry, store=CheckinStore(data_dir / CHECKIN_FILE_NAME, db=db)),
-        login=login,
         updates=UpdateChecker(network=settings.network),
-        conversations=ConversationStore(db),
+        login=login,
+        startup=startup,
+        readiness=readiness,
     )
+    open_history(services, data_dir, startup, readiness, wait=not background)
+    return services
+
+
+def open_history(services: Services, data_dir: Path, startup: StartupProgress, readiness: Readiness, *, wait: bool = False) -> threading.Thread | None:
+    """Open the history store, on a thread of its own unless ``wait``.
+
+    The connection, migration and first tidy of a large file is the only start-up
+    step that can take minutes. Running it here — after the socket is bound —
+    is what keeps the page answerable while it happens: the catalogue and the
+    channels are already up, and the parts that need recorded history wait for
+    ``readiness.database`` rather than failing.
+    """
+    # Only this path leaves the store unready: the in-memory stand-ins answer
+    # what they can, and history endpoints wait for the real file. The event is
+    # cleared first: ``__post_init__`` set it for a directly-built Services, and
+    # a waiter must not read that as "already open" and give up.
+    services.history_opened.clear()
+    readiness.database = False
+    readiness.waiting_for = "the history store"
+
+    def build() -> None:
+        try:
+            db = Database(data_dir / DB_FILE_NAME, progress=startup)
+            # The stand-ins served requests while this ran; close them once the
+            # real stores are built, so no request keeps writing to an in-memory
+            # store the page has already been told is live.
+            placeholder = (services.db, services.stats, services.probe)
+            services.probe = ProbeStore(data_dir / PROBE_FILE_NAME, db=db)
+            services.stats = StatsStore(data_dir / STATS_FILE_NAME, db=db, keep_days=services.settings.stats_keep_days, auto_clean=services.settings.stats_auto_clean)
+            services.credits = CreditsService(settings=services.settings, registry=services.registry, store=CheckinStore(data_dir / CHECKIN_FILE_NAME, db=db))
+            services.conversations = ConversationStore(db)
+            services.db = db
+            for store in placeholder:
+                if store is not None and store is not db:
+                    store.close()
+        except Exception as exc:
+            logger.exception("could not open the history store")
+            readiness.waiting_for = f"the history store could not be opened: {exc}"
+            startup.fail(Database.TASK, str(exc))
+            services.history_opened.set()
+            return
+        readiness.database = True
+        readiness.waiting_for = ""
+        services.history_opened.set()
+
+    if wait:
+        build()
+        return None
+    thread = threading.Thread(target=build, name="hoshimi-history", daemon=True)
+    thread.start()
+    return thread

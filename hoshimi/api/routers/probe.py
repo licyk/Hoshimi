@@ -1,10 +1,10 @@
-"""Availability probing: start a round and read the verdicts."""
+﻿"""Availability probing: start a round and read the verdicts."""
 
 from __future__ import annotations
 
 from fastapi import APIRouter
 
-from hoshimi.api.deps import ServicesDep
+from hoshimi.api.deps import ReadyServicesDep
 from hoshimi.core.probe import DEFAULT_CONCURRENCY, DEFAULT_TIMEOUT
 from hoshimi.core.providers.base import Provider
 from hoshimi.core.record import Record
@@ -64,13 +64,13 @@ def _targets(services, models: list[str] | None) -> tuple[list[tuple[Provider, s
 
 
 @router.get("/probe", operation_id="get_probe")
-def get_probe(services: ServicesDep) -> ProbeSnapshot:
+def get_probe(services: ReadyServicesDep) -> ProbeSnapshot:
     """The last verdict per model, and whether a round is running now."""
     return _snapshot(services)
 
 
 @router.post("/probe", operation_id="start_probe")
-def start_probe(services: ServicesDep, request: ProbeRequest | None = None) -> ProbeSnapshot:
+def start_probe(services: ReadyServicesDep, request: ProbeRequest | None = None) -> ProbeSnapshot:
     """Start a round (background, low fan-out) and report what it will ask.
 
     Rounds do not stack: a second call while one is running returns the running

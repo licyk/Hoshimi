@@ -10,6 +10,8 @@ vi.mock('@/ui', async () => {
     AppIcon: slot,
     EmptyState: { props: ['title'], template: '<p class="empty">{{ title }}</p>' },
     IconButton: { props: ['icon', 'label', 'badge'], emits: ['click'], template: '<button class="trigger" :data-badge="badge" @click="$emit(\'click\')">{{ label }}</button>' },
+    // The start's level: its presence is what these tests assert, not its drawing.
+    Meter: { props: ['value', 'tone', 'label', 'height', 'indeterminate'], template: '<div class="meter-stub" :data-indeterminate="indeterminate" />' },
     TRANSITIONS: { popover: 'popover', list: 'list' },
     icons: { Bell: {}, BellOff: {}, AlertTriangle: {}, AlertCircle: {}, Info: {}, X: {} },
     useLayer: () => ({ zIndex: { value: 400 } }),
@@ -17,6 +19,10 @@ vi.mock('@/ui', async () => {
   };
 });
 vi.mock('@/i18n', () => ({ useI18n: () => ({ t: (key: string, params?: Record<string, string | number>) => (params ? `${key}:${JSON.stringify(params)}` : key) }) }));
+// The start's own progress is a query of its own. Its answer is a variable so a
+// test can say "a rebuild is running" without re-importing the component.
+const startupState = vi.hoisted(() => ({ value: { ready: true, database_ready: true, waiting_for: '', started_at: 0, tasks: [] as unknown[] } }));
+vi.mock('@/api/queries/app', () => ({ useStartup: () => ({ data: startupState }) }));
 
 describe('the notification centre', () => {
   const notifications = useNotifications();
@@ -67,5 +73,26 @@ describe('the notification centre', () => {
     await w.find('.trigger').trigger('click');
     await flushPromises();
     expect(w.find('.empty').exists()).toBe(true);
+  });
+});
+
+describe('the start being prepared', () => {
+  beforeEach(() => {
+    useNotifications().clear();
+    startupState.value = { ready: true, database_ready: true, waiting_for: '', started_at: 0, tasks: [] };
+  });
+
+  it('shows a level for the step that is running, with its own words', async () => {
+    startupState.value = {
+      ready: false, database_ready: false, waiting_for: 'Preparing the history store', started_at: 0,
+      tasks: [{ id: 'database', label: 'Preparing the history store', state: 'running', done: 3, total: 13, fraction: 3 / 13, detail: 'schema 3 of 13', message: '', started_at: 0, finished_at: 0 }],
+    };
+    const w = mount(NotificationCenter);
+    await w.find('.trigger').trigger('click');
+    await flushPromises();
+    expect(w.find('.prep-label').text()).toBe('Preparing the history store');
+    expect(w.find('.prep-detail').text()).toBe('schema 3 of 13');
+    // A step of known length reports a fraction; the meter draws it.
+    expect(w.find('.prep-meter').exists()).toBe(true);
   });
 });

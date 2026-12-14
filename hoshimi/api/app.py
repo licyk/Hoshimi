@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
@@ -58,18 +59,32 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
+        # The history store opens on its own thread (see build_services): a start
+        # that has to rebuild a large file must not hold the socket, so this
+        # never waits for it. The timers below only need the registry and the
+        # network; the ones that read recorded history start when it is ready.
         # The renewal timer is off when the operator set server.auto_refresh=false
         # or built Services without a refresher (tests, embedders).
         if services.refresher is not None and services.settings.auto_refresh:
             services.refresher.start()
-        if services.credits is not None and services.settings.auto_checkin:
-            services.credits.start()
-        # Balances refresh on their own timer too: an idle channel page should
-        # show what each account still has, not what it had when it was opened.
-        if services.credits is not None and hasattr(services.credits, "start_balances"):
-            services.credits.start_balances()
-        # Temporary Playground conversations end with the process that held them.
-        services.conversations.tidy()
+        # Check-in and balances are timers over recorded history, so they wait for
+        # the store instead of starting against the in-memory stand-in — on a
+        # thread, because a first start may still be opening a large file. The
+        # page is answerable either way; this only decides when the timers begin.
+        def start_history_timers() -> None:
+            if not services.wait_for_history():
+                return
+            if services.credits is not None and services.settings.auto_checkin:
+                services.credits.start()
+            # Balances refresh on their own timer too: an idle channel page should
+            # show what each account still has, not what it had when it was opened.
+            if services.credits is not None and hasattr(services.credits, "start_balances"):
+                services.credits.start_balances()
+            # Temporary Playground conversations end with the process that held them.
+            if services.conversations is not None:
+                services.conversations.tidy()
+
+        threading.Thread(target=start_history_timers, name="hoshimi-timers", daemon=True).start()
         # Asks PyPI on its own thread; startup never waits on the answer.
         if services.updates is not None and services.settings.check_updates:
             services.updates.start()

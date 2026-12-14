@@ -44,7 +44,9 @@ def serve(
         settings.default_model = default_model
     settings.auto_refresh = auto_refresh
     settings.auto_checkin = auto_checkin
-    services = build_services(settings)
+    # The socket comes up first: opening (or rebuilding) a large history store
+    # runs on its own thread, so the page answers while it happens.
+    services = build_services(settings, background=True)
 
     host = host or settings.host
     port = settings.port if port is None else port
@@ -82,7 +84,8 @@ def serve(
             # A live-stats stream never ends on its own, and a graceful
             # shutdown waits for every open response: end them first, or
             # Ctrl+C would sit there until a second one.
-            services.stats.live.close()
+            if services.stats is not None:
+                services.stats.live.close()
             await super().shutdown(sockets)
 
     server = Server(config_)

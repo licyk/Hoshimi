@@ -413,6 +413,8 @@ export default {
     seconds: '{n}s',
     minutes: '{n}m',
     hours: '{n}h',
+    progress: '{pct}% done',
+    working: 'Working…',
     sources: {
       toast: 'Action',
       catalog: 'Catalogue',

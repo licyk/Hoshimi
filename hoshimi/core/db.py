@@ -24,6 +24,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from hoshimi.core.startup import StartupProgress
+
 logger = logging.getLogger(__name__)
 
 DB_FILE_NAME = "hoshimi.db"
@@ -330,8 +332,12 @@ class Database:
     a caller that forgot to commit.
     """
 
-    def __init__(self, path: Path | str = MEMORY) -> None:
+    def __init__(self, path: Path | str = MEMORY, *, progress: StartupProgress | None = None) -> None:
         self.path: Path | str = Path(path) if str(path) != MEMORY else MEMORY
+        # Where the opening steps report to: a rebuild of a large file and the
+        # migrations that follow are the longest thing a start does, and the
+        # console and the page both watch them.
+        self._progress = progress
         if isinstance(self.path, Path):
             self.path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(str(self.path), check_same_thread=False, isolation_level=None)
@@ -348,15 +354,36 @@ class Database:
             # upgrading, and it never has to happen again.
             self.created = self.schema_version == 0
             if not self.memory:
+                self._begin("opening the history store")
                 self._conn.execute("PRAGMA auto_vacuum = FULL")
                 # 1 = FULL: freed pages are moved to the free list and the file is truncated.
                 if not self.created and int(self._conn.execute("PRAGMA auto_vacuum").fetchone()[0]) != 1:
+                    # The one long step of an upgrade: a copy of a large file,
+                    # rewritten whole. The page is told before it starts.
+                    self._say("rebuilding the file — this can take a while on a large one")
                     self._conn.execute("VACUUM")
             self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.execute("PRAGMA synchronous=NORMAL")
             # The command line may read the same file while a server writes it.
             self._conn.execute("PRAGMA busy_timeout=5000")
             self.migrate()
+            self._finish("ready")
+
+    TASK = "database"
+    TASK_LABEL = "Preparing the history store"
+
+    def _begin(self, detail: str) -> None:
+        if self._progress is None:
+            return
+        self._progress.begin(self.TASK, total=float(len(MIGRATIONS)), detail=detail)
+
+    def _say(self, detail: str) -> None:
+        if self._progress is not None:
+            self._progress.step(self.TASK, self._migrated, detail=detail)
+
+    def _finish(self, detail: str) -> None:
+        if self._progress is not None:
+            self._progress.finish(self.TASK, detail=detail)
 
     @property
     def memory(self) -> bool:
@@ -378,10 +405,18 @@ class Database:
                 logger.warning(
                     "%s was last used by a newer Hoshimi (database schema %d, this one knows %d); what it recorded may not show correctly", self.path, current, len(MIGRATIONS)
                 )
+            # A migration of a large history is not instant: each statement may
+            # rewrite a table, so the count is reported as it goes rather than
+            # after the whole set — which is what made the start look hung.
+            self._migrated = float(min(current, len(MIGRATIONS)))
+            if current < len(MIGRATIONS) and self._progress is not None:
+                self._progress.begin(self.TASK, total=float(len(MIGRATIONS)), detail=f"applying {len(MIGRATIONS) - current} schema update(s)")
             for number, script in enumerate(MIGRATIONS, start=1):
                 if number <= current:
                     continue
                 self._conn.executescript(f"BEGIN;\n{script}\nPRAGMA user_version = {number};\nCOMMIT;")
+                self._migrated = float(number)
+                self._say(f"schema {number} of {len(MIGRATIONS)}")
 
     @contextmanager
     def transaction(self, immediate: bool = False) -> Generator[sqlite3.Connection, None, None]:

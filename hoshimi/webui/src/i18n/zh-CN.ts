@@ -413,6 +413,8 @@ export default {
     seconds: '{n} 秒',
     minutes: '{n} 分钟',
     hours: '{n} 小时',
+    progress: '已完成 {pct}%',
+    working: '正在处理…',
     sources: {
       toast: '操作提示',
       catalog: '模型目录',
