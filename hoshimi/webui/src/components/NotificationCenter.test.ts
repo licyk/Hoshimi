@@ -11,7 +11,9 @@ vi.mock('@/ui', async () => {
   const slot = { template: '<div><slot /><slot name="header-actions" /></div>' };
   return {
     AppIcon: slot,
-    AppButton: { template: '<button class="btn"><slot /></button>' },
+    // The real one animates its height; what these tests need is that it shows its
+    // content while open and nothing while closed.
+    Collapse: { props: ['show'], template: '<div v-if="show" class="collapse"><slot /></div>' },
     EmptyState: { props: ['title'], template: '<p class="empty">{{ title }}</p>' },
     IconButton: { props: ['icon', 'label', 'badge'], emits: ['click'], template: '<button class="icon-btn" :data-badge="badge" :aria-label="label" @click="$emit(\'click\')"><slot /></button>' },
     Meter: { props: ['value', 'indeterminate'], template: '<div class="meter-stub" :data-indeterminate="indeterminate" />' },
@@ -80,23 +82,74 @@ describe('the notification centre', () => {
     expect(w.find('.empty').exists()).toBe(true);
   });
 
-  it('opens a notice into its whole message, which a row could never hold', async () => {
+  it('opens a notice in place to its whole message, which a row could never hold', async () => {
     const long = ['Error: upstream refused the request', '', 'Detail:', '  provider: minimax', '  status: 1004 cookie is missing'].join('\n');
     notifications.push('upstream refused the request', { tone: 'error', source: 'catalog', detail: long, where: '502 bad_gateway' });
     const w = mount(NotificationCenter);
     await trigger(w).trigger('click');
     await flushPromises();
-    // The row says the sentence and says there is more.
+    // Closed: the summary only, and the row says there is more.
     expect(w.find('.notice').classes()).toContain('openable');
+    expect(w.find('.notice-main').attributes('aria-expanded')).toBe('false');
+    expect(w.find('.collapse').exists()).toBe(false);
     await w.find('.notice-main').trigger('click');
     await flushPromises();
-    // The whole message, untruncated, and where it came from.
-    expect(w.find('.reader-detail').text()).toBe(long);
-    expect(w.find('.reader-where').text()).toBe('502 bad_gateway');
-    // And the way back.
-    await w.find('.reader-head .icon-btn').trigger('click');
+    // Opened under the summary, in the same list: the whole message, untruncated,
+    // and where it came from.
+    expect(w.find('.notice').classes()).toContain('open');
+    expect(w.find('.notice-main').attributes('aria-expanded')).toBe('true');
+    expect(w.find('.notice-main').attributes('aria-controls')).toBe(`notice-${notifications.items.value[0].id}`);
+    expect(w.find('.collapse').exists()).toBe(true);
+    expect(w.find('.more-text').text()).toBe('upstream refused the request');
+    expect(w.find('.more-detail').text()).toBe(long);
+    expect(w.find('.more-where').text()).toBe('502 bad_gateway');
+    expect(w.findAll('.notice')).toHaveLength(1);
+    // And the way back: the same press closes it, in place.
+    await w.find('.notice-main').trigger('click');
     await flushPromises();
-    expect(w.find('.notice').exists()).toBe(true);
+    expect(w.find('.notice').classes()).not.toContain('open');
+    expect(w.find('.collapse').exists()).toBe(false);
+  });
+
+  it('opens a notice whose sentence did not fit its line, which carries nothing else', async () => {
+    // happy-dom lays nothing out, so the summary's own overflow is set the way
+    // a browser would measure it: wider inside than it shows.
+    notifications.push('a sentence that goes on past the end of its line and keeps going', { tone: 'info' });
+    const w = mount(NotificationCenter);
+    await trigger(w).trigger('click');
+    await flushPromises();
+    expect(w.find('.notice').classes()).not.toContain('openable');
+    // The sheet is laid out again at another width (a window resized, a phone
+    // turned): the rows are measured again, and this one now says it has more.
+    // Only this element's own boxes, so nothing else in the run is measured differently.
+    Object.defineProperties(w.find('.text').element, {
+      scrollWidth: { configurable: true, get: () => 600 },
+      clientWidth: { configurable: true, get: () => 200 },
+    });
+    await trigger(w).trigger('click');
+    await flushPromises();
+    await trigger(w).trigger('click');
+    await vi.waitFor(() => expect(w.find('.notice').classes()).toContain('openable'));
+    await w.find('.notice-main').trigger('click');
+    await flushPromises();
+    expect(w.find('.more-text').text()).toBe('a sentence that goes on past the end of its line and keeps going');
+  });
+
+  it('keeps the whole message as it was written, with its context, so nothing is cut', async () => {
+    notifications.push('failed', { tone: 'error', detail: 'x'.repeat(400), context: { provider: 'minimax', status: 1004 }, where: 'https://example.test/' + 'a'.repeat(80) });
+    const w = mount(NotificationCenter);
+    await trigger(w).trigger('click');
+    await flushPromises();
+    await w.find('.notice-main').trigger('click');
+    await flushPromises();
+    // The message in full, its line breaks kept, and every field it named; in
+    // the document as text, so the stylesheet wraps it where the column is too narrow.
+    expect(w.find('.more-detail').text()).toBe('x'.repeat(400));
+    expect(w.findAll('.more-context dt').map((n) => n.text())).toEqual(['provider', 'status']);
+    expect(w.findAll('.more-context dd').map((n) => n.text())).toEqual(['minimax', '1004']);
+    expect(w.find('.more-where').text()).toBe('https://example.test/' + 'a'.repeat(80));
+    // And no scroller of its own: the sheet's lane scrolls it.
+    expect(w.find('.more .app-scroll').exists()).toBe(false);
   });
 
   it('shows a level for a start that is still preparing something', async () => {

@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useStartup } from '@/api/queries/app';
 import { useI18n } from '@/i18n';
-import { AppButton, AppIcon, EmptyState, IconButton, Meter, SideSheet, TRANSITIONS, icons, useNotifications, type Notice } from '@/ui';
+import { AppIcon, Collapse, EmptyState, IconButton, Meter, SideSheet, TRANSITIONS, icons, useNotifications, type Notice } from '@/ui';
 
 /**
  * Everything the gateway has said, from anywhere in the interface.
@@ -10,15 +10,16 @@ import { AppButton, AppIcon, EmptyState, IconButton, Meter, SideSheet, TRANSITIO
  * It is a side sheet, like the live activity one: it slides in over the page,
  * the page stays where it was, and the list scrolls — a bar across the top
  * took space from the page it was warning about, and a popover could not hold
- * a long message. Each row opens into the whole thing, because a stack trace
- * or a server's structured detail is the part that says what went wrong, and
- * it is exactly the part that never fit in a line.
+ * a long message. A row is a summary; it opens in place, the way a
+ * notification on a phone does, to the whole sentence and whatever else it
+ * carried (a stack trace, a server's structured detail), because that is the
+ * part that says what went wrong and the part that never fit in a line.
  */
 const { t } = useI18n();
 const { items, unseen, dismiss, clear, markSeen } = useNotifications();
 const open = ref(false);
-/** The notice being read in full; the list gives way to it. */
-const reading = ref<Notice | null>(null);
+/** The notices opened in place, by id. */
+const expanded = ref(new Set<number>());
 
 // A start that is preparing a large history store shows its own level, at the
 // top: it is the reason the page may be missing recorded history.
@@ -29,13 +30,61 @@ const fractionOf = (task: { fraction?: number | null }) => (typeof task.fraction
 watch(open, (value) => {
   // Opening is what "seen" means: the mark on the button is a prompt, not an inbox.
   if (value) markSeen();
-  else reading.value = null;
+  // The sheet is laid out at its own width once it is in the document: the
+  // rows are measured for it a frame later, after they have been laid out.
+  scheduleMeasure();
 });
 
 const toneOf = (notice: Notice) => (notice.tone === 'error' ? 'error' : notice.tone === 'warning' ? 'warning' : 'info');
 const iconOf = (notice: Notice) => (notice.tone === 'error' ? icons.AlertTriangle : notice.tone === 'warning' ? icons.AlertCircle : icons.Info);
-/** A row that can be opened says so: there is more than one line to read. */
-const canOpen = (notice: Notice) => Boolean(notice.detail || notice.context || notice.where);
+/** A row that carries more than its sentence: the whole message, its context, where it happened. */
+const carriesMore = (notice: Notice) => Boolean(notice.detail || notice.context || notice.where);
+
+/**
+ * Whether each row's summary was clipped by its ellipsis, so a sentence longer
+ * than its line can still be opened and read whole. Measured after render and
+ * whenever the rows change size (the sheet opened at another width, a long
+ * word wrapped), by the text's own overflow rather than by a guess at length.
+ */
+const summaryEls = new Map<number, HTMLElement>();
+const clipped = ref(new Set<number>());
+let frame = 0;
+function measure() {
+  frame = 0;
+  const next = new Set<number>();
+  for (const [id, el] of summaryEls) if (el.scrollWidth > el.clientWidth + 1) next.add(id);
+  clipped.value = next;
+}
+function scheduleMeasure() {
+  if (!frame) frame = requestAnimationFrame(measure);
+}
+function summaryRef(el: unknown, notice: Notice) {
+  if (el instanceof HTMLElement) summaryEls.set(notice.id, el);
+  else summaryEls.delete(notice.id);
+}
+/** Rows come and go, and the sheet's width changes with the window: remeasure. */
+const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(scheduleMeasure);
+const list = ref<HTMLElement | null>(null);
+watch(list, (el, before) => {
+  if (before) resize?.unobserve(before);
+  if (el) resize?.observe(el);
+  scheduleMeasure();
+}, { flush: 'post' });
+watch(items, scheduleMeasure, { flush: 'post' });
+onBeforeUnmount(() => {
+  cancelAnimationFrame(frame);
+  resize?.disconnect();
+});
+
+const isExpanded = (notice: Notice) => expanded.value.has(notice.id);
+const canOpen = (notice: Notice) => carriesMore(notice) || clipped.value.has(notice.id);
+function toggle(notice: Notice) {
+  if (!canOpen(notice)) return;
+  const next = new Set(expanded.value);
+  if (next.has(notice.id)) next.delete(notice.id);
+  else next.add(notice.id);
+  expanded.value = next;
+}
 /** "3 分钟前": the same wording the rest of the app uses for a past moment. */
 function ago(at: number): string {
   const seconds = Math.max(0, Math.round((Date.now() - at) / 1000));
@@ -44,12 +93,12 @@ function ago(at: number): string {
   return t('notifications.hours', { n: Math.round(seconds / 3600) });
 }
 const summary = computed(() => (items.value.length ? t('notifications.count', { n: items.value.length }) : t('notifications.empty')));
-const contextRows = computed(() => Object.entries(reading.value?.context ?? {}));
+const contextRows = (notice: Notice) => Object.entries(notice.context ?? {});
 
 function act(notice: Notice) {
   notice.action?.();
   dismiss(notice.id);
-  reading.value = null;
+  expanded.value.delete(notice.id);
 }
 </script>
 
@@ -58,7 +107,7 @@ function act(notice: Notice) {
     <IconButton :icon="icons.Bell" :label="summary" :badge="unseen || null" :aria-expanded="open" @click="open = !open" />
     <SideSheet v-model:open="open" :title="t('notifications.title')" :close-label="t('common.close')">
       <template #header-actions>
-        <button v-if="items.length && !reading" type="button" class="clear type-label-large state-layer" @click="clear">{{ t('notifications.clear') }}</button>
+        <button v-if="items.length" type="button" class="clear type-label-large state-layer" @click="clear">{{ t('notifications.clear') }}</button>
       </template>
 
       <div v-if="preparing.length" class="preparing" role="status">
@@ -75,58 +124,55 @@ function act(notice: Notice) {
         </div>
       </div>
 
-      <!-- The list, or the one notice being read. The same slide carries the
-           change, so opening a notice moves into it rather than swapping. -->
-      <Transition :name="TRANSITIONS.sharedAxisX" mode="out-in">
-        <article v-if="reading" :key="reading.id" class="reader">
-          <header class="reader-head">
-            <IconButton :icon="icons.ArrowLeft" :label="t('common.back')" @click="reading = null" />
-            <div class="reader-titles">
-              <h3 class="type-title-small">{{ t(`notifications.tones.${reading.tone}`) }}</h3>
-              <span class="type-label-small muted">{{ t(`notifications.sources.${reading.source || 'toast'}`, { source: reading.source }) }} · {{ ago(reading.at) }}</span>
-            </div>
-            <IconButton :icon="icons.Trash2" :label="t('notifications.dismiss')" @click="dismiss(reading.id); reading = null" />
-          </header>
-          <p class="type-body-large reader-text">{{ reading.text }}</p>
-          <p v-if="reading.where" class="type-label-medium mono reader-where">{{ reading.where }}</p>
-          <!-- The whole message, pre-wrapped and scrollable: this is the point
-               of the view, and the part that never fit in a row. -->
-          <pre v-if="reading.detail" class="reader-detail app-scroll">{{ reading.detail }}</pre>
-          <dl v-if="contextRows.length" class="reader-context">
-            <template v-for="[key, value] in contextRows" :key="key">
-              <dt class="type-label-medium muted">{{ key }}</dt>
-              <dd class="type-body-small">{{ value }}</dd>
-            </template>
-          </dl>
-          <AppButton v-if="reading.actionLabel && reading.action" variant="filled" class="reader-act" @click="act(reading)">{{ reading.actionLabel }}</AppButton>
-        </article>
-
-        <div v-else class="list-wrap">
-          <EmptyState v-if="!items.length && !preparing.length" :icon="icons.BellOff" :title="t('notifications.empty')" :text="t('notifications.emptyHint')" />
-          <TransitionGroup v-else :name="TRANSITIONS.list" tag="ul" class="items">
-            <li v-for="notice in items" :key="notice.id" class="notice" :class="[toneOf(notice), { openable: canOpen(notice) }]">
+      <EmptyState v-if="!items.length && !preparing.length" :icon="icons.BellOff" :title="t('notifications.empty')" :text="t('notifications.emptyHint')" />
+      <!-- The list has an element of its own around it: a ref on the TransitionGroup itself would
+           be its component, not a row's box to observe. -->
+      <div v-else ref="list" class="list-wrap">
+        <TransitionGroup :name="TRANSITIONS.list" tag="ul" class="items">
+          <li v-for="notice in items" :key="notice.id" class="notice" :class="[toneOf(notice), { openable: canOpen(notice), open: isExpanded(notice) }]">
+            <div class="head">
               <component
                 :is="canOpen(notice) ? 'button' : 'div'"
                 :type="canOpen(notice) ? 'button' : undefined"
                 class="notice-main"
-                @click="canOpen(notice) && (reading = notice)"
+                :aria-expanded="canOpen(notice) ? isExpanded(notice) : undefined"
+                :aria-controls="canOpen(notice) ? `notice-${notice.id}` : undefined"
+                @click="toggle(notice)"
               >
                 <AppIcon :icon="iconOf(notice)" :size="18" class="dot" />
                 <div class="body">
-                  <p class="type-body-medium text">{{ notice.text }}</p>
+                  <p :ref="(el) => summaryRef(el, notice)" class="type-body-medium text">{{ notice.text }}</p>
                   <p class="type-label-small muted meta">
+                    <span>{{ t(`notifications.tones.${notice.tone}`) }}</span>
                     <span>{{ t(`notifications.sources.${notice.source || 'toast'}`, { source: notice.source }) }}</span>
                     <span>{{ ago(notice.at) }}</span>
                   </p>
                 </div>
-                <AppIcon v-if="canOpen(notice)" :icon="icons.ChevronRight" :size="18" class="chevron" />
+                <AppIcon v-if="canOpen(notice)" :icon="icons.ChevronDown" :size="18" class="chevron" />
               </component>
               <button v-if="notice.actionLabel && notice.action" type="button" class="act type-label-large state-layer" @click="act(notice)">{{ notice.actionLabel }}</button>
               <IconButton :icon="icons.X" :label="t('notifications.dismiss')" class="close" @click="dismiss(notice.id)" />
-            </li>
-          </TransitionGroup>
-        </div>
-      </Transition>
+            </div>
+            <!-- Opened in place: the whole sentence, where it came from, the whole
+                 message kept as it was written (its line breaks, and wrapped where
+                 the column is too narrow for a line), and any structured context.
+                 The content fades in as the box opens, and out before it closes. -->
+            <Collapse :show="isExpanded(notice)">
+              <div :id="`notice-${notice.id}`" class="more">
+                <p class="type-body-large more-text">{{ notice.text }}</p>
+                <p v-if="notice.where" class="type-label-medium muted more-where">{{ notice.where }}</p>
+                <pre v-if="notice.detail" class="more-detail">{{ notice.detail }}</pre>
+                <dl v-if="contextRows(notice).length" class="more-context">
+                  <template v-for="[key, value] in contextRows(notice)" :key="key">
+                    <dt class="type-label-medium muted">{{ key }}</dt>
+                    <dd class="type-body-small">{{ value }}</dd>
+                  </template>
+                </dl>
+              </div>
+            </Collapse>
+          </li>
+        </TransitionGroup>
+      </div>
     </SideSheet>
   </div>
 </template>
@@ -143,40 +189,45 @@ function act(notice: Notice) {
 .prep-detail { min-width: 0; overflow-wrap: anywhere; }
 
 .list-wrap { min-width: 0; }
-.items { display: flex; flex-direction: column; gap: var(--app-space-1); margin: 0; padding: 0; list-style: none; }
-.notice { display: flex; align-items: center; gap: var(--app-space-1); padding: 0 var(--app-space-1) 0 0; border-radius: var(--md-sys-shape-corner-small); }
+.items { position: relative; display: flex; flex-direction: column; gap: var(--app-space-1); margin: 0; padding: 0; list-style: none; }
+/* A notice is a column: its summary line, then (opened) the whole thing. */
+.notice { display: flex; flex-direction: column; min-width: 0; padding: 0 var(--app-space-1); border-radius: var(--md-sys-shape-corner-small); }
 .notice.error { background: var(--md-sys-color-error-container); color: var(--md-sys-color-on-error-container); }
 .notice.warning { background: var(--md-sys-color-tertiary-container); color: var(--md-sys-color-on-tertiary-container); }
 .notice.info { background: var(--md-sys-color-surface-container-highest); color: var(--md-sys-color-on-surface); }
-.notice-main { display: flex; align-items: flex-start; gap: var(--app-space-2); flex: 1; min-width: 0; padding: var(--app-space-2) 0 var(--app-space-2) var(--app-space-3); border: 0; background: transparent; color: inherit; text-align: start; font: inherit; }
+/* The summary line, with the notice's own action and its close beside it; what it opens to sits under the whole line. */
+.head { display: flex; align-items: center; gap: var(--app-space-1); min-width: 0; }
+.notice-main { display: flex; align-items: flex-start; gap: var(--app-space-2); flex: 1; min-width: 0; padding: var(--app-space-2) 0 var(--app-space-2) var(--app-space-2); border: 0; border-radius: inherit; background: transparent; color: inherit; text-align: start; font: inherit; }
 .notice.openable .notice-main { cursor: pointer; }
-.notice.openable:hover { filter: brightness(1.04); }
 .dot { flex: none; margin-top: 2px; }
 .body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-/* A row is a summary; the whole message is one tap away. */
+/* The summary is one line with an ellipsis; the whole sentence is one tap away, opened in place. */
 .text { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.meta { display: flex; gap: var(--app-space-2); margin: 0; }
-.chevron { flex: none; align-self: center; opacity: 0.7; }
-.act { flex: none; align-self: center; border: 0; background: transparent; color: inherit; padding: 0 var(--app-space-2); height: 32px; border-radius: var(--md-sys-shape-corner-full); cursor: pointer; font: inherit; }
-.close { --md-icon-button-icon-color: currentColor; color: inherit; }
+.meta { display: flex; flex-wrap: wrap; gap: var(--app-space-2); margin: 0; }
+.chevron { flex: none; align-self: center; opacity: 0.7; transition: transform var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard); }
+.open .chevron { transform: rotate(180deg); }
+.act { flex: none; border: 0; background: transparent; color: inherit; padding: 0 var(--app-space-2); height: 32px; border-radius: var(--md-sys-shape-corner-full); cursor: pointer; font: inherit; }
+.close { flex: none; --md-icon-button-icon-color: currentColor; color: inherit; }
 .muted { color: var(--md-sys-color-on-surface-variant); }
 .notice.error .muted, .notice.warning .muted { color: inherit; opacity: 0.75; }
 
-/* One notice in full. */
-.reader { display: flex; flex-direction: column; gap: var(--app-space-3); min-width: 0; }
-.reader-head { display: flex; align-items: center; gap: var(--app-space-2); }
-.reader-titles { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.reader-text { margin: 0; overflow-wrap: anywhere; }
-.reader-where { margin: 0; color: var(--md-sys-color-on-surface-variant); }
-.reader-detail {
-  /* Long enough to read a stack in place; the page's own scroll lane, so its
-     scrollbar sits where every other one does. */
-  margin: 0; padding: var(--app-space-3); max-height: 50vh;
-  border-radius: var(--md-sys-shape-corner-small); background: var(--md-sys-color-surface-container-highest);
+/* The whole notice, opened under its summary. Everything wraps where the column is too narrow
+   for it, a long word included, rather than being cut or given a scrollbar of its own. */
+.more { display: flex; flex-direction: column; gap: var(--app-space-2); min-width: 0; padding: 0 var(--app-space-3) var(--app-space-3) var(--app-space-6); }
+.more-text, .more-where { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.more-where { color: var(--md-sys-color-on-surface-variant); font-family: var(--md-ref-typeface-mono, ui-monospace, monospace); font-size: var(--md-sys-typescale-body-small-size); line-height: 1.5; }
+.more-detail {
+  margin: 0; padding: var(--app-space-3); border-radius: var(--md-sys-shape-corner-small); background: var(--md-sys-color-surface-container-highest);
+  color: var(--md-sys-color-on-surface);
   font-family: var(--md-ref-typeface-mono, ui-monospace, monospace); font-size: var(--md-sys-typescale-body-small-size); line-height: 1.5;
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
-.reader-context { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--app-space-1) var(--app-space-3); margin: 0; }
-.reader-context dd { margin: 0; overflow-wrap: anywhere; }
-.reader-act { align-self: flex-start; }
+/* A key takes the width of its words and no more, so a long one wraps rather than squeezing its
+   value into a column one character wide. */
+.more-context { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: var(--app-space-1) var(--app-space-3); margin: 0; }
+.more-context dt { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.more-context dd { margin: 0; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: reduce) {
+  .chevron { transition: none; }
+}
 </style>
