@@ -9,8 +9,9 @@ import EditAccountDialog from '@/components/EditAccountDialog.vue';
 import CatalogFailure from '@/components/CatalogFailure.vue';
 import LoginDialog from '@/components/LoginDialog.vue';
 import NetworkSettings from '@/components/NetworkSettings.vue';
-import { compact, percent, ratio, relative, when, whole } from '@/format';
+import { compact, percent, ratio, relative, when } from '@/format';
 import { useI18n } from '@/i18n';
+import { balanceLines } from '@/quota';
 import { captureLayout, liftLeaving, playFlip, settle } from '@/ui/flip';
 import {
   AppButton,
@@ -82,22 +83,9 @@ const accounts = computed(() =>
     const balance = balanceOf(a.id);
     const parts: string[] = [];
     if (a.expires_at) parts.push(t(a.expires_at <= now() ? 'channels.expiredAgo' : 'channels.expiresIn', { when: relative(a.expires_at - now(), locale.value) }));
-    if (balance?.available !== null && balance?.available !== undefined) {
-      parts.push(t('channels.balance', { n: whole(balance.available), unit: t(`channels.units.${balance.unit}`) }));
-      // A subscription station reports several windows at once (five hours, a
-      // week, a month); the one that runs out first is the number above, and
-      // the rest are named here so an operator can see what is behind it.
-      for (const window of balance.windows ?? []) {
-        if (window.remaining === null || window.remaining === undefined) continue;
-        parts.push(t('channels.quotaWindow', { name: window.name, n: whole(window.remaining), total: window.total === null || window.total === undefined ? '' : ` / ${whole(window.total)}`, unit: t(`channels.units.${window.unit}`) }));
-      }
-      if (balance.plan) parts.push(t('channels.plan', { plan: balance.plan }));
-      if (balance.source && balance.source !== 'native') parts.push(t('channels.quotaSource', { source: t(`channels.quotaSources.${balance.source}`) }));
-    }
-    else if (balance?.message) parts.push(balance.message);
-    // A station with no balance endpoint, or a gateway that has not read one yet, still owes the
-    // operator an answer: an empty space reads as "no credits", which is a different claim.
-    else parts.push(t('channels.balanceUnknown'));
+    // What the station says this account still has — a number, windows as counts
+    // or as percentages used, a plan, a refusal — is put into words in one place.
+    parts.push(...balanceLines(balance, t, when));
     if (a.cooled_reason) parts.push(t('channels.cooledFor', { reason: t(`channels.cooled.${a.cooled_reason}`), when: relative(a.cooled_seconds * 1000, locale.value) }));
     // A hold that named one model is not a paused account: the lane still
     // serves every other id, so it is said in those words instead.

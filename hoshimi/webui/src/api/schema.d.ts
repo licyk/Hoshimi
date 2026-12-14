@@ -3230,6 +3230,8 @@ export interface components {
         QuotaWindowRow: {
             /** Name */
             name: string;
+            /** Percent Used */
+            percent_used: number | null;
             /** Remaining */
             remaining: number | null;
             /**

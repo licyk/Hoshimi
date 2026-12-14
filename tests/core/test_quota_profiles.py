@@ -10,7 +10,7 @@ import pytest
 from hoshimi.core.providers.base import BalanceOutcome, QuotaWindow
 from hoshimi.core.quota_profiles import detect, origin_of, query_quota
 from hoshimi.core.quota_profiles.extract import guess_windows, iso_time, number, windows
-from hoshimi.core.quota_profiles.profiles import DEEPSEEK, KIMI, PROFILES
+from hoshimi.core.quota_profiles.profiles import DEEPSEEK, KIMI, PROFILES, ZHIPU
 from hoshimi.core.quota_profiles.safety import UnsafeEndpoint, check_endpoint, host_matches, same_origin
 
 
@@ -31,6 +31,13 @@ from hoshimi.core.quota_profiles.safety import UnsafeEndpoint, check_endpoint, h
         ("https://ark.cn-beijing.volces.com/api/plan/v3", "volcengine"),
         ("https://opencode.ai/inference/go/anthropic", "opencode_go"),
         ("https://api.commandcode.ai/provider/v1", "command_code"),
+        # Zhipu ships as two stations that share one quota path: the endpoint
+        # follows the configured host, so neither key crosses to the other.
+        ("https://open.bigmodel.cn/api/v1", "zhipu"),
+        ("https://open.bigmodel.cn/api/coding/paas/v4", "zhipu"),
+        ("https://open.bigmodel.cn/api/anthropic", "zhipu"),
+        ("https://api.z.ai/api/paas/v4", "zhipu"),
+        ("https://notbigmodel.cn/v1", None),
         # A station whose product is not the one the profile describes.
         ("https://api.kimi.com/v1", None),
         ("https://ark.cn-beijing.volces.com/api/v3", None),
@@ -286,3 +293,192 @@ def test_balance_outcome_keeps_its_old_fields_and_adds_the_new_ones() -> None:
     assert new.available == 5 and new.unit == "USD" and new.plan == "Pro" and new.source == "profile"
     assert new.windows[0].as_dict()["remaining"] is None
     assert new.as_dict()["windows"][0]["name"] == "5h"
+
+
+# -- Zhipu: the plan endpoint, as the station actually answers it ----------- #
+# Shapes below are the ones the reference implementation captured from
+# open.bigmodel.cn and api.z.ai: the plan endpoint reports *percentages* per
+# window (never absolute counts), classifies a window by ``unit`` (3 = five
+# hours, 6 = weekly), and answers a pay-as-you-go key with HTTP 200 and a
+# business error saying there is no plan.
+def _zhipu_plan_body(limits: list[dict[str, Any]], level: str = "pro") -> dict[str, Any]:
+    return {"code": 200, "msg": "操作成功", "success": True, "data": {"level": level, "limits": limits}}
+
+
+def test_zhipu_sends_the_key_without_a_bearer_prefix_and_follows_the_configured_station() -> None:
+    asked: list[tuple[str, str | None]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append((str(request.url), request.headers.get("authorization")))
+        return httpx.Response(200, json=_zhipu_plan_body([{"type": "TOKENS_LIMIT", "unit": 3, "number": 5, "percentage": 12.0, "nextResetTime": 1_796_000_000_000}]))
+
+    reading = query_quota(_client(handler), provider="p", account="a", base_url="https://open.bigmodel.cn/api/v1", key="zp-key")
+    assert reading is not None and reading.source == "profile"
+    assert asked == [("https://open.bigmodel.cn/api/monitor/usage/quota/limit", "zp-key")]
+    assert [w["name"] for w in reading.windows] == ["5h"] and reading.plan == "pro"
+
+    asked.clear()
+    reading = query_quota(_client(handler), provider="p", account="a", base_url="https://api.z.ai/api/paas/v4", key="zp-key")
+    assert reading is not None
+    assert asked == [("https://api.z.ai/api/monitor/usage/quota/limit", "zp-key")]
+
+
+def test_zhipu_windows_are_classified_by_unit_not_by_reset_order() -> None:
+    """Issue #3036 in the reference implementation: near the week's end the weekly
+    bucket resets *before* the five-hour one, so reset order would swap them."""
+    spec = ZHIPU.windows[0]
+    body = _zhipu_plan_body(
+        [
+            {"type": "TOKENS_LIMIT", "unit": 6, "number": 7, "percentage": 42.0, "nextResetTime": 1_000_003_600_000},
+            {"type": "TIME_LIMIT", "percentage": 7.0},
+            {"type": "TOKENS_LIMIT", "unit": 3, "number": 5, "percentage": 1.0, "nextResetTime": 1_000_018_000_000},
+        ]
+    )
+    found = windows(body, spec)
+    assert [(w["name"], w["percent_used"]) for w in found] == [("5h", 1.0), ("weekly", 42.0)]
+    assert found[0]["resets_at"] == iso_time(1_000_018_000_000) and found[1]["resets_at"] == iso_time(1_000_003_600_000)
+    # A percentage is all the station says: no absolute number is invented.
+    assert all(w["remaining"] is None and w["total"] is None and w["used"] is None for w in found)
+
+
+def test_zhipu_falls_back_to_reset_order_when_unit_is_missing_or_unknown() -> None:
+    spec = ZHIPU.windows[0]
+    # A five-hour bucket at 0% carries no reset time; the weekly one does.
+    body = _zhipu_plan_body([{"type": "TOKENS_LIMIT", "percentage": 25.0, "nextResetTime": 2_000_000_000_000}, {"type": "TOKENS_LIMIT", "percentage": 0.0}])
+    found = windows(body, spec)
+    assert [(w["name"], w["percent_used"], w["resets_at"]) for w in found] == [("5h", 0.0, ""), ("weekly", 25.0, iso_time(2_000_000_000_000))]
+
+    body = _zhipu_plan_body([{"type": "TOKENS_LIMIT", "unit": 9, "percentage": 53.0, "nextResetTime": 2_000_000_000_000}, {"type": "TOKENS_LIMIT", "unit": 9, "percentage": 44.0, "nextResetTime": 1_000_000_000_000}])
+    assert [(w["name"], w["percent_used"]) for w in windows(body, spec)] == [("5h", 44.0), ("weekly", 53.0)]
+
+
+def test_zhipu_old_plan_single_tier_case_insensitive_type_and_junk_percentage() -> None:
+    spec = ZHIPU.windows[0]
+    assert [(w["name"], w["percent_used"]) for w in windows(_zhipu_plan_body([{"type": "tokens_limit", "percentage": 2.0, "nextResetTime": 1_774_967_594_803}, {"type": "TIME_LIMIT", "percentage": 0.0}]), spec)] == [("5h", 2.0)]
+    found = windows(_zhipu_plan_body([{"type": "TOKENS_LIMIT", "percentage": "invalid", "nextResetTime": 1_000_000_000_000}, {"type": "Tokens_Limit", "percentage": None, "nextResetTime": 2_000_000_000_000}]), spec)
+    assert [(w["name"], w["percent_used"]) for w in found] == [("5h", 0.0), ("weekly", 0.0)]
+    assert windows(_zhipu_plan_body([{"type": "TIME_LIMIT", "percentage": 5.0}]), spec) == []
+    assert len(windows(_zhipu_plan_body([{"type": "TOKENS_LIMIT", "percentage": float(i), "nextResetTime": i * 1_000_000_000_000} for i in (1, 2, 3)]), spec)) == 2
+
+
+ZHIPU_NO_PLAN = {"code": 500, "msg": "当前用户不存在coding plan", "success": False}
+
+
+def test_a_pay_as_you_go_zhipu_key_falls_back_to_the_account_balance() -> None:
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(f"{request.url.host}{request.url.path}")
+        assert request.headers.get("authorization") == "zp-key"
+        if request.url.path == "/api/monitor/usage/quota/limit":
+            return httpx.Response(200, json=ZHIPU_NO_PLAN)
+        return httpx.Response(
+            200,
+            json={"code": 200, "msg": "操作成功", "success": True, "data": {"balance": 14.68002004, "availableBalance": 14.68002004, "frozenBalance": 0.0}},
+        )
+
+    reading = query_quota(_client(handler), provider="p", account="a", base_url="https://open.bigmodel.cn/api/v1", key="zp-key")
+    assert reading is not None and reading.source == "profile" and reading.plan == ""
+    assert asked == ["open.bigmodel.cn/api/monitor/usage/quota/limit", "open.bigmodel.cn/api/biz/account/query-customer-account-report"]
+    assert reading.available == 14 and reading.unit == "CNY"
+    assert [(w["name"], w["remaining"]) for w in reading.windows] == [("balance", 14.68002004)]
+    # The international station is billed in USD, on its own host.
+    reading = query_quota(_client(handler), provider="p", account="a", base_url="https://api.z.ai/api/paas/v4", key="zp-key")
+    assert asked[-1] == "api.z.ai/api/biz/account/query-customer-account-report" and reading is not None and reading.unit == "USD"
+
+
+def test_a_balance_without_available_balance_reads_the_plain_balance() -> None:
+    """``availableBalance`` is what is left after holds; an account without the field still has ``balance``."""
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("quota/limit"):
+            return httpx.Response(200, json=ZHIPU_NO_PLAN)
+        return httpx.Response(200, json={"success": True, "data": {"balance": "7.5", "frozenBalance": 1.0}})
+
+    reading = query_quota(_client(handler), provider="p", account="a", base_url="https://open.bigmodel.cn/api/v1", key="k")
+    assert reading is not None and reading.available == 7
+
+
+def test_a_balance_answer_that_carries_no_number_is_an_error_not_a_fallback_to_zero() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("quota/limit"):
+            return httpx.Response(200, json=ZHIPU_NO_PLAN)
+        return httpx.Response(200, json={"code": 500, "msg": "账户查询失败", "success": False})
+
+    reading = query_quota(_client(handler), provider="p", account="a", base_url="https://open.bigmodel.cn/api/v1", key="k")
+    assert reading is not None and reading.available is None and "账户查询失败" in reading.message
+
+
+@pytest.mark.parametrize(
+    "msg",
+    [
+        "The current user does not have a coding plan",
+        "Coding Plan not exist",
+        "no coding plan",
+    ],
+)
+def test_the_no_plan_answer_is_recognised_in_english_too(msg: str) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("quota/limit"):
+            return httpx.Response(200, json={"code": 500, "msg": msg, "success": False})
+        return httpx.Response(200, json={"data": {"availableBalance": 3}})
+
+    reading = query_quota(_client(handler), provider="p", account="a", base_url="https://api.z.ai/api/paas/v4", key="k")
+    assert reading is not None and reading.available == 3
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"code": 1001, "msg": "令牌已过期或验证不正确", "success": False},
+        {"code": 500, "msg": "coding plan 查询超时", "success": False},
+    ],
+)
+def test_any_other_plan_error_is_reported_and_does_not_fall_back(body: dict[str, Any]) -> None:
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.path)
+        return httpx.Response(200, json=body)
+
+    reading = query_quota(_client(handler), provider="p", account="a", base_url="https://open.bigmodel.cn/api/v1", key="k")
+    assert reading is not None and reading.windows == [] and reading.message
+    assert asked == ["/api/monitor/usage/quota/limit"]
+
+
+def test_a_rejected_zhipu_key_stops_before_the_balance_is_asked() -> None:
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.path)
+        return httpx.Response(401, json={"error": {"code": "1000", "message": "身份验证失败。"}})
+
+    reading = query_quota(_client(handler), provider="p", account="a", base_url="https://open.bigmodel.cn/api/v1", key="bad")
+    assert reading is not None and reading.is_valid is False
+    assert asked == ["/api/monitor/usage/quota/limit"]
+
+
+def test_a_balance_that_is_zero_is_a_balance_not_a_broken_key() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("quota/limit"):
+            return httpx.Response(200, json=ZHIPU_NO_PLAN)
+        return httpx.Response(200, json={"success": True, "data": {"balance": 0, "availableBalance": 0}})
+
+    reading = query_quota(_client(handler), provider="p", account="a", base_url="https://open.bigmodel.cn/api/v1", key="k")
+    assert reading is not None and reading.available == 0 and reading.is_valid is not False
+
+
+def test_a_percentage_only_window_is_carried_through_to_the_api_row() -> None:
+    """A plan station that reports percentages has no number for ``available``;
+    the windows still reach the page, with the percentage beside them."""
+    reading = query_quota(
+        _client(lambda r: httpx.Response(200, json=_zhipu_plan_body([{"type": "TOKENS_LIMIT", "unit": 3, "number": 5, "percentage": 12.0}]))),
+        provider="p",
+        account="a",
+        base_url="https://open.bigmodel.cn/api/v1",
+        key="k",
+    )
+    assert reading is not None and reading.available is None
+    window = QuotaWindow(**{**reading.windows[0], "unit": reading.windows[0]["unit"]})
+    assert window.percent_used == 12.0
+    assert window.as_dict()["percent_used"] == 12.0
+    assert QuotaWindow("5h", used=3, total=10).as_dict()["percent_used"] is None

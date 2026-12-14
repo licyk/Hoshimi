@@ -28,9 +28,16 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 Path = tuple[Any, ...]
-"""A path into a JSON document: object keys, and ``int`` for list indices."""
+"""A path into a JSON document: object keys, and ``int`` for list indices.
+
+Where a number may sit in one of several fields, a path may instead be a
+tuple *of paths*, tried in order (see :func:`hoshimi.core.quota_profiles.extract.at`).
+"""
 
 AuthKind = Literal["bearer", "header", "query", "none"]
+
+WindowKind = Literal["five_hour", "weekly"]
+"""The two windows a subscription sells at once, named for the order they run out in."""
 
 
 @dataclass(frozen=True)
@@ -53,6 +60,17 @@ class WindowSpec:
     """Read one window per item of the array at this path (a station's tier list)."""
     name_key: Path | None = None
     """Which field of a collection item names the window."""
+    type_key: Path | None = None
+    """Only collection items whose value here is one of :attr:`type_values` count (case-insensitive)."""
+    type_values: tuple[str, ...] = ()
+    unit_key: Path | None = None
+    """Which field of a collection item says which window it is (see :attr:`unit_kinds`)."""
+    unit_kinds: tuple[tuple[int, WindowKind], ...] = ()
+    """``unit`` values that name a window outright: ``(3, "five_hour")`` is Zhipu's five-hour bucket."""
+    percent_used: Path | None = None
+    """A window the station reports only as a percentage used, never as counts."""
+    window_count: int = 0
+    """When a collection holds several windows, keep at most this many (0 = as many as it has)."""
 
 
 @dataclass(frozen=True)
@@ -83,6 +101,12 @@ class QuotaProfile:
     """Which window ``available`` mirrors; the one an operator most needs to see."""
     notes: str = ""
     extra: dict[str, Any] = field(default_factory=dict)
+    fallback_profile: str = ""
+    """Another profile to ask when :attr:`no_plan_message` says this account has no plan here."""
+    no_plan_message: tuple[str, ...] = ()
+    """With "coding plan" in a failed answer's ``msg``, one of these words means *no plan*, not a fault."""
+    no_plan_subject: str = "codingplan"
+    """What the failed answer's ``msg`` must mention (whitespace and separators removed) for :attr:`no_plan_message` to apply."""
 
 
 # -- balance stations ------------------------------------------------------ #
@@ -165,12 +189,44 @@ KIMI = QuotaProfile(
 ZHIPU = QuotaProfile(
     id="zhipu",
     hosts=("bigmodel.cn", "api.z.ai"),
-    endpoint="https://open.bigmodel.cn/api/monitor/usage/quota/limit",
+    endpoint="{origin}/api/monitor/usage/quota/limit",
+    # The station takes the bare key; a ``Bearer`` prefix is not what it expects.
+    auth="header",
     windows=(
-        WindowSpec("5h", used=("data", "used"), total=("data", "limit"), remaining=("data", "remaining"), unit="token", resets_at=("data", "reset_time")),
+        WindowSpec(
+            "5h",
+            collection=("data", "limits"),
+            type_key=("type",),
+            type_values=("TOKENS_LIMIT", "CREDIT_LIMIT"),
+            unit_key=("unit",),
+            unit_kinds=((3, "five_hour"), (6, "weekly")),
+            percent_used=("percentage",),
+            resets_at=("nextResetTime",),
+            unit="token",
+            window_count=2,
+        ),
     ),
-    plan=("data", "planName"),
+    plan=("data", "level"),
     unit="token",
+    headers=(("Accept-Language", "en-US,en"),),
+    fallback_profile="zhipu_balance",
+    no_plan_message=("不存在", "没有", "未开通", "not exist", "not found", "not have", "doesn't have", "no coding plan", "not subscribed"),
+    notes="The Coding Plan's windows, as percentages used. A pay-as-you-go key has no plan; its balance is read instead (ZHIPU_BALANCE).",
+)
+
+# The pay-as-you-go side of the same two stations: one number, what is left to
+# spend. Undocumented, but open to an inference key on purpose — its neighbours
+# under /api/biz/ answer 403 "APIKey not allow access" — and it answers an
+# invalid key with 401, not 404, on the international station too. The
+# international station's currency was never observed; it is read as USD.
+ZHIPU_BALANCE = QuotaProfile(
+    id="zhipu_balance",
+    hosts=("bigmodel.cn", "api.z.ai"),
+    endpoint="{origin}/api/biz/account/query-customer-account-report",
+    auth="header",
+    windows=(WindowSpec("balance", remaining=(("data", "availableBalance"), ("data", "balance")), unit="CNY"),),
+    headers=(("Accept-Language", "en-US,en"),),
+    notes="Zhipu GLM's account balance: CNY on open.bigmodel.cn, USD on api.z.ai. Reached through ZHIPU when the key has no Coding Plan.",
 )
 
 MINIMAX = QuotaProfile(
@@ -259,6 +315,7 @@ PROFILES: tuple[QuotaProfile, ...] = (
     API88,
     KIMI,
     ZHIPU,
+    ZHIPU_BALANCE,
     MINIMAX,
     ZENMUX,
     OPENCODE_GO,

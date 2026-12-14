@@ -176,9 +176,12 @@ class QuotaWindow:
     ``total`` is the window's ceiling, ``used`` what has been spent against it
     and ``remaining`` what is left — a station that reports only two of the
     three leaves the third as ``None`` rather than guessing which it meant.
+    A station that reports none of the three but a percentage used (a plan
+    that is sold as "N% of your five-hour allowance") carries it in
+    ``percent_used`` and ``None`` in all three counts.
     """
 
-    __slots__ = ("name", "remaining", "resets_at", "total", "unit", "used")
+    __slots__ = ("name", "percent_used", "remaining", "resets_at", "total", "unit", "used")
 
     def __init__(
         self,
@@ -189,6 +192,7 @@ class QuotaWindow:
         remaining: float | None = None,
         unit: str = "",
         resets_at: str = "",
+        percent_used: float | None = None,
     ):
         self.name = name
         self.used = used
@@ -196,6 +200,7 @@ class QuotaWindow:
         self.remaining = remaining
         self.unit = unit
         self.resets_at = resets_at
+        self.percent_used = percent_used
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -205,6 +210,7 @@ class QuotaWindow:
             "remaining": self.remaining,
             "unit": self.unit,
             "resets_at": self.resets_at,
+            "percent_used": self.percent_used,
         }
 
 

@@ -29,6 +29,8 @@ class QuotaWindowRow(Record):
     remaining: float | None = None
     unit: str = ""
     resets_at: str = ""
+    percent_used: float | None = None
+    """What the station reports when it sells a window as a percentage used, never as counts (Zhipu's Coding Plan)."""
 
 
 class BalanceRow(Record):

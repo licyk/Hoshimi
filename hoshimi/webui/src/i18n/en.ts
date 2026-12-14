@@ -285,6 +285,8 @@ export default {
       USD: 'USD',
     },
     quotaWindow: '{name}: {n}{total} {unit}',
+    quotaWindowPercent: '{name}: {pct}% used',
+    quotaWindowPercentReset: '{name}: {pct}% used, resets at {when}',
     plan: 'Plan {plan}',
     quotaSources: {
       profile: "the station's known endpoint",

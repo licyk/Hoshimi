@@ -33,6 +33,7 @@ from hoshimi.core.quota_profiles.safety import (
     MAX_RESPONSE_BYTES,
     UnsafeEndpoint,
     check_endpoint,
+    host_matches,
     same_origin,
 )
 
@@ -108,6 +109,33 @@ def _from_body(body: Any, profile: QuotaProfile) -> tuple[list[dict[str, Any]], 
     return found, plan, valid
 
 
+def _no_plan(body: Any, profile: QuotaProfile) -> bool:
+    """Did the station say, in its own words, that this account has no plan here?
+
+    A pay-as-you-go key asked for a subscription gets HTTP 200 and a *business*
+    error — Zhipu's is ``{"code":500,"msg":"当前用户不存在coding plan","success":false}``.
+    That one answer means "ask the balance instead"; every other business error
+    (an expired token, a timeout) is a fault to report, and reading a balance in
+    its place would show a number beside a broken key.
+    """
+    if not profile.fallback_profile or not isinstance(body, dict):
+        return False
+    if body.get("success") is not False:
+        return False
+    message = str(body.get("msg") or "").lower()
+    compact = "".join(char for char in message if not char.isspace() and char not in "_-")
+    return profile.no_plan_subject in compact and any(word in message for word in profile.no_plan_message)
+
+
+def _business_error(body: Any) -> str:
+    """A station's own ``success: false`` with a message, for the row's ``message``."""
+    if isinstance(body, dict) and body.get("success") is False:
+        message = str(body.get("msg") or body.get("message") or "").strip()
+        if message:
+            return f"API error: {message}"
+    return ""
+
+
 def _request(client: httpx.Client, url: str, headers: dict[str, str], timeout: float, profile: QuotaProfile | None) -> httpx.Response:
     method = profile.method if profile is not None else "GET"
     params = dict(profile.query) if profile is not None else None
@@ -141,9 +169,27 @@ def query_with_profile(
     if response.status_code >= 400:
         return QuotaReading(provider=profile.id, account="", message=f"HTTP {response.status_code}", source="profile", endpoint=url)
     body = _read_json(response)
+    if _no_plan(body, profile):
+        # No plan on this key: the account is pay-as-you-go, and what it has is
+        # a balance. Asking the balance profile is the same station, the same
+        # key and the same origin rule, so it is as safe as the question that
+        # led here; a rejected key never gets this far (it was 401 above).
+        fallback = next((p for p in PROFILES if p.id == profile.fallback_profile), None)
+        if fallback is not None:
+            reading = query_with_profile(client, fallback, base_url, key, timeout=timeout, allow_http=allow_http)
+            if reading is not None:
+                reading.provider, reading.source, reading.plan = profile.id, "profile", ""
+                # The international station bills in USD; the profile is written
+                # for the one whose statements were actually read (CNY).
+                if host_matches(base_url, ("api.z.ai",)):
+                    for window in reading.windows:
+                        window["unit"] = "USD"
+            return reading
+        return None
     found, plan, valid = _from_body(body, profile)
     if not found:
-        return None
+        error = _business_error(body)
+        return QuotaReading(provider=profile.id, account="", message=error, source="profile", endpoint=url) if error else None
     return QuotaReading(provider=profile.id, account="", windows=found, plan=plan, is_valid=valid, source="profile", endpoint=url)
 
 

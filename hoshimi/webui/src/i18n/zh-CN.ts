@@ -287,6 +287,8 @@ export default {
       USD: '美元',
     },
     quotaWindow: '{name}：{n}{total} {unit}',
+    quotaWindowPercent: '{name}：已用 {pct}%',
+    quotaWindowPercentReset: '{name}：已用 {pct}%，{when} 重置',
     plan: '套餐 {plan}',
     quotaSources: {
       profile: '已知渠道接口',

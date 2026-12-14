@@ -287,6 +287,8 @@ export default {
       USD: 'ドル',
     },
     quotaWindow: '{name}: {n}{total} {unit}',
+    quotaWindowPercent: '{name}: {pct}% 使用済み',
+    quotaWindowPercentReset: '{name}: {pct}% 使用済み、{when}にリセット',
     plan: 'プラン {plan}',
     quotaSources: {
       profile: '既知のエンドポイント',
