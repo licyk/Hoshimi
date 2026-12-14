@@ -15,7 +15,7 @@ from hoshimi.core.web.engines import ALL, Engine, facts
 DEFAULT_CACHE_MINUTES = 5
 
 # The pool when Settings names none: the metasearch instances first, then the direct APIs, then the scrape.
-DEFAULT_POOL: tuple[Engine, ...] = (Engine.SEARXNG, Engine.DEGOOG, Engine.JINA, Engine.ANYSEARCH, Engine.TAVILY, Engine.DUCKDUCKGO)
+DEFAULT_POOL: tuple[Engine, ...] = (Engine.SEARXNG, Engine.DEGOOG, Engine.JINA, Engine.ANYSEARCH, Engine.TAVILY, Engine.DUCKDUCKGO, Engine.BING, Engine.BAIDU_HTML)
 
 # Public SearXNG instances, tried in turn when no instance is configured (hanafubuki-agent ``instances.rs``).
 PUBLIC_SEARXNG: tuple[str, ...] = ("https://opnxng.com", "https://priv.au", "https://searx.be", "https://searx.tiekoetter.com", "https://search.inetol.net", "https://paulgo.io")
@@ -111,6 +111,8 @@ class SearchOptions:
     instances: dict[Engine, tuple[str, ...]] = field(default_factory=dict)
     language: str = "auto"
     region: str = ""
+    safe_search: str = "off"
+    """``off``, ``moderate`` or ``strict``, asked of the engines that take it (Bing's ``adlt``, DuckDuckGo's ``adlt``)."""
     cache_minutes: int = DEFAULT_CACHE_MINUTES
 
     @classmethod
@@ -130,6 +132,7 @@ class SearchOptions:
             instances=_clean_instances(raw.get("instances")),
             language=str(raw.get("language") or "auto").strip() or "auto",
             region=str(raw.get("region") or "").strip(),
+            safe_search=str(raw.get("safe_search") or "off").strip().lower() or "off",
             cache_minutes=max(0, int(cache)),
         )
 
@@ -187,7 +190,32 @@ def _env(name: str) -> str:
 # What a query is about, and which engines serve that better (hanafubuki-agent ``intent_preference``).
 _INTENT_RULES: tuple[tuple[tuple[str, ...], tuple[Engine, ...]], ...] = (
     (
-        ("股票", "基金", "财报", "利率", "汇率", "贷款", "债券", "通胀", "市值", "ipo", "加密货币", "比特币", "stock", "equity", "fund", "earnings", "inflation", "interest rate", "forex", "lpr", "crypto", "bitcoin", "nasdaq", "nyse"),
+        (
+            "股票",
+            "基金",
+            "财报",
+            "利率",
+            "汇率",
+            "贷款",
+            "债券",
+            "通胀",
+            "市值",
+            "ipo",
+            "加密货币",
+            "比特币",
+            "stock",
+            "equity",
+            "fund",
+            "earnings",
+            "inflation",
+            "interest rate",
+            "forex",
+            "lpr",
+            "crypto",
+            "bitcoin",
+            "nasdaq",
+            "nyse",
+        ),
         (Engine.SEARXNG, Engine.DEGOOG, Engine.TAVILY, Engine.JINA, Engine.DUCKDUCKGO),
     ),
     (
@@ -195,7 +223,31 @@ _INTENT_RULES: tuple[tuple[tuple[str, ...], tuple[Engine, ...]], ...] = (
         (Engine.JINA, Engine.SEARXNG, Engine.TAVILY, Engine.DEGOOG, Engine.DUCKDUCKGO),
     ),
     (
-        ("代码", "报错", "编译", "函数", "接口", "依赖", "仓库", "github", "gitlab", "npm", "pypi", "python", "javascript", "typescript", "rust", "golang", "java", "docker", "kubernetes", "stack trace", "exception", "regex", "api error"),
+        (
+            "代码",
+            "报错",
+            "编译",
+            "函数",
+            "接口",
+            "依赖",
+            "仓库",
+            "github",
+            "gitlab",
+            "npm",
+            "pypi",
+            "python",
+            "javascript",
+            "typescript",
+            "rust",
+            "golang",
+            "java",
+            "docker",
+            "kubernetes",
+            "stack trace",
+            "exception",
+            "regex",
+            "api error",
+        ),
         (Engine.SEARXNG, Engine.DEGOOG, Engine.JINA, Engine.TAVILY, Engine.DUCKDUCKGO),
     ),
     (

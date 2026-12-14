@@ -1,71 +1,36 @@
 """Asking one engine. Each knows where it is, what to send, and how to read what comes back.
 
 Ported from hanafubuki-agent ``service/providers/`` (``rest.rs``, ``instances.rs``, ``duckduckgo.rs``). Every engine
-answers in its own JSON shape, read by :mod:`hoshimi.core.web.wire`; the one that answers in HTML (DuckDuckGo's light
-page) is read here.
+answers in its own JSON shape, read by :mod:`hoshimi.core.web.wire`; the ones that answer with a result page are in
+:mod:`hoshimi.core.web.html_engines`.
 """
 
 from __future__ import annotations
 
-from html.parser import HTMLParser
 from typing import Any
-from urllib.parse import parse_qs, urlparse
 
 import httpx
 
-from hoshimi.core.net.policy import NetworkPolicy, proxy_route
-from hoshimi.core.web.backoff import FailureClass, classify, cooldown_seconds
+from hoshimi.core.net.policy import NetworkPolicy
+from hoshimi.core.web.backoff import FailureClass
 from hoshimi.core.web.engines import Engine, facts
+from hoshimi.core.web.errors import EngineRefused
+from hoshimi.core.web.html_engines import search_html
+from hoshimi.core.web.httpclient import USER_AGENT, Client, refuse_from_response
 from hoshimi.core.web.normalize import SearchResult, normalize_results
 from hoshimi.core.web.options import PUBLIC_DEGOOG, PUBLIC_SEARXNG, SearchOptions
 from hoshimi.core.web.wire import InvalidResponse, decode
 
-TIMEOUT = 30.0
-USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+__all__ = ["USER_AGENT", "EngineRefused", "search_one"]
+
+_HTML_ENGINES = (Engine.DUCKDUCKGO, Engine.BING, Engine.BAIDU_HTML)
 
 
-class EngineRefused(Exception):
-    """One engine refused, or answered something that is not results. Carries how to treat the refusal."""
-
-    def __init__(self, kind: FailureClass, message: str, *, seconds: float | None = None) -> None:
-        super().__init__(message)
-        self.kind = kind
-        self.seconds = seconds
-
-
-class _Client:
-    """An HTTP client with the gateway's proxy routing, or the transport a test handed in."""
-
-    def __init__(self, url: str, transport: Any, network: NetworkPolicy) -> None:
-        self._transport = transport
-        self._network = network
-        self._url = url
-        self._client: httpx.Client | None = None
-
-    def __enter__(self) -> httpx.Client:
-        if self._transport is not None:
-            self._client = httpx.Client(transport=self._transport, timeout=TIMEOUT, follow_redirects=True)
-        else:
-            proxy, _ = proxy_route(httpx.URL(self._url), self._network)
-            self._client = httpx.Client(proxy=proxy, timeout=TIMEOUT, follow_redirects=True, trust_env=False)
-        return self._client
-
-    def __exit__(self, *exc: object) -> None:
-        if self._client is not None:
-            self._client.close()
-
-
-def _refuse_from_response(response: httpx.Response, engine: Engine) -> EngineRefused:
-    """The refusal a non-2xx answer is, with its cooldown; the body is read only to classify it."""
-    text = ""
-    try:
-        text = response.text[:4000]
-    except httpx.HTTPError:
-        pass
-    kind, seconds = cooldown_seconds(response.status_code, text, serp=facts(engine).serp)
-    if kind is FailureClass.UNKNOWN:
-        kind = classify(response.status_code, "")
-    return EngineRefused(kind, f"HTTP {response.status_code}", seconds=seconds)
+def _headers(extra: dict[str, str] | None) -> dict[str, str]:
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    if extra:
+        headers.update(extra)
+    return headers
 
 
 def _get_json(client: httpx.Client, url: str, *, params: dict[str, Any] | None = None, headers: dict[str, str] | None = None, engine: Engine) -> Any:
@@ -74,7 +39,7 @@ def _get_json(client: httpx.Client, url: str, *, params: dict[str, Any] | None =
     except httpx.HTTPError as exc:
         raise EngineRefused(FailureClass.TRANSIENT, f"{exc.__class__.__name__}: {exc}") from None
     if response.status_code >= 400:
-        raise _refuse_from_response(response, engine)
+        raise refuse_from_response(response, engine)
     try:
         return response.json()
     except ValueError:
@@ -87,18 +52,11 @@ def _post_json(client: httpx.Client, url: str, *, body: dict[str, Any], headers:
     except httpx.HTTPError as exc:
         raise EngineRefused(FailureClass.TRANSIENT, f"{exc.__class__.__name__}: {exc}") from None
     if response.status_code >= 400:
-        raise _refuse_from_response(response, engine)
+        raise refuse_from_response(response, engine)
     try:
         return response.json()
     except ValueError:
         raise EngineRefused(FailureClass.UNKNOWN, "the answer was not JSON") from None
-
-
-def _headers(extra: dict[str, str] | None) -> dict[str, str]:
-    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
-    if extra:
-        headers.update(extra)
-    return headers
 
 
 def _results(payload: Any, engine: Engine, count: int) -> list[SearchResult]:
@@ -161,68 +119,23 @@ def _search_tavily(client: httpx.Client, query: str, count: int, key: str) -> li
     return _results(payload, Engine.TAVILY, count)
 
 
-# -- DuckDuckGo's light page (HTML) ------------------------------------------------------------ #
-class _DuckDuckGo(HTMLParser):
-    """Results of DuckDuckGo's light page: a ``result-link`` anchor, then a ``result-snippet`` cell."""
-
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self.results: list[dict[str, str]] = []
-        self.field: str | None = None
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        attr = dict(attrs)
-        classes = str(attr.get("class") or "").split()
-        if tag == "a" and "result-link" in classes:
-            href = str(attr.get("href") or "")
-            target = parse_qs(urlparse(href).query).get("uddg", [""])[0] if "duckduckgo.com/l/" in href else href
-            if target.startswith("//"):
-                target = "https:" + target
-            self.results.append({"title": "", "url": target, "snippet": ""})
-            self.field = "title"
-        elif tag == "td" and "result-snippet" in classes and self.results:
-            self.field = "snippet"
-
-    def handle_endtag(self, tag: str) -> None:
-        if (tag == "a" and self.field == "title") or (tag == "td" and self.field == "snippet"):
-            self.field = None
-
-    def handle_data(self, data: str) -> None:
-        if self.field and self.results:
-            self.results[-1][self.field] += data
-
-
-def _search_duckduckgo(client: httpx.Client, query: str, count: int) -> list[SearchResult]:
-    try:
-        response = client.get(facts(Engine.DUCKDUCKGO).endpoint, params={"q": query}, headers={**_headers(None), "Accept": "text/html"})
-    except httpx.HTTPError as exc:
-        raise EngineRefused(FailureClass.TRANSIENT, f"{exc.__class__.__name__}: {exc}") from None
-    if response.status_code >= 400 or response.status_code == 202:
-        # DuckDuckGo answers 202 with an empty page when it has had enough asks.
-        raise _refuse_from_response(response, Engine.DUCKDUCKGO)
-    parser = _DuckDuckGo()
-    parser.feed(response.text)
-    rows = [SearchResult(title=row["title"], url=row["url"], snippet=row["snippet"], source=Engine.DUCKDUCKGO.value, engines=(Engine.DUCKDUCKGO.value,)) for row in parser.results if row["url"].startswith("http") and "duckduckgo.com/y.js" not in row["url"]]
-    return normalize_results(rows, count)
-
-
 def search_one(engine: Engine, query: str, count: int, options: SearchOptions, key: str = "", *, transport: Any = None, network: NetworkPolicy | None = None) -> list[SearchResult]:
     """Ask one engine once (one key, one instance round). Raises :class:`EngineRefused` when it refuses."""
     network = network or NetworkPolicy()
+    if engine in _HTML_ENGINES:
+        with Client(facts(engine).endpoint, transport, network) as client:
+            return search_html(client, engine, query, count, options)
     if engine in (Engine.SEARXNG, Engine.DEGOOG):
         base = options.searxng_url or (PUBLIC_SEARXNG[0] if engine is Engine.SEARXNG else PUBLIC_DEGOOG[0])
-        with _Client(base, transport, network) as client:
+        with Client(base, transport, network) as client:
             return _search_instances(client, engine, query, count, options)
-    if engine is Engine.DUCKDUCKGO:
-        with _Client(facts(engine).endpoint, transport, network) as client:
-            return _search_duckduckgo(client, query, count)
     if engine is Engine.JINA:
-        with _Client(facts(engine).endpoint, transport, network) as client:
+        with Client(facts(engine).endpoint, transport, network) as client:
             return _search_jina(client, query, count, key)
     if engine is Engine.ANYSEARCH:
-        with _Client(facts(engine).endpoint, transport, network) as client:
+        with Client(facts(engine).endpoint, transport, network) as client:
             return _search_anysearch(client, query, count)
     if engine is Engine.TAVILY:
-        with _Client(facts(engine).endpoint, transport, network) as client:
+        with Client(facts(engine).endpoint, transport, network) as client:
             return _search_tavily(client, query, count, key)
     raise EngineRefused(FailureClass.UNKNOWN, f"{engine.value} is not supported by this gateway")

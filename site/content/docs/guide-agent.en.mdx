@@ -41,7 +41,7 @@ Tools are offered only to models that make tool calls. A model whose catalogue e
 | **Edit files** | `apply_patch` | Create, change, move and delete files with a patch | Always in **Automatic review** and **Ask first**; in **Ask outside the workspace**, only for files outside it |
 | **Run commands** | `shell` | Run a command and wait for it | Only in **Automatic review** and **Ask first** |
 | **Background commands** | `exec_command`, `write_stdin`, `kill_session` | Start a command that keeps running, read its output, type into it, stop it | Starting one, or typing into one, only in **Automatic review** and **Ask first** |
-| **Search the web** | `web_search` | Search DuckDuckGo, or your own SearXNG | Never |
+| **Search the web** | `web_search` | Search with a pool of engines: one refusing steps aside for the next | Never |
 | **Read web pages** | `web_fetch` | Read a public web page as Markdown | Never |
 
 In **Automatic review**, a call that asks first goes to the review model, and comes to you only when it can't decide (see Automatic review below). Relative paths are taken from the workspace (see Workspace below). Whatever a tool returns, a model is sent at most 32,000 characters of it; the middle of a longer output is cut, keeping the start and the end.
@@ -144,7 +144,7 @@ This lasts only for that terminal window. To keep it, and for a Hoshimi started 
 
 ### Search the web (`web_search`)
 
-- Walks a pool of engines: SearXNG, Degoog, Jina, AnySearch and Tavily through their JSON APIs, then DuckDuckGo's light page. An engine that refuses (a captcha, an exhausted quota, a region) steps aside for the next and is kept out for a while (captcha 1 min, quota 45 min, region a day).
+- Walks a pool of engines: SearXNG, Degoog, Jina, AnySearch and Tavily through their JSON APIs, then DuckDuckGo's light page, Bing's and Baidu's result pages. An engine that refuses (a captcha, an exhausted quota, a region) steps aside for the next and is kept out for a while (captcha 1 min, quota 45 min, region a day).
 - Returns up to 8 results by default (at most 20), each with its title, address and a snippet.
 - The answer says which engines were tried and refused, so the model knows it is reading a degraded answer.
 
@@ -296,7 +296,7 @@ There is no sandbox. Tools run as the user running Hoshimi, on that machine, wit
 | **Review model** | `playground.review_model` | empty: the chat's own model |
 | **Shell** | `playground.shell`: `auto`, `bash`, `zsh`, `sh`, `powershell` or `cmd` | `auto` |
 | **Workspace** | `playground.workspace` | empty: `workspace` in the data folder |
-| **Search engine pool** | `playground.search`: `searxng_url`, `engines`, `disabled`, `order`, `keys`, `cache_minutes` | `{}`: the default pool (SearXNG → Degoog → Jina → AnySearch → Tavily → DuckDuckGo) |
+| **Search engine pool** | `playground.search`: `searxng_url`, `engines`, `disabled`, `order`, `keys`, `safe_search`, `region`, `cache_minutes` | `{}`: the default pool (SearXNG → Degoog → Jina → AnySearch → Tavily → DuckDuckGo → Bing → Baidu) |
 
 `terminal` is the switch for the three background-command tools.
 

@@ -26,9 +26,13 @@ class Engine(str, Enum):
     """Tavily's JSON API: a key, or its keyless mode."""
     DUCKDUCKGO = "duckduckgo"
     """DuckDuckGo's light page, read as HTML. No key; a scrape, so a bot wall is a risk."""
+    BING = "bing"
+    """Bing's result page, read as HTML. No key; a scrape."""
+    BAIDU_HTML = "baidu-html"
+    """Baidu's result page, read as HTML. No key; a scrape. (The Qianfan JSON API is a different engine.)"""
 
 
-ALL: tuple[Engine, ...] = (Engine.SEARXNG, Engine.DEGOOG, Engine.JINA, Engine.ANYSEARCH, Engine.TAVILY, Engine.DUCKDUCKGO)
+ALL: tuple[Engine, ...] = (Engine.SEARXNG, Engine.DEGOOG, Engine.JINA, Engine.ANYSEARCH, Engine.TAVILY, Engine.DUCKDUCKGO, Engine.BING, Engine.BAIDU_HTML)
 
 
 @dataclass(frozen=True)
@@ -54,6 +58,8 @@ FACTS: dict[Engine, EngineFacts] = {
     Engine.ANYSEARCH: EngineFacts(keyless=True, endpoint="https://api.anysearch.com/v1/search"),
     Engine.TAVILY: EngineFacts(keyless=True, endpoint="https://api.tavily.com/search", key_env=("TAVILY_API_KEY",)),
     Engine.DUCKDUCKGO: EngineFacts(keyless=True, serp=True, supports_time=True, endpoint="https://lite.duckduckgo.com/lite/"),
+    Engine.BING: EngineFacts(keyless=True, serp=True, endpoint="https://www.bing.com/search"),
+    Engine.BAIDU_HTML: EngineFacts(keyless=True, serp=True, endpoint="https://www.baidu.com/s"),
 }
 
 

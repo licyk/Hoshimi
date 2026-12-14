@@ -960,6 +960,8 @@ export default {
       anysearch: 'AnySearch',
       tavily: 'Tavily',
       duckduckgo: 'DuckDuckGo',
+      bing: 'Bing',
+      'baidu-html': 'Baidu',
     },
     searchEngineHelp: {
       searxng: 'A metasearch front end: no key, and the best single starting point. A public instance when none is named above.',
@@ -968,6 +970,8 @@ export default {
       anysearch: 'AnySearch’s JSON API: no key.',
       tavily: 'Tavily: no key in its keyless mode, or an API key.',
       duckduckgo: 'DuckDuckGo’s light page, read as HTML. No key, but it does answer a busy caller with a captcha.',
+      bing: 'Bing’s result page, read as HTML. No key; a page of results that matches nothing is treated as no answer.',
+      'baidu-html': 'Baidu’s result page, read as HTML. No key; useful for Chinese queries.',
     },
     accessToken: 'Tool access key',
     accessTokenHelp: 'Sign in to this tool and its management API. Leave empty to allow access without signing in.',

@@ -115,7 +115,7 @@ function setTool(group: ToolGroup, on: boolean) {
 // Web search: the engine pool. Every engine on is the default pool (Settings names none); an engine turned
 // off goes to ``disabled``, unless ``engines`` is an allow-list, in which case the switch adds and removes
 // from it. The pool falls over from one engine to the next, so an engine off is one it will not ask.
-const SEARCH_ENGINES = ['searxng', 'degoog', 'jina', 'anysearch', 'tavily', 'duckduckgo'] as const;
+const SEARCH_ENGINES = ['searxng', 'degoog', 'jina', 'anysearch', 'tavily', 'duckduckgo', 'bing', 'baidu-html'] as const;
 const searchSettings = () => (s.value?.playground.search ?? {}) as Record<string, unknown>;
 const searchList = (key: 'engines' | 'disabled') => {
   const value = searchSettings()[key];

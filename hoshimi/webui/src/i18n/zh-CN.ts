@@ -960,6 +960,8 @@ export default {
       anysearch: 'AnySearch',
       tavily: 'Tavily',
       duckduckgo: 'DuckDuckGo',
+      bing: 'Bing',
+      'baidu-html': '百度',
     },
     searchEngineHelp: {
       searxng: '元搜索前端：免密钥，是最好的起点。未在上方填写时使用公共实例。',
@@ -968,6 +970,8 @@ export default {
       anysearch: 'AnySearch 的 JSON 接口：免密钥。',
       tavily: 'Tavily：免密钥模式可用，也可填 API 密钥。',
       duckduckgo: '解析 DuckDuckGo 的轻量页面。免密钥，但请求频繁时会返回验证码。',
+      bing: '解析 Bing 的结果页。免密钥；返回一堆与查询无关的结果时视为无答案。',
+      'baidu-html': '解析百度的结果页。免密钥；对中文查询更有用。',
     },
     accessToken: '工具访问密钥',
     accessTokenHelp: '用于登录本工具和访问管理接口。留空则无需登录。',

@@ -24,7 +24,7 @@ def transport(handler: Any) -> httpx.MockTransport:
 
 class TestOptions:
     def test_the_default_pool_is_the_metasearch_first_then_the_direct_apis_then_the_scrape(self) -> None:
-        assert SearchOptions().pool("httpx") == (Engine.SEARXNG, Engine.DEGOOG, Engine.JINA, Engine.ANYSEARCH, Engine.TAVILY, Engine.DUCKDUCKGO)
+        assert SearchOptions().pool("httpx") == (Engine.SEARXNG, Engine.DEGOOG, Engine.JINA, Engine.ANYSEARCH, Engine.TAVILY, Engine.DUCKDUCKGO, Engine.BING, Engine.BAIDU_HTML)
 
     def test_an_allow_list_narrows_the_pool_and_keeps_the_order_named(self) -> None:
         pool = SearchOptions.from_dict({"engines": ["jina", "searxng"]}).pool("x")
@@ -37,7 +37,7 @@ class TestOptions:
     def test_an_explicit_order_comes_first_and_the_rest_follow(self) -> None:
         pool = SearchOptions.from_dict({"order": ["duckduckgo", "jina"]}).pool("x")
         assert pool[:2] == (Engine.DUCKDUCKGO, Engine.JINA)
-        assert set(pool[2:]) == {Engine.SEARXNG, Engine.DEGOOG, Engine.ANYSEARCH, Engine.TAVILY}
+        assert set(pool[2:]) == {Engine.SEARXNG, Engine.DEGOOG, Engine.ANYSEARCH, Engine.TAVILY, Engine.BING, Engine.BAIDU_HTML}
 
     def test_a_query_about_money_leans_on_the_engines_that_know_it(self) -> None:
         pool = SearchOptions().pool("apple stock earnings")

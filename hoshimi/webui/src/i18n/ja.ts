@@ -960,6 +960,8 @@ export default {
       anysearch: 'AnySearch',
       tavily: 'Tavily',
       duckduckgo: 'DuckDuckGo',
+      bing: 'Bing',
+      'baidu-html': 'Baidu',
     },
     searchEngineHelp: {
       searxng: 'メタ検索フロント：キー不要で、最初に試すのに最適。上に書いていなければ公開インスタンスを使います。',
@@ -968,6 +970,8 @@ export default {
       anysearch: 'AnySearch の JSON API：キー不要。',
       tavily: 'Tavily：キーなしモードで利用可、API キーも可。',
       duckduckgo: 'DuckDuckGo の軽量ページを HTML として解析。キー不要だが、頻繁な呼び出しには CAPTCHA が返ります。',
+      bing: 'Bing の結果ページを HTML として解析。キー不要。クエリと無関係な結果ばかりなら「回答なし」として扱います。',
+      'baidu-html': 'Baidu の結果ページを HTML として解析。キー不要。中国語クエリに有効です。',
     },
     accessToken: 'ツールアクセスキー',
     accessTokenHelp: 'このツールと管理 API へのログインに使用します。空欄の場合はログイン不要です。',
