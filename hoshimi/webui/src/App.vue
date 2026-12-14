@@ -5,6 +5,7 @@ import { RouterView, useRoute, useRouter } from 'vue-router';
 import { useChannels } from '@/api/queries/channels';
 import AuthDialog from '@/components/AuthDialog.vue';
 import LiveSheet from '@/components/LiveSheet.vue';
+import NotificationCenter from '@/components/NotificationCenter.vue';
 import { useI18n } from '@/i18n';
 import { addressOf } from '@/router';
 import { useLiveStore } from '@/stores/live';
@@ -85,6 +86,7 @@ const liveLabel = computed(() => (running.value ? t('live.chip', { n: running.va
     </template>
     <template #actions>
       <IconButton :icon="running ? icons.Loader2 : icons.Activity" :spin="running > 0" :label="liveLabel" :badge="running || null" @click="liveOpen = true" />
+      <NotificationCenter />
       <IconButton :icon="icons.CircleHelp" :label="t('app.help')" :href="DOCS_URL" />
       <IconButton :icon="themeIcon" :label="`${t('settings.theme')}: ${t(`settings.themes.${prefs.prefs.theme}`)}`" @click="cycleTheme" />
     </template>

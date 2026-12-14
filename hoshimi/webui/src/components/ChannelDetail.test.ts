@@ -140,8 +140,11 @@ describe('how a channel offers its ways in', () => {
       cooled: [], passive: [],
     };
     const w = mount(ChannelDetail, { props: { channel: withAccount, balances } });
-    const chips = w.findAll('.quota-chip').map((c) => c.text());
-    expect(chips).toEqual(['channels.quotaWindowPercent', 'channels.quotaWindowPercent']);
+    // Two countable windows: each draws a level, and neither is lost to a cut-off line.
+    const bars = w.findAll('.quota-bar');
+    expect(bars).toHaveLength(2);
+    expect(bars.map((b) => b.find('.quota-name').text())).toEqual(['5h', 'weekly']);
+    expect(bars.map((b) => b.find('.quota-detail').text())).toEqual(['channels.quotaWindowPercent', 'channels.quotaWindowPercent']);
     // The windows are not also in the one-line text, which is what got cut.
     expect(w.find('.line').text()).toBe('channels.plan · channels.quotaSource');
   });

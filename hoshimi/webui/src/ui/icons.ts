@@ -7,6 +7,9 @@ import { createLucideIcon, type LucideIconNode } from '@lucide/vue';
 export {
   Activity,
   ArrowDown,
+  Bell,
+  BellOff,
+  AlertCircle,
   Brain,
   CalendarCheck,
   CalendarDays,

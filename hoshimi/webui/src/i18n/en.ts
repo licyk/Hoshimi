@@ -287,6 +287,7 @@ export default {
     quotaWindow: '{name}: {n}{total} {unit}',
     quotaWindowPercent: '{name}: {pct}% used',
     quotaWindowPercentReset: '{name}: {pct}% used, resets at {when}',
+    quotaDetail: '{n} of {total} {unit} left ({pct}% used)',
     plan: 'Plan {plan}',
     quotaSources: {
       profile: "the station's known endpoint",
@@ -399,6 +400,24 @@ export default {
     recentCheckinsHint: 'The last results for this channel',
     checkinOk: 'Claimed',
     checkinFailed: 'Failed',
+  },
+  notifications: {
+    title: 'Notifications',
+    total: '{n} total',
+    count: '{n} notifications',
+    empty: 'Nothing to report',
+    emptyHint: 'Errors, warnings and results are kept here, so you can read them later.',
+    clear: 'Clear all',
+    dismiss: 'Dismiss this notification',
+    ago: '{when} ago',
+    seconds: '{n}s',
+    minutes: '{n}m',
+    hours: '{n}h',
+    sources: {
+      toast: 'Action',
+      catalog: 'Catalogue',
+      playground: 'Chat',
+    },
   },
   usage: {
     input: 'Input tokens',

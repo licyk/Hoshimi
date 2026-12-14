@@ -6,7 +6,6 @@ import { findModelSpec } from '@/api/catalog';
 import { conversationsApi, rememberAttachment, useRefreshConversations } from '@/api/conversations';
 import { useModelSpecs, useModels, useSettings } from '@/api/queries/app';
 import { APPROVAL_MODES, TOOL_GROUPS, type ApprovalDecision, type ApprovalMode, type AttachmentView, type CompactionStep, type ContextView, type ConversationSummary, type MessageView, type ToolStep } from '@/api/types';
-import CatalogStatus from '@/components/CatalogStatus.vue';
 import AssistantMessage from '@/components/chat/AssistantMessage.vue';
 import AttachmentPreview from '@/components/chat/AttachmentPreview.vue';
 import { AttachmentError, prepare } from '@/components/chat/attachments';
@@ -621,8 +620,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
           </button>
         </Transition>
       </header>
-      <CatalogStatus />
-
       <div ref="scroller" class="thread app-scroll" role="log" @scroll.passive="onScroll">
         <div ref="column" class="column">
           <p v-if="chat.temporary" class="temporary-note type-body-medium" role="note">

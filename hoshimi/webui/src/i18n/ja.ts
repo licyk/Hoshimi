@@ -289,6 +289,7 @@ export default {
     quotaWindow: '{name}: {n}{total} {unit}',
     quotaWindowPercent: '{name}: {pct}% 使用済み',
     quotaWindowPercentReset: '{name}: {pct}% 使用済み、{when}にリセット',
+    quotaDetail: '残り {n} / {total} {unit}（{pct}% 使用済み）',
     plan: 'プラン {plan}',
     quotaSources: {
       profile: '既知のエンドポイント',
@@ -399,6 +400,24 @@ export default {
     recentCheckinsHint: 'このチャネルの最近の結果',
     checkinOk: '受け取り済み',
     checkinFailed: '失敗',
+  },
+  notifications: {
+    title: '通知',
+    total: '{n} 件',
+    count: '{n} 件の通知',
+    empty: '通知はありません',
+    emptyHint: 'エラー、警告、操作の結果はここに残るので、後から確認できます。',
+    clear: 'すべて消去',
+    dismiss: 'この通知を削除',
+    ago: '{when}前',
+    seconds: '{n} 秒',
+    minutes: '{n} 分',
+    hours: '{n} 時間',
+    sources: {
+      toast: '操作',
+      catalog: 'モデル一覧',
+      playground: 'チャット',
+    },
   },
   usage: {
     input: '入力トークン',

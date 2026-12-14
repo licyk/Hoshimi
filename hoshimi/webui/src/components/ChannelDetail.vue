@@ -11,7 +11,7 @@ import LoginDialog from '@/components/LoginDialog.vue';
 import NetworkSettings from '@/components/NetworkSettings.vue';
 import { compact, percent, ratio, relative, when } from '@/format';
 import { useI18n } from '@/i18n';
-import { splitBalance } from '@/quota';
+import { quotaBars, splitBalance } from '@/quota';
 import { captureLayout, liftLeaving, playFlip, settle } from '@/ui/flip';
 import {
   AppButton,
@@ -87,6 +87,7 @@ const accounts = computed(() =>
     // must wrap it, not cut it off. What is left here is the account's state
     // and the reading's provenance, which reads fine on one line.
     const reading = splitBalance(balance, t, when);
+    const bars = quotaBars(balance, t, when);
     parts.push(...reading.other);
     if (a.cooled_reason) parts.push(t('channels.cooledFor', { reason: t(`channels.cooled.${a.cooled_reason}`), when: relative(a.cooled_seconds * 1000, locale.value) }));
     // A hold that named one model is not a paused account: the lane still
@@ -103,7 +104,10 @@ const accounts = computed(() =>
       state,
       tone: TONES[state],
       line: parts.join(' · '),
-      quota: reading.quota,
+      // A window that knows its ceiling draws a level whose colour says how much
+      // is left; one that is a bare number stays a line of text.
+      quota: bars,
+      quotaText: bars.length ? [] : reading.quota,
       tokens: a.usage_today.input + a.usage_today.output,
       lastUsed: a.last_used_at ? relative(new Date(a.last_used_at).getTime() - now(), locale.value) : '',
       exact: a.expires_at ? new Date(a.expires_at).toLocaleString() : '',
@@ -367,8 +371,15 @@ const today = computed(() => c.value.usage_today);
                    plan it was cut to an ellipsis and read as "no balance". The
                    windows are their own wrapping row, so a narrow page wraps
                    them onto more lines rather than losing them. -->
-              <ul v-if="a.quota.length" class="quota-chips">
-                <li v-for="chip in a.quota" :key="chip" class="type-body-small quota-chip">{{ chip }}</li>
+              <ul v-if="a.quota.length" class="quota-bars">
+                <li v-for="bar in a.quota" :key="bar.key" class="quota-bar">
+                  <span class="type-label-small quota-name">{{ bar.label }}</span>
+                  <Meter :value="bar.level" :tone="bar.tone" :label="bar.detail" :height="6" class="quota-meter" />
+                  <span class="type-body-small muted quota-detail">{{ bar.detail }}</span>
+                </li>
+              </ul>
+              <ul v-else-if="a.quotaText.length" class="quota-chips">
+                <li v-for="chip in a.quotaText" :key="chip" class="type-body-small quota-chip">{{ chip }}</li>
               </ul>
               <span v-if="a.line" class="type-body-small muted line" :title="a.exact">{{ a.line }}</span>
               <ErrorNotice v-if="a.state === 'failing'" :message="a.last_error" compact announcement="off" />
@@ -377,8 +388,8 @@ const today = computed(() => c.value.usage_today);
               <span class="type-label-large num">{{ compact(a.tokens) }}</span>
               <span class="type-body-small muted">{{ a.lastUsed ? t('channels.lastUsed', { when: a.lastUsed }) : t('channels.tokensToday') }}</span>
             </div>
-            <Badge :tone="a.tone" :value="t(`channels.accountStates.${a.state}`)" />
-            <AppMenu :items="accountMenu(a)" @select="onAccountMenu($event, a.id)">
+            <Badge :tone="a.tone" :value="t(`channels.accountStates.${a.state}`)" class="account-state" />
+            <AppMenu :items="accountMenu(a)" class="account-menu" @select="onAccountMenu($event, a.id)">
               <template #default="{ toggle }"><IconButton :icon="icons.MoreVertical" :label="t('channels.accountActions', { id: a.id })" @click="toggle" /></template>
             </AppMenu>
           </li>
@@ -485,7 +496,12 @@ const today = computed(() => c.value.usage_today);
   background: var(--md-sys-color-primary-container);
 }
 .account {
-  display: flex; align-items: center; gap: var(--app-space-3); min-height: 64px; padding: var(--app-space-2) var(--app-space-2) var(--app-space-2) var(--app-space-4);
+  /* Three zones: what holds it (grip, dot), what it says (id, allowance, state),
+     and what it costs (today's tokens, the badge, the menu). Each is a column of
+     the grid, so a narrow page moves whole zones rather than letting one drift
+     out of alignment — which is what the flex row did at portrait widths. */
+  display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto auto; align-items: center;
+  column-gap: var(--app-space-3); row-gap: var(--app-space-1); min-height: 64px; padding: var(--app-space-2) var(--app-space-2) var(--app-space-2) var(--app-space-4);
   border-radius: var(--md-sys-shape-corner-medium); background: var(--md-sys-color-surface-container);
 }
 .account.dragging { z-index: 2; background: var(--md-sys-color-surface-container-high); box-shadow: var(--md-sys-elevation-level2, 0 2px 6px rgb(0 0 0 / 0.2)); }
@@ -509,6 +525,19 @@ const today = computed(() => c.value.usage_today);
    page. Each window is its own chip so a wrap happens between numbers, never
    inside one. */
 .quota-chips { display: flex; flex-wrap: wrap; gap: var(--app-space-1); margin: 0; padding: 0; list-style: none; min-width: 0; }
+/* A bar per window, each on its own row: name, level, words. The level takes
+   whatever room is left, so the same row reads on a wide page and wraps its
+   words under the bar on a narrow one. */
+.quota-bars { display: flex; flex-direction: column; gap: var(--app-space-1); margin: 0; padding: 0; list-style: none; min-width: 0; width: 100%; }
+.quota-bar { display: grid; grid-template-columns: auto minmax(48px, 1fr) auto; align-items: center; gap: var(--app-space-2); min-width: 0; }
+.quota-name { white-space: nowrap; color: var(--md-sys-color-on-surface-variant); }
+.quota-meter { min-width: 0; }
+.quota-detail { white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* Too narrow for three columns: the words go under the bar, which keeps its own row. */
+@media (max-width: 520px) {
+  .quota-bar { grid-template-columns: auto 1fr; }
+  .quota-detail { grid-column: 1 / -1; }
+}
 .quota-chip {
   padding: 0 var(--app-space-2); border-radius: var(--md-sys-shape-corner-small);
   background: var(--md-sys-color-surface-container-highest); color: var(--md-sys-color-on-surface-variant);
@@ -519,12 +548,30 @@ const today = computed(() => c.value.usage_today);
    state badge, the actions menu) beside the text. Letting the text keep a
    sensible minimum and the row wrap is what keeps the allowance visible when
    the page is too narrow to hold everything on one line. */
-.account { flex-wrap: wrap; row-gap: var(--app-space-1); }
-.account-text { flex-basis: 12ch; }
+/* Narrow: the text column takes the whole second row and the token count joins
+   the controls on the first — nothing is squeezed out of line, and the allowance
+   keeps the full width it needs to wrap into. */
 @media (max-width: 720px) {
-  .account { align-items: flex-start; }
-  .account-text { flex-basis: 100%; order: 3; }
-  .account-usage { margin-inline-start: auto; }
+  .account {
+    grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+    grid-template-areas: "grip dot usage badge menu" "text text text text text";
+    align-items: center;
+  }
+  .grip { grid-area: grip; }
+  .state-dot { grid-area: dot; }
+  .account-text { grid-area: text; }
+  .account-usage { grid-area: usage; align-items: flex-end; }
+  .account-state { grid-area: badge; justify-self: end; }
+  .account-menu { grid-area: menu; justify-self: end; }
+}
+/* Portrait on a phone: the count is the first thing to go, it is the least
+   interesting number beside an allowance that has run out. */
+@media (max-width: 480px) {
+  .account {
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    grid-template-areas: "grip dot badge menu" "text text text text";
+  }
+  .account-usage { display: none; }
 }
 .checkins { display: flex; flex-direction: column; gap: var(--app-space-2); margin: 0; padding: 0; list-style: none; }
 .checkin { display: flex; align-items: center; gap: var(--app-space-3); min-width: 0; }

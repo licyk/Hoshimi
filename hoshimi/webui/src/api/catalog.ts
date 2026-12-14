@@ -1,9 +1,12 @@
 /** Provider-sized catalogue updates shared by every model picker. */
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
+import { watch } from 'vue';
 import { ApiError } from '@/api/client';
 import { keys } from '@/api/queries/keys';
 import { readEventStream } from '@/api/sse';
 import type { S } from '@/api/types';
+import { useI18n } from '@/i18n';
+import { useNotifications } from '@/ui/useNotifications';
 
 export interface CatalogSnapshot {
   levels: S['EffortOption'][];
@@ -68,7 +71,7 @@ export async function readCatalog(onUpdate: (snapshot: CatalogSnapshot) => void,
 
 export function useCatalog<T = CatalogSnapshot>(select?: (data: CatalogSnapshot) => T) {
   const qc = useQueryClient();
-  return useQuery({
+  const query = useQuery({
     queryKey: keys.catalog,
     queryFn: ({ signal }) => readCatalog((snapshot) => qc.setQueryData(keys.catalog, snapshot), signal),
     select,
@@ -77,4 +80,29 @@ export function useCatalog<T = CatalogSnapshot>(select?: (data: CatalogSnapshot)
     // Keep it visible and let the operator explicitly retry.
     retry: false,
   });
+  // A provider whose catalogue failed is news the operator has to act on, and it
+  // used to be a bar across the top of every page that reads the catalogue,
+  // taking space from those pages. Each failure is recorded once (a repeat
+  // refreshes the same entry) and can be read from the notification button
+  // afterwards; a provider that recovers has its notice withdrawn.
+  const notify = useNotifications();
+  const { t } = useI18n();
+  const reportCatalogue = (snapshot: CatalogSnapshot | undefined, failed: boolean) => {
+    for (const provider of snapshot?.providers ?? []) {
+      const broken = provider.status === 'failed' || provider.status === 'timeout';
+      if (!broken) {
+        notify.resolve(`catalog:${provider.id}`);
+        continue;
+      }
+      notify.push(t('catalog.failed', { providers: provider.id }), { tone: 'warning', source: 'catalog', key: `catalog:${provider.id}`, actionLabel: t('common.retry'), action: () => void query.refetch() });
+    }
+    if (failed) notify.push(t('catalog.interrupted'), { tone: 'error', source: 'catalog', key: 'catalog:stream', actionLabel: t('common.retry'), action: () => void query.refetch() });
+    else notify.resolve('catalog:stream');
+  };
+  watch(
+    () => [query.data.value, query.isError.value] as const,
+    () => reportCatalogue(query.data.value as CatalogSnapshot | undefined, query.isError.value),
+    { immediate: true },
+  );
+  return query;
 }

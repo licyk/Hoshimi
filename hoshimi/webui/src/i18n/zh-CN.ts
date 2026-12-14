@@ -289,6 +289,7 @@ export default {
     quotaWindow: '{name}：{n}{total} {unit}',
     quotaWindowPercent: '{name}：已用 {pct}%',
     quotaWindowPercentReset: '{name}：已用 {pct}%，{when} 重置',
+    quotaDetail: '剩余 {n} / {total} {unit}（已用 {pct}%）',
     plan: '套餐 {plan}',
     quotaSources: {
       profile: '已知渠道接口',
@@ -399,6 +400,24 @@ export default {
     recentCheckinsHint: '此渠道最近的签到结果',
     checkinOk: '已领取',
     checkinFailed: '失败',
+  },
+  notifications: {
+    title: '通知',
+    total: '共 {n} 条',
+    count: '{n} 条通知',
+    empty: '暂无通知',
+    emptyHint: '错误、警告与操作结果都会保留在这里，稍后仍可查看。',
+    clear: '全部清除',
+    dismiss: '移除这条通知',
+    ago: '{when}前',
+    seconds: '{n} 秒',
+    minutes: '{n} 分钟',
+    hours: '{n} 小时',
+    sources: {
+      toast: '操作提示',
+      catalog: '模型目录',
+      playground: '对话',
+    },
   },
   usage: {
     input: '输入 token',

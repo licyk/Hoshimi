@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { balanceLines, splitBalance } from '@/quota';
+import { balanceLines, quotaBars, splitBalance, windowLevel } from '@/quota';
 
 // Only the keys this helper reaches for, resolved the way the real catalogue does
 // (so a missing key would surface as the key itself rather than pass silently).
@@ -15,6 +15,7 @@ const catalogue: Record<string, string> = {
   'channels.quotaSource': '来源 {source}',
   'channels.quotaSources.profile': '已知渠道接口',
   'channels.balanceUnknown': '尚未读取余额',
+  'channels.quotaDetail': '剩余 {n} / {total} {unit}（已用 {pct}%）',
 };
 const t = (key: string, params?: Record<string, string | number>) =>
   (catalogue[key] ?? key).replace(/\{(\w+)\}/g, (_, name: string) => String(params?.[name] ?? ''));
@@ -81,5 +82,38 @@ describe('an account\'s balance lines', () => {
     expect(other).toEqual(['套餐 pro', '来源 已知渠道接口']);
     // Nothing is dropped: what balanceLines showed is exactly the two halves.
     expect([...quota, ...other]).toEqual(balanceLines(live as never, t, when));
+  });
+});
+
+describe('how full a window is, and how alarming', () => {
+  it('draws a level from the ceiling and takes its colour from what is left', () => {
+    // Plenty left, a quarter left, almost nothing left.
+    expect(windowLevel({ remaining: 169, used: 31, total: 200, unit: 'credits', resets_at: '', percent_used: null })).toEqual({ level: 0.845, tone: 'primary' });
+    expect(windowLevel({ remaining: 40, used: 60, total: 100, unit: 'token', resets_at: '', percent_used: null })).toEqual({ level: 0.4, tone: 'primary' });
+    expect(windowLevel({ remaining: 20, used: 80, total: 100, unit: 'token', resets_at: '', percent_used: null })).toEqual({ level: 0.2, tone: 'warning' });
+    expect(windowLevel({ remaining: 5, used: 95, total: 100, unit: 'token', resets_at: '', percent_used: null })).toEqual({ level: 0.05, tone: 'error' });
+  });
+
+  it('falls back to the percentage used when the station gives no ceiling', () => {
+    expect(windowLevel({ remaining: null, used: null, total: null, unit: 'token', resets_at: '', percent_used: 50 }).tone).toBe('primary');
+    // Exactly ten percent left is a warning: the boundary must not turn on a float's last bit.
+    const ten = windowLevel({ remaining: null, used: null, total: null, unit: 'token', resets_at: '', percent_used: 90 });
+    expect(ten.tone).toBe('warning');
+    expect(ten.level).toBeCloseTo(0.1, 6);
+    expect(windowLevel({ remaining: null, used: null, total: null, unit: 'token', resets_at: '', percent_used: 100 }).tone).toBe('error');
+  });
+
+  it('draws no bar at all when a window is one number with no ceiling', () => {
+    // A CNY balance of 14.68 is not "some share of something": a bar would be a guess.
+    expect(windowLevel({ remaining: 14.68, used: null, total: null, unit: 'CNY', resets_at: '', percent_used: null })).toEqual({ level: null, tone: 'primary' });
+    expect(quotaBars(row({ windows: [{ name: 'balance', used: null, total: null, remaining: 14.68, unit: 'CNY', resets_at: '', percent_used: null }] }), t, when)).toEqual([]);
+  });
+
+  it('builds one bar per countable window, with its own words', () => {
+    const bars = quotaBars(row({ windows: [{ name: 'chat', used: 31, total: 200, remaining: 169, unit: 'credits', resets_at: '', percent_used: null }] }), t, when);
+    expect(bars).toHaveLength(1);
+    expect(bars[0].label).toBe('chat');
+    expect(bars[0].tone).toBe('primary');
+    expect(bars[0].detail).toBe('剩余 169 / 200 积分（已用 16%）');
   });
 });
