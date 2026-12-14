@@ -24,6 +24,8 @@ TOKEN_ENDPOINT = f"{ISSUER}/oauth/token"
 CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
 CALLBACK_PATH = "/auth/callback"
 REDIRECT_PORT = 1455
+DUAL_STACK = True
+"""Also listen on ``::1``: a browser that resolves ``localhost`` to IPv6 first must still land."""
 SCOPE = "openid email profile offline_access"
 AUDIENCE = "https://api.openai.com/v1"
 ID_TOKEN_AUTH_CLAIM = "https://api.openai.com/auth"
@@ -130,7 +132,7 @@ def start_codex_login(client: httpx.Client, report: Callable[[str], None]) -> di
         code_verifier, code_challenge = pkce_pair()
         state = secrets.token_hex(32)
         try:
-            server = CallbackServer(CALLBACK_PATH, port=REDIRECT_PORT, dual_stack=True)
+            server = CallbackServer(CALLBACK_PATH, port=REDIRECT_PORT, dual_stack=DUAL_STACK)
         except OSError as exc:
             raise LoginError(f"codex: cannot bind the local callback port {REDIRECT_PORT}: {exc}") from exc
 

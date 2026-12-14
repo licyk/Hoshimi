@@ -2,6 +2,7 @@
 
 import json
 import time
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
@@ -103,14 +104,32 @@ def test_named_anthropic_rate_error_reaches_shared_parser():
     assert caught.value.retry_after == 30
 
 
-# The CodeBuddy 429 as measured on this install (2026-12-05): both accounts
-# answered it for `deepseek-v4.1-flash` while `deepseek-v4-flash` still served
-# on the same accounts. The body is the station's whole answer, and it names
-# the instant the limit resets.
-CODEBUDDY_LIMITED = (
-    '{"code":6004,"msg":"您的使用量已超出频率限制，将在 2026-12-06 22:02:43 UTC+8 重置，您也可以切换其他模型继续使用。",'
-    '"requestId":"a52cfbb1-c9f9-4da0-b2d2-ecf63fd111bb","resetAt":1796565763}'
-)
+def codebuddy_limited(reset_at: int) -> str:
+    """The CodeBuddy 429 as measured on this install (2026-12-05), with the reset
+    instant moved: both accounts answered it for `deepseek-v4.1-flash` while
+    `deepseek-v4-flash` still served on the same accounts.
+
+    The body is the station's whole answer, and it names the instant the limit
+    resets twice — in the message's words and as ``resetAt`` — which is what the
+    reader is trusted for. The measured body named a moment that has since
+    passed, and a passed reset means no wait at all; the shape is what is being
+    pinned here, so the instant is supplied by the test.
+    """
+    reset_text = datetime.fromtimestamp(reset_at, tz=timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S")
+    return json.dumps(
+        {
+            "code": 6004,
+            "msg": f"您的使用量已超出频率限制，将在 {reset_text} UTC+8 重置，您也可以切换其他模型继续使用。",
+            "requestId": "a52cfbb1-c9f9-4da0-b2d2-ecf63fd111bb",
+            "resetAt": reset_at,
+        },
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+
+
+CODEBUDDY_RESET_AT = int(time.time()) + 3600
+CODEBUDDY_LIMITED = codebuddy_limited(CODEBUDDY_RESET_AT)
 
 
 def test_codebuddy_usage_limit_is_one_model_not_the_account():
@@ -122,7 +141,7 @@ def test_codebuddy_usage_limit_is_one_model_not_the_account():
     assert error.detail["scope"] == "account_model"
     # The reset instant is an epoch, so the hold ends when the station says
     # rather than when a fallback guesses.
-    assert error.retry_after == pytest.approx(1796565763 - time.time(), abs=5)
+    assert error.retry_after == pytest.approx(CODEBUDDY_RESET_AT - time.time(), abs=5)
 
 
 def test_the_header_still_wins_over_the_reset_instant():

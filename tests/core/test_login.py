@@ -47,6 +47,30 @@ def no_poll_pause(monkeypatch: Any) -> None:
     for module in ALL_FLOWS:
         if hasattr(module, "poll_pause"):
             monkeypatch.setattr(module, "poll_pause", lambda _seconds: None)
+    # Codex's redirect is registered with the station as localhost:1455, so the
+    # real flow binds that one port — which two tests cannot both hold, and
+    # which a Hoshimi running on this machine already does. The tests play the
+    # browser themselves, so any port will do: 0 asks the OS for a free one,
+    # and each test reads the port back off the login URL it was reported.
+    monkeypatch.setattr(codex_flow, "REDIRECT_PORT", 0)
+    # And only the IPv4 loopback: the tests play the browser against
+    # 127.0.0.1, and a second bind of the *same* ephemeral port on ::1 is a
+    # race with whatever else on this machine just got that number.
+    monkeypatch.setattr(codex_flow, "DUAL_STACK", False)
+
+
+def callback_url(login_url: str, **params: str) -> str:
+    """The loopback URL the browser would be sent to, on the port this login actually got.
+
+    The login URL is the station's authorize page; the callback's port is the
+    ``redirect_uri`` on its query, which the flow builds from the port it bound.
+    """
+    redirect = urlsplit(parse_qs(urlsplit(login_url).query)["redirect_uri"][0])
+    return f"http://127.0.0.1:{redirect.port}{codex_flow.CALLBACK_PATH}?" + "&".join(f"{key}={quote(value)}" for key, value in params.items())
+
+
+def callback_port(login_url: str) -> int:
+    return urlsplit(parse_qs(urlsplit(login_url).query)["redirect_uri"][0]).port or 0
 
 
 def mock_client(handler: Callable[[httpx.Request], httpx.Response]) -> httpx.Client:
@@ -463,7 +487,7 @@ def test_codex_loopback_pkce_then_token_exchange() -> None:
     assert login_url.startswith("https://auth.openai.com/oauth/authorize?")
     query = parse_qs(urlsplit(login_url).query)
     assert query["client_id"] == [codex_flow.CLIENT_ID]
-    assert query["redirect_uri"] == ["http://localhost:1455/auth/callback"]
+    assert query["redirect_uri"] == [f"http://localhost:{callback_port(login_url)}/auth/callback"]
     assert query["response_type"] == ["code"]
     assert query["scope"] == ["openid email profile offline_access"]
     assert query["audience"] == ["https://api.openai.com/v1"]
@@ -471,7 +495,7 @@ def test_codex_loopback_pkce_then_token_exchange() -> None:
     assert query["state"]
 
     state = query["state"][0]
-    httpx.get(f"http://127.0.0.1:1455/auth/callback?code=the-code&state={state}", timeout=10.0)
+    httpx.get(callback_url(login_url, code="the-code", state=state), timeout=10.0)
     finish(thread)
     assert not error, error
 
@@ -482,7 +506,7 @@ def test_codex_loopback_pkce_then_token_exchange() -> None:
     assert int(captured["expires_at"]) > time.time() * 1000
     assert seen["token_body"]["grant_type"] == "authorization_code"
     assert seen["token_body"]["code"] == "the-code"
-    assert seen["token_body"]["redirect_uri"] == "http://localhost:1455/auth/callback"
+    assert seen["token_body"]["redirect_uri"] == f"http://localhost:{callback_port(login_url)}/auth/callback"
 
     challenge = query["code_challenge"][0]
     verifier = seen["token_body"]["code_verifier"]
@@ -523,7 +547,7 @@ def test_codex_rejects_a_callback_from_another_login() -> None:
     assert seen_url.wait(10)
     assert captured["url"]
 
-    httpx.get("http://127.0.0.1:1455/auth/callback?code=the-code&state=wrong", timeout=10.0)
+    httpx.get(callback_url(captured["url"], code="the-code", state="wrong"), timeout=10.0)
     finish(thread)
     assert len(error) == 1
     assert isinstance(error[0], LoginError)

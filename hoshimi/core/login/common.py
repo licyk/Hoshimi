@@ -184,13 +184,15 @@ class CallbackServer:
         self.path = path
         self._answers: queue.Queue[dict[str, str]] = queue.Queue()
         handler = _make_handler(path, self._answers, state)
-        self._servers = [ThreadingHTTPServer((host, port), handler)]
+        self._servers = [_Server((host, port), handler)]
         if dual_stack:
             try:
-                self._servers.append(ThreadingHTTPServer(("::1", self.port), handler))
+                self._servers.append(_Server(("::1", self.port), handler))
             except OSError:
                 pass  # no IPv6 on this host; the v4 listener still answers
-        self._threads = [threading.Thread(target=s.serve_forever, daemon=True, name="hoshimi-login-cb") for s in self._servers]
+        # ``poll_interval`` is how often the loop looks for ``close()``; the
+        # default half second is a wait the browser's answer does not need.
+        self._threads = [threading.Thread(target=s.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True, name="hoshimi-login-cb") for s in self._servers]
         for thread in self._threads:
             thread.start()
 
@@ -212,6 +214,23 @@ class CallbackServer:
         for server in self._servers:
             server.shutdown()
             server.server_close()
+
+
+class _Server(ThreadingHTTPServer):
+    """A callback listener whose ``close()`` waits for the answer to be written.
+
+    The flow wakes the moment the handler *queues* the browser's answer and
+    closes the server right there — while the handler is still writing the
+    "you may close this tab" page to the browser's socket. Closing the listener
+    with that write in flight resets the connection on Windows (the browser, or
+    the test playing it, reads ``10054`` instead of the page), so the handler
+    threads are waited for here: ``block_on_close`` makes ``server_close`` join
+    them, and ``daemon_threads`` is what keeps a stalled browser from keeping
+    the process alive at exit.
+    """
+
+    daemon_threads = True
+    block_on_close = True
 
 
 def _make_handler(path: str, answers: queue.Queue[dict[str, str]], state: str | None) -> type[BaseHTTPRequestHandler]:
@@ -237,14 +256,24 @@ def _make_handler(path: str, answers: queue.Queue[dict[str, str]], state: str | 
             else:
                 params = {key: values[0] for key, values in parse_qs(urlsplit(self.path).query).items()}
             answers.put(params)
+            page = (
+                b"<!doctype html><meta charset=utf-8><h2>Authorization received</h2><p>Return to Hoshimi for the sign-in result.</p>"
+                if state is not None
+                else b"<!doctype html><meta charset=utf-8><h2>Login complete</h2><p>You can close this tab and return to Hoshimi.</p>"
+            )
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Referrer-Policy", "no-referrer")
+            # The page is sized, so the browser knows the answer is whole the
+            # moment it has read that many bytes. Without this the end of the
+            # body is "the server closed the connection" — and the flow closes
+            # the server the instant the answer is queued, while this write is
+            # still in flight; on Windows a close with data unsent resets the
+            # connection, and the browser reads a reset instead of the page.
+            self.send_header("Content-Length", str(len(page)))
             self.end_headers()
-            if state is not None:
-                self.wfile.write(b"<!doctype html><meta charset=utf-8><h2>Authorization received</h2><p>Return to Hoshimi for the sign-in result.</p>")
-            else:
-                self.wfile.write(b"<!doctype html><meta charset=utf-8><h2>Login complete</h2><p>You can close this tab and return to Hoshimi.</p>")
+            self.wfile.write(page)
+            self.wfile.flush()
 
     return Handler
