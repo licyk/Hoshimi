@@ -399,7 +399,7 @@ class OpenAiCompatProvider(Provider):
         headers = self.build_headers(account, "")
         headers["Accept"] = "application/json"
         try:
-            response = self.client.get(url, headers=headers, timeout=30.0)
+            response = self.client.get(url, headers=headers, timeout=30.0, extensions=self.request_extensions(account))
         except httpx.HTTPError as exc:
             self.record_catalog_failure(exc)
             return []

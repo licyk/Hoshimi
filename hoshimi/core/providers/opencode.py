@@ -49,6 +49,18 @@ OPENCODE_BASE_URL = "https://opencode.ai/inference"
 
 CLIENT_UA = "opencode/latest/2.2.3/cli"
 
+# The anonymous lane's requests pass over one client stack (see
+# :meth:`OpencodeProvider.request_extensions`). Measured 2026-11-22 on one
+# machine and one egress: the same fingerprinted payload answered 200 over
+# the pyopenssl client and 429 over the httpx one.
+ANONYMOUS_EXTENSIONS: dict[str, Any] = {"hoshimi_transport": "opencode"}
+
+# The longest a free-tier refusal keeps the lane dark, whatever the station's
+# own `Retry-After` says. The same cap as dsh-our-free-model's
+# `LANE_QUOTA_MAX_MS`: the free tier meters per egress and answers a burned one
+# in hours, and the station's number outlived the condition it described.
+QUOTA_HOLD_MAX_SECONDS = 30 * 60
+
 # Models served by /inference/openai/v1/responses instead of /chat/completions.
 RESPONSES_MODELS = frozenset({"muse-spark-1.2-contributor-free", "muse-spark-1.3-contributor-free"})
 # Models served by the Anthropic-shaped /inference/anthropic/v1/messages endpoint.
@@ -189,6 +201,7 @@ class OpencodeProvider(OpenAiCompatProvider):
     id = "opencode"
     display_name = "OpenCode Zen"
     keyless = True
+    quota_hold_max_seconds: ClassVar[float | None] = QUOTA_HOLD_MAX_SECONDS
     # The listing names ids flatly: which of them this egress may use only a
     # request can tell (see hoshimi.core.probe).
     probeable = True
@@ -223,6 +236,17 @@ class OpencodeProvider(OpenAiCompatProvider):
 
     def _anonymous(self) -> bool:
         return not self.accounts or self._api_key(self.accounts[0]) == "public"
+
+    def request_extensions(self, account: Account) -> dict[str, Any]:
+        """Every anonymous request asks for the lane's own transport.
+
+        The fingerprint gate is what the anonymous lane is, and it is a TLS
+        handshake as much as a payload. Inference already asked for it by hand;
+        discovery inherited a fetch that did not, so the one request that
+        learns which ids are free was the one sent with the wrong handshake. A
+        keyed account is not on the lane and takes the default.
+        """
+        return dict(ANONYMOUS_EXTENSIONS) if self._api_key(account) == "public" else {}
 
     def model_wire(self, model: str) -> str:
         """Prefer explicit model configuration and catalog protocol declarations."""
@@ -396,7 +420,7 @@ class OpencodeProvider(OpenAiCompatProvider):
             self.endpoint_url(wire),
             json=payload,
             headers=headers,
-            extensions={"hoshimi_transport": "opencode"} if anonymous else {},
+            extensions=self.request_extensions(account),
         ) as response:
             observe_response(self.id, response)
             if response.status_code >= 400:

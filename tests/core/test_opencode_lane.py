@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import time
 
 import httpx
 import pytest
@@ -298,6 +299,134 @@ def test_explicit_public_key_is_still_anonymous_and_catalog_failure_retains_cach
     fail = True
     provider._models_expires_at = 0
     assert provider.models() == ["deepseek-v4.1-flash-free"]
+
+
+# -- one transport for the whole anonymous lane ------------------------------ #
+
+# Measured 2026-11-22 on one machine and one egress: the same fingerprinted
+# payload answered 200 over the pyopenssl client and 429 over the httpx/undici
+# one. Inference already asked for the pyopenssl transport; discovery did not,
+# so the one request the lane makes to learn which ids are free was the one
+# request it sent with the wrong handshake.
+
+
+@pytest.mark.parametrize("key", [None, "", "public"])
+def test_anonymous_discovery_asks_for_the_opencode_transport(key: str | None) -> None:
+    requests: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={"data": [{"id": "deepseek-v4.1-flash-free"}]})
+
+    data = {"id": "anon", "api_key": key} if key is not None else {"id": "anon"}
+    provider = OpencodeProvider(httpx.Client(transport=httpx.MockTransport(handle)), [Account(data, provider_id="opencode")])
+    assert provider.models() == ["deepseek-v4.1-flash-free"]
+
+    assert len(requests) == 1
+    assert requests[0].extensions.get("hoshimi_transport") == "opencode"
+
+
+# -- the length of a 429's shadow -------------------------------------------- #
+
+# OpenCode's free tier counts usage per egress IP and answers a burned one with
+# FreeUsageLimitError and a Retry-After in hours. The lane has one anonymous
+# account, so one such refusal is the whole lane for that model — and the
+# station's own number is not a promise the lane can bank on: measured
+# 2026-11-22, a hold taken from an hours-long Retry-After kept answering "every
+# account is out of allowance" half an hour after the upstream was answering
+# 200 again. dsh-our-free-model caps the same window at 30 minutes
+# (`LANE_QUOTA_MAX_MS`) on the same reasoning: being wrong here costs one
+# refused request, and being wrong the other way costs the user the lane.
+LANE_QUOTA_MAX_SECONDS = 30 * 60
+
+
+def _refusing_lane(status: int, body: str, *, retry_after: str | None) -> tuple[OpencodeProvider, list[httpx.Request]]:
+    requests: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        headers = {"retry-after": retry_after} if retry_after is not None else {}
+        return httpx.Response(status, headers=headers, text=body)
+
+    provider = OpencodeProvider(httpx.Client(transport=httpx.MockTransport(handle)), [Account({"id": "anon"}, provider_id="opencode")])
+    return provider, requests
+
+
+@pytest.mark.parametrize("body, retry_after", [
+    ('{"type":"FreeUsageLimitError","message":"free usage limit exceeded"}', "3600"),
+    ('{"type":"FreeUsageLimitError","message":"free usage limit exceeded"}', None),
+    ('{"message":"too many requests"}', "7200"),
+])
+def test_a_long_free_tier_refusal_holds_the_lane_for_at_most_thirty_minutes(body: str, retry_after: str | None) -> None:
+    provider, requests = _refusing_lane(429, body, retry_after=retry_after)
+
+    with pytest.raises(ProviderError):
+        list(provider.stream("deepseek-v4.1-flash-free", {"messages": [{"role": "user", "content": "hello"}]}))
+
+    held = provider.cooler.snapshot()
+    assert [row["reason"] for row in held] == ["rate_limited"]
+    assert LANE_QUOTA_MAX_SECONDS - 1 <= held[0]["seconds_left"] <= LANE_QUOTA_MAX_SECONDS
+    # A RequestThrottled defers through admission rather than the cooler, and
+    # a cooldown past the queue timeout refuses at once. Capping one without
+    # the other would let the other keep the lane closed for the whole hour.
+    cooldowns = [until - time.monotonic() for until in provider.admission.cooldowns.values()]
+    assert all(until <= LANE_QUOTA_MAX_SECONDS for until in cooldowns), cooldowns
+    with pytest.raises(ProviderError) as again:
+        list(provider.stream("deepseek-v4.1-flash-free", {"messages": [{"role": "user", "content": "hello"}]}))
+    assert again.value.code == "quota_exceeded"
+    assert again.value.retry_after <= LANE_QUOTA_MAX_SECONDS
+    assert len(requests) == 1, "a held lane must not spend a round trip to be told what the hold already said"
+
+
+def test_a_short_declared_wait_is_kept_as_the_station_gave_it() -> None:
+    provider, _ = _refusing_lane(429, '{"type":"FreeUsageLimitError","message":"free usage limit exceeded"}', retry_after="600")
+
+    with pytest.raises(ProviderError):
+        list(provider.stream("deepseek-v4.1-flash-free", {"messages": [{"role": "user", "content": "hello"}]}))
+
+    assert provider.cooler.snapshot()[0]["seconds_left"] == pytest.approx(600.0, abs=1.0)
+
+
+def test_keyed_discovery_keeps_the_default_transport() -> None:
+    requests: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={"data": [{"id": "claude-opus-5"}]})
+
+    provider = OpencodeProvider(httpx.Client(transport=httpx.MockTransport(handle)), [Account({"id": "mine", "api_key": "k"}, provider_id="opencode")])
+    assert provider.models() == ["claude-opus-5"]
+
+    assert "hoshimi_transport" not in requests[0].extensions
+
+
+@pytest.mark.parametrize("wire, model", [
+    ("chat", "deepseek-v4.1-flash-free"),
+    ("responses", "muse-spark-1.3-contributor-free"),
+    ("messages", "union-alpha"),
+])
+def test_every_anonymous_wire_asks_for_the_opencode_transport(wire: str, model: str) -> None:
+    requests: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.url.path.endswith("/responses"):
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=(
+                'event: response.completed\ndata: {"type":"response.completed","response":{"id":"r","status":"completed","output":[],"usage":{}}}\n\n'
+            ))
+        if "/messages" in request.url.path:
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=(
+                'event: message_start\ndata: {"type":"message_start","message":{"id":"m","usage":{"input_tokens":1,"output_tokens":0}}}\n\n'
+                'event: message_stop\ndata: {"type":"message_stop"}\n\n'
+            ))
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, text="data: [DONE]\n\n")
+
+    provider = OpencodeProvider(httpx.Client(transport=httpx.MockTransport(handle)), [Account({"id": "anon"}, provider_id="opencode")])
+    assert provider.model_wire(model) == wire
+    list(provider.stream(model, {"messages": [{"role": "user", "content": "hello"}]}))
+
+    assert len(requests) == 1
+    assert requests[0].extensions.get("hoshimi_transport") == "opencode"
 
 
 @pytest.mark.parametrize("name,alias", [("read", "read_client"), ("exec_command", "terminal_execute"), ("write_stdin", "terminal_send"), ("kill_session", "terminal_stop")])

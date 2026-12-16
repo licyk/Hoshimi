@@ -1,5 +1,6 @@
 """Public protocol entries preserve identity through lazy provider iteration."""
 
+import hashlib
 import json
 import time
 
@@ -40,7 +41,11 @@ def test_client_session_survives_all_protocol_entries(client, services, endpoint
         assert requests[0].url.path == "/inference/openai/v1/chat/completions"
         assert requests[0].headers["x-opencode-session"] == "ses_original_client_session"
         assert requests[0].headers["user-agent"] == "opencode/test/cli"
-        assert requests[0].headers["x-opencode-project"] == "project-one"
+        # The client's project reaches the upstream in the gateway's own spelling —
+        # the dsh lane's `projectID`: a 40-hex digest, as a git commit is long —
+        # and not as the client wrote it. Deterministic, so the same client project
+        # is the same upstream project every turn.
+        assert requests[0].headers["x-opencode-project"] == hashlib.sha256(b"opencode-project\x00project-one").hexdigest()[:40]
         assert requests[0].headers["authorization"] == "Bearer upstream-key"
         assert "prompt_cache_key" not in json.loads(requests[0].content)
         assert identity.get().session == ""

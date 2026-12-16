@@ -352,6 +352,13 @@ class Provider(ABC):
     # time of its own. A wrong "wait longer" costs one turn; a wrong "go now"
     # costs a round trip per account on every turn until someone notices.
     quota_hold_seconds: ClassVar[float] = 3600.0
+    # The ceiling on a hold the station *did* name a time for. None trusts the
+    # station's number without limit. A lane sets one when the station's
+    # number is a claim about an allowance the lane cannot verify and a stale
+    # hold costs more than a refused request: OpenCode's free tier meters per
+    # egress and answers in hours, and one such hold kept a model dark for
+    # half an hour after the upstream had started answering again.
+    quota_hold_max_seconds: ClassVar[float | None] = None
     # The same question with a different answer: a safety block comes with no
     # time field at all and is not the same event as running out of allowance.
     policy_block_seconds: ClassVar[float] = 1800.0
@@ -562,6 +569,17 @@ class Provider(ABC):
 
     def messages_headers(self, account: Account, model: str) -> dict[str, str]:
         """Supply upstream credentials for a supported native Messages endpoint."""
+        return {}
+
+    def request_extensions(self, account: Account) -> dict[str, Any]:
+        """Per-request transport hints, by the account the request will use.
+
+        Empty by default: a lane asks for no transport in particular and the
+        shared client picks its own. A lane whose anonymous requests only pass
+        over one client stack asks for it here, so every request it makes on
+        that account — inference and discovery alike — takes the same one,
+        instead of only the paths that remembered to.
+        """
         return {}
 
     def stream_using(
@@ -818,12 +836,12 @@ class Provider(ABC):
         """Share failure holds with transports that must forward original bytes."""
         if isinstance(exc, QuotaExceeded):
             held = exc.retry_after if exc.retry_after is not None else parse_reset_after(exc.body)
-            self.cooler.hold(self.id, account.id, self.quota_hold_seconds if held is None else held,
+            self.cooler.hold(self.id, account.id, self._capped(self.quota_hold_seconds if held is None else held),
                              reason="rate_limited", model=model if exc.scope == "account_model" else "")
         elif isinstance(exc, (RequestThrottled, ModelSaturated)):
             scope = "model" if isinstance(exc, ModelSaturated) else exc.scope
             key = {"provider": None, "account": (account.id, ""), "model": ("", model)}.get(scope, (account.id, model))
-            self.admission.defer(key, exc.retry_after if exc.retry_after is not None else 1.0)
+            self.admission.defer(key, self._capped(exc.retry_after if exc.retry_after is not None else 1.0))
 
     def _hold_seconds(self, exc: ProviderError) -> float:
         """How long a limited account stays out: what the station said, or the fallback.
@@ -834,7 +852,18 @@ class Provider(ABC):
         per account on every turn until someone notices.
         """
         declared = exc.retry_after if exc.retry_after is not None else parse_reset_after(exc.body)
-        return self.quota_hold_seconds if declared is None else declared
+        return self._capped(self.quota_hold_seconds if declared is None else declared)
+
+    def _capped(self, seconds: float) -> float:
+        """A hold shortened to the lane's ceiling, when it set one.
+
+        Only the station's declared wait and the fallback are capped; a
+        `ModelSaturated` stand-down with a short number keeps it, and a lane
+        with no ceiling sees its number unchanged.
+        """
+        if self.quota_hold_max_seconds is None:
+            return seconds
+        return min(seconds, self.quota_hold_max_seconds)
 
     def _rotated(self, candidates: list[Account]) -> list[Account]:
         """The candidates in turn order, starting after the last account that served."""
