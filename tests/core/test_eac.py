@@ -11,6 +11,8 @@ from typing import Any
 
 import httpx
 import pytest
+import base64
+import hashlib
 
 from hoshimi.core.catalog import eac_spec
 from hoshimi.core.config import ProviderConfig, Settings
@@ -20,7 +22,15 @@ from hoshimi.core.eac_user import (
     write_eac_user,
 )
 from hoshimi.core.login import eac as eac_flow
-from hoshimi.core.login.eac import _gateway_root, _resolve_account, start_eac_login
+from hoshimi.core.login.eac import (
+    _gateway_root,
+    _resolve_account,
+    start_eac_login,
+    CHALLENGE_HEADER,
+    BINDING_HEADER,
+    BINDING_SCHEME,
+    VERIFIER_HEADER,
+)
 from hoshimi.core.providers import PROVIDER_CLASSES, build_providers
 from hoshimi.core.providers.base import Account, AuthFailed, ProviderError
 from hoshimi.core.providers.eac import EAC_MODELS, EacProvider, sign_request
@@ -510,3 +520,109 @@ def test_login_flow_reports_a_non_302_start_as_a_failure(monkeypatch: Any) -> No
         assert "HTTP 500" in str(refused.value)
     finally:
         shutil.rmtree(parent, ignore_errors=True)
+
+
+# -- EAC login binding protocol ------------------------------------------- #
+
+
+def _bound_handler(binding_headers: dict[str, str] | None = None,
+                   poll_status: str = "ok",
+                   token: str = "ghu_bound_token") -> Any:
+    """Mock gateway that speaks the binding protocol."""
+    seen: dict[str, list[str]] = {"start_headers": [], "poll_headers": [], "ack_headers": []}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/auth/github/start":
+            seen["start_headers"].append(request.headers.get(CHALLENGE_HEADER, ""))
+            return httpx.Response(302, headers={"location": "https://github.com/", **(binding_headers or {})})
+        if path == "/auth/poll":
+            seen["poll_headers"].append(request.headers.get(VERIFIER_HEADER, ""))
+            if poll_status == "ok":
+                return httpx.Response(200, json={"status": "ok", "token": token, "login": "octocat", "avatar": "https://example/a.png", "ackRequired": True})
+            return httpx.Response(200, json={"status": poll_status})
+        if path == "/auth/ack":
+            seen["ack_headers"].append(request.headers.get(VERIFIER_HEADER, ""))
+            seen["ack_headers"].append(request.headers.get("x-ofm-user", ""))
+            return httpx.Response(200, json={"ok": True})
+        return httpx.Response(404, json={"status": "not-found"})
+
+    return handler, seen
+
+
+def _login_settings(base_url: str = BASE) -> Any:
+    return _settings_with_eac({"id": "eac-1", "base_url": base_url, "signing_secret": SECRET})
+
+
+def test_login_start_sends_challenge_and_requires_binding(monkeypatch: Any) -> None:
+    monkeypatch.setattr(eac_flow, "poll_pause", lambda _seconds: None)
+    _stored: dict[str, Any] = {}
+    monkeypatch.setattr("hoshimi.core.login.eac.write_eac_user", lambda record, path=None: (_stored.update(record) or True))
+    monkeypatch.setattr("hoshimi.core.login.eac.read_eac_user", lambda path=None: dict(_stored) if _stored else None)
+    eac_flow.bind_settings(lambda: _login_settings())
+
+    handler, seen = _bound_handler(binding_headers={BINDING_HEADER: BINDING_SCHEME})
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    try:
+        account = start_eac_login(client, lambda _url: None)
+    finally:
+        eac_flow.bind_settings(None)
+
+    assert account["user_token"] == "ghu_bound_token"
+    assert len(seen["start_headers"]) == 1
+    assert seen["start_headers"][0] != "", "challenge must be sent on start"
+    assert len(seen["poll_headers"]) == 1
+    assert seen["poll_headers"][0] != "", "verifier must be sent on poll"
+    assert len(seen["ack_headers"]) == 2
+    assert seen["ack_headers"][0] != "", "verifier must be sent on ack"
+    assert seen["ack_headers"][1] == "ghu_bound_token"
+
+
+def test_login_rejects_unsupported_binding_header(monkeypatch: Any) -> None:
+    monkeypatch.setattr(eac_flow, "poll_pause", lambda _seconds: None)
+    monkeypatch.setattr("hoshimi.core.login.eac.write_eac_user", lambda record, path=None: True)
+    eac_flow.bind_settings(lambda: _login_settings())
+
+    handler, seen = _bound_handler(binding_headers={BINDING_HEADER: "other-scheme"})
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    try:
+        with pytest.raises(Exception) as refused:
+            start_eac_login(client, lambda _url: None)
+    finally:
+        eac_flow.bind_settings(None)
+
+    assert "binding" in str(refused.value).lower()
+
+
+def test_login_tolerates_legacy_gateway_without_binding_header(monkeypatch: Any) -> None:
+    monkeypatch.setattr(eac_flow, "poll_pause", lambda _seconds: None)
+    _stored: dict[str, Any] = {}
+    monkeypatch.setattr("hoshimi.core.login.eac.write_eac_user", lambda record, path=None: (_stored.update(record) or True))
+    monkeypatch.setattr("hoshimi.core.login.eac.read_eac_user", lambda path=None: dict(_stored) if _stored else None)
+    eac_flow.bind_settings(lambda: _login_settings())
+
+    handler, seen = _bound_handler()
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    try:
+        account = start_eac_login(client, lambda _url: None)
+    finally:
+        eac_flow.bind_settings(None)
+
+    assert account["user_token"] == "ghu_bound_token"
+    assert seen["start_headers"][0] != "", "challenge is still sent even to legacy gateways"
+
+
+def test_wire_link_uses_s256_prefix() -> None:
+    link = eac_flow._new_link()
+    assert link.startswith("s256_")
+    wire = eac_flow._wire_link(link)
+    assert wire == "s256." + link[len("s256_"):]
+    assert wire.startswith("s256.")
+    assert len(wire.split(".")[1]) == 32
+
+
+def test_challenge_is_sha256_base64url_of_verifier() -> None:
+    verifier = "dGVzdF92ZXJpZmllcg"
+    challenge = eac_flow._challenge(verifier)
+    expected = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("utf-8")).digest()).rstrip(b"=").decode("ascii")
+    assert challenge == expected

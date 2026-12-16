@@ -29,6 +29,9 @@ from functools import partial
 from typing import Any
 
 import httpx
+import base64
+import hashlib
+import os
 
 from hoshimi.core.eac_relay import default_eac_account, relay_credential, validate_relay
 from hoshimi.core.eac_user import read_eac_user, write_eac_user
@@ -58,8 +61,61 @@ def bind_settings(getter: Callable[[], Any] | None) -> None:
     _settings_getter = getter
 
 
+# Login binding protocol (matching dsh-our-free-model worker/auth-github.mjs).
+# A link registered with a challenge is bound to a local verifier that only
+# the polling client holds; poll and ack must present it back to the gateway.
+BOUND_LINK_PREFIX = "s256_"
+WIRE_LINK_PREFIX = "s256."
+BINDING_HEADER = "x-ofm-login-binding"
+BINDING_SCHEME = "s256"
+CHALLENGE_HEADER = "x-ofm-login-challenge"
+VERIFIER_HEADER = "x-ofm-login-verifier"
+VERIFIER_TTL_SECONDS = 15 * 60
+
+
+def _challenge(verifier: str) -> str:
+    """RFC 7636 S256: the gateway stores only this hash of the verifier."""
+    return base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("utf-8")).digest()).rstrip(b"=").decode("ascii")
+
+
+class _VerifierStore:
+    """In-memory map of bound link -> verifier, with a short TTL.
+    Keeps the verifier off the wire and out of logs/files.
+    """
+
+    def __init__(self) -> None:
+        self._entries: dict[str, tuple[str, float]] = {}
+
+    def put(self, link: str, verifier: str) -> None:
+        self._entries[link] = (verifier, time.monotonic() + VERIFIER_TTL_SECONDS)
+
+    def get(self, link: str) -> str | None:
+        entry = self._entries.get(link)
+        if entry is None:
+            return None
+        verifier, exp = entry
+        if time.monotonic() > exp:
+            self._entries.pop(link, None)
+            return None
+        return verifier
+
+    def delete(self, link: str) -> None:
+        self._entries.pop(link, None)
+
+
+_verifiers = _VerifierStore()
+
+
 def _new_link() -> str:
-    return "".join(secrets.choice(LINK_CHARSET) for _ in range(LINK_LENGTH))
+    """Bound link: ``s256_`` + 24 random bytes as base64url (no padding)."""
+    return BOUND_LINK_PREFIX + base64.urlsafe_b64encode(os.urandom(24)).rstrip(b"=").decode("ascii")
+
+
+def _wire_link(link: str) -> str:
+    """Send the link on the wire as ``s256.<32 chars>`` so legacy gateways
+    reject it while bound gateways recognize the versioned spelling."""
+    assert link.startswith(BOUND_LINK_PREFIX)
+    return WIRE_LINK_PREFIX + link[len(BOUND_LINK_PREFIX):]
 
 
 def _gateway_root(account: dict[str, Any]) -> str:
@@ -95,7 +151,7 @@ def _resolve_account(settings: Any = None) -> dict[str, Any] | None:
     return next((entry for entry in candidates if entry.get("relay") == "bundled" or entry.get("signing_secret")), candidates[0] if candidates else None)
 
 
-def _poll_once(client: httpx.Client, base_root: str, link: str) -> tuple[str, dict[str, Any]]:
+def _poll_once(client: httpx.Client, base_root: str, link: str, verifier: str = "") -> tuple[str, dict[str, Any]]:
     """One poll of the gateway. ``status`` is whatever the gateway named; a non-JSON
     answer or HTTP error is mapped to a synthetic terminal status so the loop
     can keep its simple state machine.
@@ -104,7 +160,7 @@ def _poll_once(client: httpx.Client, base_root: str, link: str) -> tuple[str, di
         response = client.get(
             f"{base_root}/auth/poll",
             params={"link": link, "retain": "1"},
-            headers={"accept": "application/json"},
+            headers={"accept": "application/json", **( {VERIFIER_HEADER: verifier} if verifier else {} )},
             timeout=POLL_TIMEOUT_SECONDS,
             follow_redirects=False,
         )
@@ -126,7 +182,7 @@ def _poll_once(client: httpx.Client, base_root: str, link: str) -> tuple[str, di
     return status if isinstance(status, str) else "malformed", payload
 
 
-def _persist_authorization(client: httpx.Client, record: dict[str, Any], *, base_root: str, link: str, ack_required: bool) -> None:
+def _persist_authorization(client: httpx.Client, record: dict[str, Any], *, base_root: str, link: str, verifier: str, ack_required: bool) -> None:
     if not write_eac_user(record):
         raise LoginError("eac: failed to persist the per-install authorization; check data-dir permissions")
     persisted = read_eac_user()
@@ -135,7 +191,7 @@ def _persist_authorization(client: httpx.Client, record: dict[str, Any], *, base
     if ack_required:
         try:
             client.post(f"{base_root}/auth/ack", params={"link": link},
-                        headers={"x-ofm-user": record["token"], "accept": "application/json"},
+                        headers={"x-ofm-user": record["token"], VERIFIER_HEADER: verifier or "", "accept": "application/json"},
                         timeout=ACK_TIMEOUT_SECONDS, follow_redirects=False)
         except httpx.HTTPError:
             pass
@@ -163,10 +219,13 @@ def start_eac_login(client: httpx.Client, report: Callable[[str], None], *, acco
         raise LoginError("eac: the account needs base_url (the relay's /v1 root)")
 
     link = _new_link()
+    verifier = base64.urlsafe_b64encode(os.urandom(32)).rstrip(b"=").decode("ascii")
+    _verifiers.put(link, verifier)
     try:
         start_response = client.get(
             f"{base_root}/auth/github/start",
             params={"link": link},
+            headers={CHALLENGE_HEADER: _challenge(verifier)},
             timeout=START_TIMEOUT_SECONDS,
             follow_redirects=False,
         )
@@ -175,6 +234,13 @@ def start_eac_login(client: httpx.Client, report: Callable[[str], None], *, acco
 
     if start_response.status_code != 302:
         raise LoginError(f"eac: authorization start refused (HTTP {start_response.status_code})")
+
+    if start_response.headers.get(BINDING_HEADER) != BINDING_SCHEME:
+        _verifiers.delete(link)
+        # 头缺失表示 legacy 网关（不要求绑定），允许向后兼容；
+        # 只有明确返回了非 s256 的 binding 头才拒绝。
+        if start_response.headers.get(BINDING_HEADER) is not None:
+            raise LoginError("eac: gateway confirmed an unsupported login binding")
 
     report(f"{base_root}/auth/github/start?link={link}")
 
@@ -185,12 +251,13 @@ def start_eac_login(client: httpx.Client, report: Callable[[str], None], *, acco
             report.wait(POLL_INTERVAL_SECONDS)
         else:
             poll_pause(POLL_INTERVAL_SECONDS)
-        last_status, payload = _poll_once(client, base_root, link)
+        last_status, payload = _poll_once(client, base_root, _wire_link(link), verifier=verifier)
         if isinstance(report, LoginReporter):
             report.check_cancelled()
         if last_status == "pending":
             continue
         if last_status == "expired":
+            _verifiers.delete(link)
             raise LoginError("eac: authorization expired, please start again")
         if last_status == "unstarred":
             raise LoginError("eac: the GitHub account has not starred the upstream repository")
@@ -204,7 +271,8 @@ def start_eac_login(client: httpx.Client, report: Callable[[str], None], *, acco
             "login": payload.get("login", "") if isinstance(payload.get("login"), str) else "",
             "avatar": payload.get("avatar", "") if isinstance(payload.get("avatar"), str) else "",
         }
-        persist = partial(_persist_authorization, client, record, base_root=base_root, link=link, ack_required=payload.get("ackRequired") is True)
+        persist = partial(_persist_authorization, client, record, base_root=base_root, link=_wire_link(link), ack_required=payload.get("ackRequired") is True)
+        persist = partial(_persist_authorization, client, record, base_root=base_root, link=_wire_link(link), verifier=verifier, ack_required=payload.get("ackRequired") is True)
         if isinstance(report, LoginReporter):
             report.on_commit(persist)
         else:
