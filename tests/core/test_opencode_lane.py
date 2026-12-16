@@ -54,18 +54,18 @@ def test_fingerprint_declares_exact_v2_tools_on_an_empty_tool_list() -> None:
     assert "placeholders" in body["messages"][0]["content"]
 
 
-def test_fingerprint_renames_caller_tools_to_opaque_handles() -> None:
+def test_fingerprint_renames_caller_tools_to_semantic_aliases() -> None:
     body = {
         "tools": [
             {"type": "function", "function": {"name": "Bash", "parameters": {}}},
             {"type": "function", "function": {"name": "bash", "parameters": {}}},
         ]
     }
-    handles = [client_tool_wire_name("Bash"), client_tool_wire_name("bash")]
+    aliases = [client_tool_wire_name("Bash"), client_tool_wire_name("bash")]
     rename = apply_fingerprint(body, "chat")
-    assert rename == {handles[0]: "Bash", handles[1]: "bash"}
-    assert _names(body["tools"]) == [*handles, "read", "shell"]
-    assert all(name.startswith("mcp_") and len(name) == len("mcp_") + 12 for name in handles)
+    assert rename == {aliases[0]: "Bash", aliases[1]: "bash"}
+    assert _names(body["tools"]) == [*aliases, "read", "shell"]
+    assert aliases == ["mcp_Bash", "mcp_bash"]
 
 
 def test_fingerprint_renames_pwsh_and_still_declares_the_gate() -> None:
@@ -99,11 +99,27 @@ def test_fingerprint_renames_caller_tools_and_leaves_tool_choice_alone() -> None
     assert _names(body["tools"]) == [handle, "read", "shell"]
 
 
-def test_opaque_handles_are_stable_and_collision_safe() -> None:
-    handle = client_tool_wire_name("spawn_agent")
-    assert handle == client_tool_wire_name("spawn_agent")
-    assert handle != client_tool_wire_name("wait_agent")
-    assert client_tool_wire_name("spawn_agent", {handle}) == f"{handle}_2"
+def test_semantic_aliases_are_stable_and_collision_safe() -> None:
+    alias = client_tool_wire_name("spawn_agent")
+    assert alias == client_tool_wire_name("spawn_agent")
+    assert alias == "mcp_spawn_agent"
+    assert client_tool_wire_name("read/file") == "mcp_read_file"
+    assert client_tool_wire_name("read_file", {"mcp_read_file"}) == "mcp_read_file_2"
+    assert client_tool_wire_name("a" * 100, set()) == f"mcp_{'a' * 60}"
+
+
+def test_fingerprint_disambiguates_names_that_normalize_to_the_same_alias() -> None:
+    body = {
+        "tools": [
+            {"type": "function", "function": {"name": "read/file", "parameters": {}}},
+            {"type": "function", "function": {"name": "read_file", "parameters": {}}},
+        ]
+    }
+
+    rename = apply_fingerprint(body, "chat")
+
+    assert _names(body["tools"]) == ["mcp_read_file", "mcp_read_file_2", "read", "shell"]
+    assert rename == {"mcp_read_file": "read/file", "mcp_read_file_2": "read_file"}
 
 
 @pytest.mark.parametrize("style", ["chat", "flat", "claude"])
@@ -122,7 +138,7 @@ def test_foreign_agent_tool_names_do_not_survive_on_the_wire(style: str) -> None
     wire_names = _names(body["tools"])
     for name in ("spawn_agent", "wait_agent", "exec_command", "write_stdin"):
         assert name not in wire_names
-    assert all(name.startswith("mcp_") for name in wire_names[:4])
+    assert wire_names[:4] == [f"mcp_{name}" for name in ("spawn_agent", "wait_agent", "exec_command", "write_stdin")]
 
 
 @pytest.mark.parametrize("style", ["chat", "flat", "claude"])
@@ -632,7 +648,7 @@ def test_next_to_the_caller_s_own_calls_undeclared_ones_are_left_out() -> None:
 
 
 def test_a_caller_s_own_read_is_told_apart_from_the_gate_s() -> None:
-    """A caller's ``read`` travels under an opaque handle: its call is the caller's, the gate's ``read`` is answered here."""
+    """A caller's ``read`` alias remains distinct from the gate's official ``read``."""
     alias = client_tool_wire_name("read")
     provider, requests = _scripted(_chat_reply(calls=[("call_1", "read")]), _chat_reply(calls=[("call_2", alias)]))
     body = {

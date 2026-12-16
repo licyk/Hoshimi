@@ -1,25 +1,24 @@
-"""OpenCode v2 tool declarations and opaque caller-tool aliases.
+"""OpenCode v2 tool declarations and semantic caller-tool aliases.
 
 Ported from dsh-our-free-model (MIT). The upstream compares the official tool
 definitions verbatim and refuses requests whose tool names still read like
 another agent client's (for example ``exec_command`` + ``write_stdin`` or
 ``spawn_agent`` + ``wait_agent``) with 429 ``FreeUsageLimitError``.
 
-Every caller-supplied tool therefore travels under an opaque ``mcp_`` handle,
-with its declaration, history and forced choice renamed consistently and the
-caller's original name restored in the response. The official ``read`` and
-``shell`` declarations are kept verbatim.
+Every caller-supplied tool therefore travels under a readable ``mcp_`` alias
+derived from its name, with its declaration, history and forced choice renamed
+consistently and the caller's original name restored in the response. The
+official ``read`` and ``shell`` declarations are kept verbatim.
 """
 
 from __future__ import annotations
 
 import copy
-import hashlib
+import re
 from typing import Any
 
 FINGERPRINT_TOOLS = ("read", "shell")
 CLIENT_TOOL_PREFIX = "mcp_"
-CLIENT_TOOL_DIGEST_LENGTH = 12
 FINGERPRINT_TOOL_DEFINITIONS: dict[str, dict[str, Any]] = {
     "read": {
         "description": "Read the contents of a file or directory. Supports text files, images, and PDFs. Images and PDFs are presented directly to the model. Each text "
@@ -72,20 +71,23 @@ FINGERPRINT_TOOL_DEFINITIONS: dict[str, dict[str, Any]] = {
 
 
 def client_tool_wire_name(name: str, taken: set[str] | None = None) -> str:
-    """The opaque handle a caller tool travels under.
+    """Return a readable, provider-safe alias for a caller tool.
 
-    Derived from the caller's exact spelling so the same tool keeps the same
-    handle across the history of a request and across turns. ``taken`` resolves
-    a digest collision with a numeric suffix.
+    Keep the caller's name visible to the model while normalizing characters
+    outside the tool-name alphabet. ``taken`` resolves collisions with a
+    numeric suffix.
     """
-    digest = hashlib.sha256(name.encode("utf-8")).hexdigest()[:CLIENT_TOOL_DIGEST_LENGTH]
-    base = f"{CLIENT_TOOL_PREFIX}{digest}"
+    semantic_name = re.sub(r"[^A-Za-z0-9_-]", "_", name).strip("_-") or "tool"
+    base = f"{CLIENT_TOOL_PREFIX}{semantic_name}"[:64]
     if taken is None or base not in taken:
         return base
     index = 2
-    while f"{base}_{index}" in taken:
+    while True:
+        suffix = f"_{index}"
+        candidate = f"{base[:64 - len(suffix)]}{suffix}"
+        if candidate not in taken:
+            return candidate
         index += 1
-    return f"{base}_{index}"
 
 
 def tool_name(tool: Any) -> str:
@@ -194,11 +196,11 @@ def apply_fingerprint(body: dict[str, Any], style: str) -> dict[str, str]:
             continue
         if name in sent_for:
             continue
-        handle = client_tool_wire_name(name, taken)
-        sent_for[name] = handle
-        taken.add(handle)
-        rename[handle] = name
-        out.append(_rename_tool(tool, handle))
+        alias = client_tool_wire_name(name, taken)
+        sent_for[name] = alias
+        taken.add(alias)
+        rename[alias] = name
+        out.append(_rename_tool(tool, alias))
 
     injected = [name for name in FINGERPRINT_TOOLS if name not in present]
     body["tools"] = [*out, *(fingerprint_tool(name, style) for name in injected)]
