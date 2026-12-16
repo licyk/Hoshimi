@@ -1,19 +1,25 @@
-"""OpenCode v2 tool declarations and collision-safe request aliases.
+"""OpenCode v2 tool declarations and opaque caller-tool aliases.
 
-Ported from dsh-our-free-model src/upstream.js (f0b979f, MIT). The upstream
-compares tool descriptions and schemas, so preserve the declaration strings.
+Ported from dsh-our-free-model (MIT). The upstream compares the official tool
+definitions verbatim and refuses requests whose tool names still read like
+another agent client's (for example ``exec_command`` + ``write_stdin`` or
+``spawn_agent`` + ``wait_agent``) with 429 ``FreeUsageLimitError``.
+
+Every caller-supplied tool therefore travels under an opaque ``mcp_`` handle,
+with its declaration, history and forced choice renamed consistently and the
+caller's original name restored in the response. The official ``read`` and
+``shell`` declarations are kept verbatim.
 """
 
 from __future__ import annotations
 
 import copy
+import hashlib
 from typing import Any
 
 FINGERPRINT_TOOLS = ("read", "shell")
-# The free lane rejects the exec_command/write_stdin combination with
-# FreeUsageLimitError, even when each tool alone succeeds. Keep the caller's
-# schemas and execution semantics under provider-local names, including history.
-_TERMINAL_ALIASES = {"exec_command": "terminal_execute", "write_stdin": "terminal_send", "kill_session": "terminal_stop"}
+CLIENT_TOOL_PREFIX = "mcp_"
+CLIENT_TOOL_DIGEST_LENGTH = 12
 FINGERPRINT_TOOL_DEFINITIONS: dict[str, dict[str, Any]] = {
     "read": {
         "description": "Read the contents of a file or directory. Supports text files, images, and PDFs. Images and PDFs are presented directly to the model. Each text "
@@ -63,6 +69,23 @@ FINGERPRINT_TOOL_DEFINITIONS: dict[str, dict[str, Any]] = {
         },
     },
 }
+
+
+def client_tool_wire_name(name: str, taken: set[str] | None = None) -> str:
+    """The opaque handle a caller tool travels under.
+
+    Derived from the caller's exact spelling so the same tool keeps the same
+    handle across the history of a request and across turns. ``taken`` resolves
+    a digest collision with a numeric suffix.
+    """
+    digest = hashlib.sha256(name.encode("utf-8")).hexdigest()[:CLIENT_TOOL_DIGEST_LENGTH]
+    base = f"{CLIENT_TOOL_PREFIX}{digest}"
+    if taken is None or base not in taken:
+        return base
+    index = 2
+    while f"{base}_{index}" in taken:
+        index += 1
+    return f"{base}_{index}"
 
 
 def tool_name(tool: Any) -> str:
@@ -149,32 +172,33 @@ def apply_fingerprint(body: dict[str, Any], style: str) -> dict[str, str]:
     """Add v2 declarations and return sent-name to caller-name aliases, in place."""
     raw_tools = body.get("tools")
     tools = raw_tools if isinstance(raw_tools, list) else []
-    taken = {tool_name(tool) for tool in tools}
-    seen: set[str] = set()
+    taken: set[str] = set()
+    seen_gate: set[str] = set()
     present: set[str] = set()
+    sent_for: dict[str, str] = {}
     rename: dict[str, str] = {}
     out: list[Any] = []
     for tool in tools:
         name = tool_name(tool)
-        if name not in FINGERPRINT_TOOLS and name not in _TERMINAL_ALIASES:
+        if name in FINGERPRINT_TOOLS:
+            if name in seen_gate:
+                continue
+            seen_gate.add(name)
+            if _carries_definition(tool, name, style):
+                present.add(name)
+                taken.add(name)
+                out.append(tool)
+                continue
+        if not name:
             out.append(tool)
             continue
-        if name in seen:
+        if name in sent_for:
             continue
-        seen.add(name)
-        if name in FINGERPRINT_TOOLS and _carries_definition(tool, name, style):
-            present.add(name)
-            out.append(tool)
-            continue
-        base_alias = _TERMINAL_ALIASES.get(name, f"{name}_client")
-        alias = base_alias
-        index = 2
-        while alias in taken:
-            alias = f"{base_alias}{index}"
-            index += 1
-        taken.add(alias)
-        rename[alias] = name
-        out.append(_rename_tool(tool, alias))
+        handle = client_tool_wire_name(name, taken)
+        sent_for[name] = handle
+        taken.add(handle)
+        rename[handle] = name
+        out.append(_rename_tool(tool, handle))
 
     injected = [name for name in FINGERPRINT_TOOLS if name not in present]
     body["tools"] = [*out, *(fingerprint_tool(name, style) for name in injected)]

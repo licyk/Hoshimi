@@ -57,8 +57,8 @@ ANONYMOUS_EXTENSIONS: dict[str, Any] = {"hoshimi_transport": "opencode"}
 
 # The longest a free-tier refusal keeps the lane dark, whatever the station's
 # own `Retry-After` says. The same cap as dsh-our-free-model's
-# `LANE_QUOTA_MAX_MS`: the free tier meters per egress and answers a burned one
-# in hours, and the station's number outlived the condition it described.
+# `LANE_QUOTA_MAX_MS`: the free tier answers refusals with an hours-long
+# `Retry-After`, and that number can outlive the condition it described.
 QUOTA_HOLD_MAX_SECONDS = 30 * 60
 
 # Models served by /inference/openai/v1/responses instead of /chat/completions.
@@ -383,8 +383,9 @@ class OpencodeProvider(OpenAiCompatProvider):
         """One upstream request: each chunk, and for a tool call whether it is to one of the caller's tools.
 
         Calls are told apart by the name the model was sent, before aliases
-        are undone: a caller's own ``read`` travels as ``read_client`` beside
-        the gate's ``read``. On a keyed account every tool is the caller's.
+        are undone: a caller's own ``read`` travels under an opaque handle
+        beside the gate's ``read``. On a keyed account every tool is the
+        caller's.
         """
         wire = self.model_wire(model)
         context = identity.get()

@@ -355,9 +355,9 @@ class Provider(ABC):
     # The ceiling on a hold the station *did* name a time for. None trusts the
     # station's number without limit. A lane sets one when the station's
     # number is a claim about an allowance the lane cannot verify and a stale
-    # hold costs more than a refused request: OpenCode's free tier meters per
-    # egress and answers in hours, and one such hold kept a model dark for
-    # half an hour after the upstream had started answering again.
+    # hold costs more than a refused request: OpenCode's free tier answers a
+    # refusal with an hours-long Retry-After, and one such hold kept a model
+    # dark for half an hour after the upstream had started answering again.
     quota_hold_max_seconds: ClassVar[float | None] = None
     # The same question with a different answer: a safety block comes with no
     # time field at all and is not the same event as running out of allowance.

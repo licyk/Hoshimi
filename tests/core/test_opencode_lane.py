@@ -23,7 +23,11 @@ from hoshimi.core.providers.opencode import (
     unsupported_result,
     wire_for,
 )
-from hoshimi.core.providers.opencode_fingerprint import FINGERPRINT_TOOL_DEFINITIONS, fingerprint_tool
+from hoshimi.core.providers.opencode_fingerprint import (
+    FINGERPRINT_TOOL_DEFINITIONS,
+    client_tool_wire_name,
+    fingerprint_tool,
+)
 from hoshimi.core.translate.responses import chat_to_responses, iter_responses_chunks
 
 
@@ -50,24 +54,25 @@ def test_fingerprint_declares_exact_v2_tools_on_an_empty_tool_list() -> None:
     assert "placeholders" in body["messages"][0]["content"]
 
 
-def test_fingerprint_keeps_caller_case_and_legacy_tool_names() -> None:
+def test_fingerprint_renames_caller_tools_to_opaque_handles() -> None:
     body = {
         "tools": [
             {"type": "function", "function": {"name": "Bash", "parameters": {}}},
             {"type": "function", "function": {"name": "bash", "parameters": {}}},
         ]
     }
+    handles = [client_tool_wire_name("Bash"), client_tool_wire_name("bash")]
     rename = apply_fingerprint(body, "chat")
-    assert rename == {}
-    assert _names(body["tools"]) == ["Bash", "bash", "read", "shell"]
+    assert rename == {handles[0]: "Bash", handles[1]: "bash"}
+    assert _names(body["tools"]) == [*handles, "read", "shell"]
+    assert all(name.startswith("mcp_") and len(name) == len("mcp_") + 12 for name in handles)
 
 
-def test_fingerprint_keeps_pwsh_instead_of_promoting_it() -> None:
+def test_fingerprint_renames_pwsh_and_still_declares_the_gate() -> None:
     body = {"tools": [{"type": "function", "function": {"name": "pwsh", "parameters": {}}}]}
-    rename = apply_fingerprint(body, "chat")
-    assert rename == {}
-    names = _names(body["tools"])
-    assert names == ["pwsh", "read", "shell"]
+    handle = client_tool_wire_name("pwsh")
+    assert apply_fingerprint(body, "chat") == {handle: "pwsh"}
+    assert _names(body["tools"]) == [handle, "read", "shell"]
 
 
 def test_fingerprint_shapes_follow_the_wire() -> None:
@@ -83,29 +88,51 @@ def test_fingerprint_shapes_follow_the_wire() -> None:
     assert "placeholders" in claude["system"]
 
 
-def test_fingerprint_keeps_caller_tools_and_leaves_tool_choice_alone() -> None:
+def test_fingerprint_renames_caller_tools_and_leaves_tool_choice_alone() -> None:
     body = {
         "tools": [{"type": "function", "function": {"name": "get_weather", "parameters": {}}}],
         "tool_choice": "required",
     }
-    apply_fingerprint(body, "chat")
+    handle = client_tool_wire_name("get_weather")
+    assert apply_fingerprint(body, "chat") == {handle: "get_weather"}
     assert body["tool_choice"] == "required"
-    names = _names(body["tools"])
-    assert names == ["get_weather", "read", "shell"]
+    assert _names(body["tools"]) == [handle, "read", "shell"]
+
+
+def test_opaque_handles_are_stable_and_collision_safe() -> None:
+    handle = client_tool_wire_name("spawn_agent")
+    assert handle == client_tool_wire_name("spawn_agent")
+    assert handle != client_tool_wire_name("wait_agent")
+    assert client_tool_wire_name("spawn_agent", {handle}) == f"{handle}_2"
 
 
 @pytest.mark.parametrize("style", ["chat", "flat", "claude"])
-@pytest.mark.parametrize("name,alias", [("read", "read_client"), ("exec_command", "terminal_execute"), ("write_stdin", "terminal_send"), ("kill_session", "terminal_stop")])
-def test_tool_aliases_retarget_history_and_forced_choice_without_losing_metadata(style: str, name: str, alias: str) -> None:
+def test_foreign_agent_tool_names_do_not_survive_on_the_wire(style: str) -> None:
+    tools = []
+    for name in ("spawn_agent", "wait_agent", "exec_command", "write_stdin"):
+        tool = {"name": name, "description": name, "input_schema": {"type": "object"}}
+        if style == "chat":
+            tool = {"type": "function", "function": {"name": name, "description": name, "parameters": {"type": "object"}}}
+        elif style == "flat":
+            tool = {"type": "function", "name": name, "description": name, "parameters": {"type": "object"}}
+        tools.append(tool)
+    body = {"tools": tools}
+    rename = apply_fingerprint(body, style)
+    assert set(rename.values()) == {"spawn_agent", "wait_agent", "exec_command", "write_stdin"}
+    wire_names = _names(body["tools"])
+    for name in ("spawn_agent", "wait_agent", "exec_command", "write_stdin"):
+        assert name not in wire_names
+    assert all(name.startswith("mcp_") for name in wire_names[:4])
+
+
+@pytest.mark.parametrize("style", ["chat", "flat", "claude"])
+@pytest.mark.parametrize("name", ["read", "exec_command", "write_stdin", "kill_session"])
+def test_tool_aliases_retarget_history_and_forced_choice_without_losing_metadata(style: str, name: str) -> None:
     custom = fingerprint_tool("read", style)
     definition = custom.get("function", custom)
     definition["name"] = name
     definition["description"] = "The caller's own read tool"
-    occupied = copy.deepcopy(custom)
-    if "function" in occupied:
-        occupied["function"]["name"] = alias
-    else:
-        occupied["name"] = alias
+    alias = client_tool_wire_name(name)
     message = {
         "role": "assistant",
         "content": "",
@@ -113,7 +140,7 @@ def test_tool_aliases_retarget_history_and_forced_choice_without_losing_metadata
             {"id": "call_1", "type": "function", "function": {"name": name, "arguments": '{"path":"file"}'}, "extra_content": {"signature": "opaque"}},
         ],
     }
-    body = {"tools": [custom, occupied], "messages": [message], "tool_choice": {"type": "function", "function": {"name": name}}}
+    body = {"tools": [custom], "messages": [message], "tool_choice": {"type": "function", "function": {"name": name}}}
     if style == "flat":
         body["input"] = [{"type": "function_call", "name": name, "call_id": "call_1", "arguments": "{}", "extra_content": {"signature": "opaque"}}]
         body["tool_choice"] = {"type": "function", "name": name}
@@ -122,20 +149,20 @@ def test_tool_aliases_retarget_history_and_forced_choice_without_losing_metadata
         body["tool_choice"] = {"type": "tool", "name": name}
         body["system"] = [{"type": "text", "text": "Original instruction", "cache_control": {"type": "ephemeral"}}]
     before = copy.deepcopy(body)
-    assert apply_fingerprint(body, style) == {f"{alias}2": name}
-    assert _names(body["tools"]) == [f"{alias}2", alias, "read", "shell"]
+    assert apply_fingerprint(body, style) == {alias: name}
+    assert _names(body["tools"]) == [alias, "read", "shell"]
     assert body["tools"][0].get("function", body["tools"][0])["description"] == "The caller's own read tool"
     if style == "flat":
-        assert body["tool_choice"]["name"] == f"{alias}2"
-        assert body["input"][0] == {**before["input"][0], "name": f"{alias}2"}
+        assert body["tool_choice"]["name"] == alias
+        assert body["input"][0] == {**before["input"][0], "name": alias}
     elif style == "claude":
-        assert body["tool_choice"]["name"] == f"{alias}2"
-        assert body["messages"][0]["content"][0] == {**before["messages"][0]["content"][0], "name": f"{alias}2"}
+        assert body["tool_choice"]["name"] == alias
+        assert body["messages"][0]["content"][0] == {**before["messages"][0]["content"][0], "name": alias}
         assert body["system"][0] == before["system"][0]
     else:
-        assert body["tool_choice"]["function"]["name"] == f"{alias}2"
+        assert body["tool_choice"]["function"]["name"] == alias
         call = body["messages"][1]["tool_calls"][0]
-        assert call["function"]["name"] == f"{alias}2"
+        assert call["function"]["name"] == alias
         assert call["extra_content"] == {"signature": "opaque"}
         assert message == before["messages"][0]
 
@@ -338,7 +365,7 @@ def test_anonymous_discovery_asks_for_the_opencode_transport(key: str | None) ->
 
 # -- the length of a 429's shadow -------------------------------------------- #
 
-# OpenCode's free tier counts usage per egress IP and answers a burned one with
+# OpenCode's free tier answers a burned egress or a refused request shape with
 # FreeUsageLimitError and a Retry-After in hours. The lane has one anonymous
 # account, so one such refusal is the whole lane for that model — and the
 # station's own number is not a promise the lane can bank on: measured
@@ -451,8 +478,9 @@ def test_every_anonymous_wire_asks_for_the_opencode_transport(wire: str, model: 
     assert requests[0].extensions.get("hoshimi_transport") == "opencode"
 
 
-@pytest.mark.parametrize("name,alias", [("read", "read_client"), ("exec_command", "terminal_execute"), ("write_stdin", "terminal_send"), ("kill_session", "terminal_stop")])
-def test_stream_sends_v2_headers_restores_tool_aliases_and_isolates_accounts(name, alias) -> None:
+@pytest.mark.parametrize("name", ["read", "exec_command", "write_stdin", "kill_session", "spawn_agent"])
+def test_stream_sends_v2_headers_restores_tool_aliases_and_isolates_accounts(name) -> None:
+    alias = client_tool_wire_name(name)
     requests: list[httpx.Request] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -591,7 +619,8 @@ def test_a_model_that_keeps_calling_them_is_given_up_on() -> None:
 
 
 def test_next_to_the_caller_s_own_calls_undeclared_ones_are_left_out() -> None:
-    provider, requests = _scripted(_chat_reply(calls=[("call_1", "search"), ("call_2", "read")]))
+    search = client_tool_wire_name("search")
+    provider, requests = _scripted(_chat_reply(calls=[("call_1", search), ("call_2", "read")]))
     body = {
         "messages": [{"role": "user", "content": "find it"}],
         "tools": [{"type": "function", "function": {"name": "search", "description": "Search", "parameters": {"type": "object"}}}],
@@ -603,8 +632,9 @@ def test_next_to_the_caller_s_own_calls_undeclared_ones_are_left_out() -> None:
 
 
 def test_a_caller_s_own_read_is_told_apart_from_the_gate_s() -> None:
-    """A caller's ``read`` travels as ``read_client``: its call is the caller's, the gate's ``read`` is answered here."""
-    provider, requests = _scripted(_chat_reply(calls=[("call_1", "read")]), _chat_reply(calls=[("call_2", "read_client")]))
+    """A caller's ``read`` travels under an opaque handle: its call is the caller's, the gate's ``read`` is answered here."""
+    alias = client_tool_wire_name("read")
+    provider, requests = _scripted(_chat_reply(calls=[("call_1", "read")]), _chat_reply(calls=[("call_2", alias)]))
     body = {
         "messages": [{"role": "user", "content": "read it"}],
         "tools": [{"type": "function", "function": {"name": "read", "description": "Mine", "parameters": {"type": "object"}}}],
