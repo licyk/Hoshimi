@@ -11,6 +11,7 @@ import threading
 import time
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 from typing import Any
 from urllib.parse import parse_qs, quote, urlsplit
 
@@ -227,10 +228,22 @@ class _Server(ThreadingHTTPServer):
     threads are waited for here: ``block_on_close`` makes ``server_close`` join
     them, and ``daemon_threads`` is what keeps a stalled browser from keeping
     the process alive at exit.
+
+    ``server_bind`` skips ``HTTPServer``'s ``socket.getfqdn``: the callback
+    listens on a numeric loopback address and never uses ``server_name``, while
+    the reverse lookup stalls for about half a minute on a macOS runner whose
+    ``127.0.0.1`` has no prompt reverse answer. The login URL is published only
+    after this bind, so the stall held the browser URL back from the panel.
     """
 
     daemon_threads = True
     block_on_close = True
+
+    def server_bind(self) -> None:
+        TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = str(host)
+        self.server_port = port
 
 
 def _make_handler(path: str, answers: queue.Queue[dict[str, str]], state: str | None) -> type[BaseHTTPRequestHandler]:
