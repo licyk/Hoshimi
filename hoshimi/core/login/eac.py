@@ -21,17 +21,16 @@ directory, not on any one account.
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
-import secrets
+import os
 import time
 from collections.abc import Callable
 from functools import partial
 from typing import Any
 
 import httpx
-import base64
-import hashlib
-import os
 
 from hoshimi.core.eac_relay import default_eac_account, relay_credential, validate_relay
 from hoshimi.core.eac_user import read_eac_user, write_eac_user

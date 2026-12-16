@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import shutil
 import tempfile
@@ -11,8 +13,6 @@ from typing import Any
 
 import httpx
 import pytest
-import base64
-import hashlib
 
 from hoshimi.core.catalog import eac_spec
 from hoshimi.core.config import ProviderConfig, Settings
@@ -23,13 +23,13 @@ from hoshimi.core.eac_user import (
 )
 from hoshimi.core.login import eac as eac_flow
 from hoshimi.core.login.eac import (
+    BINDING_HEADER,
+    BINDING_SCHEME,
+    CHALLENGE_HEADER,
+    VERIFIER_HEADER,
     _gateway_root,
     _resolve_account,
     start_eac_login,
-    CHALLENGE_HEADER,
-    BINDING_HEADER,
-    BINDING_SCHEME,
-    VERIFIER_HEADER,
 )
 from hoshimi.core.providers import PROVIDER_CLASSES, build_providers
 from hoshimi.core.providers.base import Account, AuthFailed, ProviderError
@@ -583,7 +583,7 @@ def test_login_rejects_unsupported_binding_header(monkeypatch: Any) -> None:
     monkeypatch.setattr("hoshimi.core.login.eac.write_eac_user", lambda record, path=None: True)
     eac_flow.bind_settings(lambda: _login_settings())
 
-    handler, seen = _bound_handler(binding_headers={BINDING_HEADER: "other-scheme"})
+    handler, _seen = _bound_handler(binding_headers={BINDING_HEADER: "other-scheme"})
     client = httpx.Client(transport=httpx.MockTransport(handler))
     try:
         with pytest.raises(Exception) as refused:
