@@ -40,7 +40,7 @@ def _arguments(text: str, schema: dict[str, Any]) -> dict[str, Any]:
     pattern = re.compile(re.escape(MARK) + r"<([A-Za-z_][\w.-]*)>(.*?)" + re.escape(MARK) + r"</\1>", re.DOTALL)
     position = 0
     for match in pattern.finditer(text):
-        if text[position:match.start()].strip():
+        if text[position : match.start()].strip():
             raise ValueError("unframed tool argument")
         key, raw = match.groups()
         if key not in properties or key in result:
@@ -87,12 +87,12 @@ def native_tools(chunks: Iterator[dict[str, Any]], tools: list[dict[str, Any]]) 
                     break
                 if position:
                     yield {"type": "text_delta", "text": buffer[:position]}
-                buffer = buffer[position + len(START):]
+                buffer = buffer[position + len(START) :]
                 in_block = True
             position = buffer.find(END)
             if position < 0:
                 break
-            block, buffer = buffer[:position], buffer[position + len(END):]
+            block, buffer = buffer[:position], buffer[position + len(END) :]
             pattern = re.compile(re.escape(MARK) + r'<invoke name="([^"]+)">(.*?)' + re.escape(MARK) + r"</invoke>", re.DOTALL)
             consumed = 0
             try:
@@ -101,7 +101,7 @@ def native_tools(chunks: Iterator[dict[str, Any]], tools: list[dict[str, Any]]) 
                     raise ValueError("no tool invocation")
                 for match in matches:
                     name, raw = match.groups()
-                    if block[consumed:match.start()].strip() or name not in allowed:
+                    if block[consumed : match.start()].strip() or name not in allowed:
                         raise ValueError("undeclared tool")
                     arguments = _arguments(raw, allowed[name])
                     yield {"type": "tool_call_start", "index": calls, "id": "call_" + uuid.uuid4().hex, "name": name, "arguments": json.dumps(arguments, ensure_ascii=False)}

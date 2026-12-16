@@ -15,21 +15,37 @@ from hoshimi.core.providers.trae import TraeProvider
 from hoshimi.core.translate.anthropic import iter_anthropic_chunks
 
 
-@pytest.mark.parametrize(("provider", "code", "expected"), [
-    ("minimax-chat", 1002, RequestThrottled), ("minimax-chat", 1039, RequestThrottled),
-    ("minimax-chat", 1041, RequestThrottled), ("minimax-chat", 2056, QuotaExceeded),
-    ("minimax-chat", 1008, QuotaExceeded), ("minimax-chat", 2049, AuthFailed),
-    ("minimax-chat", 2069, ModelGone), ("minimax-chat", 2013, ProviderError),
-    ("zhipu", "1302", RequestThrottled), ("zai-api", "1305", RequestThrottled),
-    ("zai-coding-cn", "1308", QuotaExceeded), ("zhipu", "1113", QuotaExceeded),
-    ("zhipu", "1003", AuthFailed), ("zhipu", "1211", ModelGone),
-    ("zhipu", "1261", ContextOverflow), ("zhipu", "1313", ProviderError),
-    ("trae", 4011, RequestThrottled), ("trae", 4008, QuotaExceeded),
-    ("qoder", "105", AuthFailed), ("qoder", "110", QuotaExceeded),
-    ("zcode", 1002, AuthFailed), ("zcode", 3012, ProviderError),
-    ("zcode", 3007, ProviderError), ("loomy", "402", QuotaExceeded),
-    ("raccoon", 402, QuotaExceeded), ("lobsterai", 40101, AuthFailed),
-])
+@pytest.mark.parametrize(
+    ("provider", "code", "expected"),
+    [
+        ("minimax-chat", 1002, RequestThrottled),
+        ("minimax-chat", 1039, RequestThrottled),
+        ("minimax-chat", 1041, RequestThrottled),
+        ("minimax-chat", 2056, QuotaExceeded),
+        ("minimax-chat", 1008, QuotaExceeded),
+        ("minimax-chat", 2049, AuthFailed),
+        ("minimax-chat", 2069, ModelGone),
+        ("minimax-chat", 2013, ProviderError),
+        ("zhipu", "1302", RequestThrottled),
+        ("zai-api", "1305", RequestThrottled),
+        ("zai-coding-cn", "1308", QuotaExceeded),
+        ("zhipu", "1113", QuotaExceeded),
+        ("zhipu", "1003", AuthFailed),
+        ("zhipu", "1211", ModelGone),
+        ("zhipu", "1261", ContextOverflow),
+        ("zhipu", "1313", ProviderError),
+        ("trae", 4011, RequestThrottled),
+        ("trae", 4008, QuotaExceeded),
+        ("qoder", "105", AuthFailed),
+        ("qoder", "110", QuotaExceeded),
+        ("zcode", 1002, AuthFailed),
+        ("zcode", 3012, ProviderError),
+        ("zcode", 3007, ProviderError),
+        ("loomy", "402", QuotaExceeded),
+        ("raccoon", 402, QuotaExceeded),
+        ("lobsterai", 40101, AuthFailed),
+    ],
+)
 @pytest.mark.parametrize("streamed", [False, True])
 def test_business_code_precedes_http_status(provider, code, expected, streamed):
     payload = {"base_resp": {"status_code": code, "status_msg": "refused"}} if provider.startswith("minimax") else {"error": {"code": code, "message": "refused"}}
@@ -75,10 +91,13 @@ def test_minimax_success_status_and_unknown_error():
     assert error is not None and error.should_retry is False
 
 
-@pytest.mark.parametrize(("cls", "frame"), [
-    (MinimaxProvider, 'data: {"base_resp":{"status_code":2056,"status_msg":"usage limit exceeded"}}\n\n'),
-    (TraeProvider, 'event: error\ndata: {"code":4008,"message":"credit exhausted"}\n\n'),
-])
+@pytest.mark.parametrize(
+    ("cls", "frame"),
+    [
+        (MinimaxProvider, 'data: {"base_resp":{"status_code":2056,"status_msg":"usage limit exceeded"}}\n\n'),
+        (TraeProvider, 'event: error\ndata: {"code":4008,"message":"credit exhausted"}\n\n'),
+    ],
+)
 def test_native_station_streams_reach_shared_cooldown(cls, frame):
     calls = []
 
@@ -150,13 +169,16 @@ def test_the_header_still_wins_over_the_reset_instant():
     assert error is not None and error.retry_after == 12
 
 
-@pytest.mark.parametrize(("message", "expected"), [
-    ('{"error":{"message":"slow down"}}', "account_model"),
-    ('{"error":{"message":"rate limit reached for this model"}}', "account_model"),
-    # The one reading that covers every id is the account's own balance.
-    ('{"error":{"message":"余额不足，请充值"}}', "account"),
-    ('{"error":{"message":"insufficient credit on this account"}}', "account"),
-])
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ('{"error":{"message":"slow down"}}', "account_model"),
+        ('{"error":{"message":"rate limit reached for this model"}}', "account_model"),
+        # The one reading that covers every id is the account's own balance.
+        ('{"error":{"message":"余额不足，请充值"}}', "account"),
+        ('{"error":{"message":"insufficient credit on this account"}}', "account"),
+    ],
+)
 def test_a_bare_429_holds_the_model_unless_the_balance_is_named(message, expected):
     """A 429 without a business code names a limit, not whose limit it is."""
     error = provider_refusal("unlisted-station", message, status=429)

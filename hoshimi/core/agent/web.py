@@ -85,14 +85,20 @@ def fetch(ctx: ToolContext, url: str) -> tuple[str, str, str]:
     current = check_url(url)
     for _ in range(MAX_REDIRECTS + 1):
         ctx.check()
-        with _client(ctx, current) as client, client.stream("GET", current, headers={"User-Agent": USER_AGENT, "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5"}) as response:
+        with (
+            _client(ctx, current) as client,
+            client.stream("GET", current, headers={"User-Agent": USER_AGENT, "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5"}) as response,
+        ):
             if response.is_redirect and "location" in response.headers:
                 current = check_url(urljoin(current, response.headers["location"]))
                 continue
             if response.status_code >= 400:
                 raise ToolError(f"{current} answered {response.status_code} {response.reason_phrase}.")
             kind = response.headers.get("content-type", "").split(";")[0].strip().lower()
-            if kind and not (kind.startswith("text/") or kind in ("application/json", "application/xml", "application/xhtml+xml", "application/rss+xml", "application/atom+xml", "application/javascript")):
+            if kind and not (
+                kind.startswith("text/")
+                or kind in ("application/json", "application/xml", "application/xhtml+xml", "application/rss+xml", "application/atom+xml", "application/javascript")
+            ):
                 raise ToolError(f"{current} is {kind}, not a page or text; only text can be read.")
             body = bytearray()
             for chunk in response.iter_bytes():
@@ -134,7 +140,28 @@ def _web_fetch(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
 
 # -- HTML as Markdown -------------------------------------------------------------- #
 _SKIP = {"script", "style", "noscript", "template", "svg", "iframe", "head", "nav", "footer", "form", "button", "select", "canvas", "dialog"}
-_BLOCK = {"p", "div", "section", "article", "main", "header", "aside", "figure", "figcaption", "blockquote", "details", "summary", "dl", "dt", "dd", "address", "table", "ul", "ol", "hr"}
+_BLOCK = {
+    "p",
+    "div",
+    "section",
+    "article",
+    "main",
+    "header",
+    "aside",
+    "figure",
+    "figcaption",
+    "blockquote",
+    "details",
+    "summary",
+    "dl",
+    "dt",
+    "dd",
+    "address",
+    "table",
+    "ul",
+    "ol",
+    "hr",
+}
 _VOID = {"br", "hr", "img", "input", "meta", "link", "area", "base", "col", "embed", "source", "track", "wbr", "param"}
 
 

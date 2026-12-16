@@ -63,9 +63,9 @@ def latest_release(payload: object) -> str | None:
     releases = payload.get("releases")
     if isinstance(releases, dict):
         live = [
-            version for version, files in releases.items()
-            if release_version(version) is not None
-            and not (isinstance(files, list) and files and all(isinstance(f, dict) and f.get("yanked") for f in files))
+            version
+            for version, files in releases.items()
+            if release_version(version) is not None and not (isinstance(files, list) and files and all(isinstance(f, dict) and f.get("yanked") for f in files))
         ]
         if live:
             return max(live, key=lambda version: release_version(version) or ())
@@ -88,8 +88,13 @@ class UpdateChecker:
     """Asks PyPI for the newest release on a timer; ``state`` is the last answer."""
 
     def __init__(
-        self, *, current: str = VERSION, url: str = PYPI_URL, timeout: float = FETCH_TIMEOUT,
-        interval: float = CHECK_INTERVAL_SECONDS, network: NetworkPolicy | None = None,
+        self,
+        *,
+        current: str = VERSION,
+        url: str = PYPI_URL,
+        timeout: float = FETCH_TIMEOUT,
+        interval: float = CHECK_INTERVAL_SECONDS,
+        network: NetworkPolicy | None = None,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
         self.current = current

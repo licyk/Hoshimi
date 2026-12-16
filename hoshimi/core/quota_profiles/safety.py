@@ -114,11 +114,7 @@ def same_origin(a: str, b: str) -> bool:
         first, second = urlsplit(a.strip()), urlsplit(b.strip())
     except ValueError:
         return False
-    return (
-        first.scheme.lower() == second.scheme.lower()
-        and (first.hostname or "").lower() == (second.hostname or "").lower()
-        and _port(first) == _port(second)
-    )
+    return first.scheme.lower() == second.scheme.lower() and (first.hostname or "").lower() == (second.hostname or "").lower() and _port(first) == _port(second)
 
 
 def _port(parts: object) -> int | None:

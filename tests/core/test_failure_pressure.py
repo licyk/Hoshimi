@@ -46,11 +46,7 @@ from hoshimi.core.providers.openai_compat import raise_for_status
 
 # Measured on 2026-10-05: four unrelated uids all answered with this, and the
 # payload's own `actions` list offers SWITCH_MODEL with no account option.
-SATURATED_BODY = (
-    '{"code":14003,"msg":"too many requests",'
-    '"displayMsg":{"zh":"模型繁忙，请换模型或稍后重试"},'
-    '"actions":["SWITCH_MODEL","SUBMIT_FEEDBACK","RETRY"]}'
-)
+SATURATED_BODY = '{"code":14003,"msg":"too many requests","displayMsg":{"zh":"模型繁忙，请换模型或稍后重试"},"actions":["SWITCH_MODEL","SUBMIT_FEEDBACK","RETRY"]}'
 
 # Measured as HTTP 403 across four accounts, and unrelated to what was asked.
 POLICY_BLOCK_BODY = '{"code":11140,"msg":"request illegal","requestId":"a-uuid"}'

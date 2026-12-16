@@ -26,7 +26,9 @@ def _cline_client() -> httpx.Client:
             return httpx.Response(200, json={"device_code": "dc", "user_code": "UC", "verification_uri": "https://web.workos.com", "expires_in": 900, "interval": 1})
         if path.endswith("/authenticate"):
             return httpx.Response(200, json={"access_token": "raw", "refresh_token": "wr"})
-        return httpx.Response(200, json={"success": True, "data": {"accessToken": "workos:jwt", "refreshToken": "cr", "userInfo": {"clineUserId": "usr-1", "email": "a@example.com"}}})
+        return httpx.Response(
+            200, json={"success": True, "data": {"accessToken": "workos:jwt", "refreshToken": "cr", "userInfo": {"clineUserId": "usr-1", "email": "a@example.com"}}}
+        )
 
     return httpx.Client(transport=httpx.MockTransport(handler))
 

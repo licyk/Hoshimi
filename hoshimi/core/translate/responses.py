@@ -27,18 +27,14 @@ def _reject(condition: bool, message: str) -> None:
 def responses_to_chat(body: dict[str, Any]) -> dict[str, Any]:
     """Convert an OpenAI Responses request body into a Chat Completions body."""
     _reject(
-        isinstance(body.get("previous_response_id"), str)
-        or bool(body.get("previous_response_id")),
-        "This stateless endpoint does not support `previous_response_id`. "
-        "Send the full conversation in `input` each time.",
+        isinstance(body.get("previous_response_id"), str) or bool(body.get("previous_response_id")),
+        "This stateless endpoint does not support `previous_response_id`. Send the full conversation in `input` each time.",
     )
     text = body.get("text")
     if _is_object(text):
         fmt = text.get("format")
         if _is_object(fmt) and fmt.get("type") not in (None, "text"):
-            raise ResponsesRequestError(
-                "Structured output (`text.format`) is not supported by this stateless gateway."
-            )
+            raise ResponsesRequestError("Structured output (`text.format`) is not supported by this stateless gateway.")
 
     instructions = body.get("instructions")
     messages: list[dict[str, Any]] = []
@@ -112,12 +108,8 @@ def _convert_input_items(items: list[Any]) -> list[dict[str, Any]]:
                     {
                         "role": "assistant",
                         "content": _message_text(content),
-                        **(
-                            {"tool_calls": item["tool_calls"]}
-                            if isinstance(item.get("tool_calls"), list)
-                            else {}
-                        ),
-                    }
+                        **({"tool_calls": item["tool_calls"]} if isinstance(item.get("tool_calls"), list) else {}),
+                    },
                 )
             else:
                 messages.append({"role": "user", "content": _user_content(content)})
@@ -133,12 +125,11 @@ def _convert_input_items(items: list[Any]) -> list[dict[str, Any]]:
                             "type": "function",
                             "function": {
                                 "name": _function_transport_name(item),
-                                "arguments": json.dumps({"input": item.get("input", "")}, ensure_ascii=False)
-                                if kind == "custom_tool_call" else item.get("arguments") or "{}",
+                                "arguments": json.dumps({"input": item.get("input", "")}, ensure_ascii=False) if kind == "custom_tool_call" else item.get("arguments") or "{}",
                             },
                         }
                     ],
-                }
+                },
             )
         elif kind in ("function_call_output", "custom_tool_call_output"):
             output = item.get("output")
@@ -214,11 +205,7 @@ def _user_content(content: Any) -> Any:
 
 def custom_tool_names(tools: Any) -> frozenset[str]:
     """The declared custom tools whose function transport must be unwrapped."""
-    return frozenset(
-        tool["name"] for tool in tools or []
-        if _is_object(tool) and tool.get("type") == "custom"
-        and isinstance(tool.get("name"), str) and tool["name"]
-    )
+    return frozenset(tool["name"] for tool in tools or [] if _is_object(tool) and tool.get("type") == "custom" and isinstance(tool.get("name"), str) and tool["name"])
 
 
 def _function_transport_name(tool: dict[str, Any]) -> Any:
@@ -273,14 +260,19 @@ def _convert_responses_tools(tools: Any) -> list[dict[str, Any]]:
         if tool.get("type") == "namespace" and isinstance(tool.get("name"), str):
             children = tool.get("tools")
             if isinstance(children, list):
-                out.extend(_convert_responses_tools([
-                    {
-                        **child,
-                        "name": _function_transport_name({**child, "namespace": tool["name"]}),
-                        "description": "\n\n".join(text for text in [tool.get("description"), child.get("description")] if isinstance(text, str) and text),
-                    }
-                    for child in children if _is_object(child) and child.get("type") == "function"
-                ]))
+                out.extend(
+                    _convert_responses_tools(
+                        [
+                            {
+                                **child,
+                                "name": _function_transport_name({**child, "namespace": tool["name"]}),
+                                "description": "\n\n".join(text for text in [tool.get("description"), child.get("description")] if isinstance(text, str) and text),
+                            }
+                            for child in children
+                            if _is_object(child) and child.get("type") == "function"
+                        ]
+                    )
+                )
             continue
         if tool.get("type") not in ("function", "custom"):
             continue
@@ -291,8 +283,7 @@ def _convert_responses_tools(tools: Any) -> list[dict[str, Any]]:
             "type": "function",
             "function": {
                 "name": name,
-                "parameters": tool.get("parameters")
-                or {"type": "object", "properties": {}},
+                "parameters": tool.get("parameters") or {"type": "object", "properties": {}},
             },
         }
         if isinstance(tool.get("description"), str):
@@ -376,9 +367,7 @@ def _input_items(messages: list[Any]) -> list[dict[str, Any]]:
         if role == "tool":
             call_id = message.get("tool_call_id")
             if isinstance(call_id, str) and call_id:
-                items.append(
-                    {"type": "function_call_output", "call_id": call_id, "output": text_from_content(content)}
-                )
+                items.append({"type": "function_call_output", "call_id": call_id, "output": text_from_content(content)})
             continue
         if role == "assistant":
             details = message.get("reasoning_details")
@@ -386,9 +375,7 @@ def _input_items(messages: list[Any]) -> list[dict[str, Any]]:
                 items.extend(item for item in details if _is_object(item) and item.get("type") == "reasoning")
             text = text_from_content(content)
             if text:
-                items.append(
-                    {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": text}]}
-                )
+                items.append({"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": text}]})
             for call in message.get("tool_calls") or []:
                 if not _is_object(call):
                     continue
@@ -455,6 +442,7 @@ def _flat_tools(tools: Any) -> list[dict[str, Any]]:
         out.append(entry)
     return out
 
+
 # --------------------------------------------------------------------------- #
 # Responses SSE -> normalized chunks
 # --------------------------------------------------------------------------- #
@@ -491,11 +479,7 @@ def iter_responses_chunks(
 
             raise_provider_refusal(provider, frame, retry_after=retry_after)
             error = frame.get("error") or frame
-            message = (
-                error.get("message")
-                if _is_object(error) and isinstance(error.get("message"), str)
-                else str(error)
-            )
+            message = error.get("message") if _is_object(error) and isinstance(error.get("message"), str) else str(error)
             error_message = message or "upstream error"
             continue
 

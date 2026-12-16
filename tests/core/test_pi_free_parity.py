@@ -26,7 +26,11 @@ def test_commandcode_claude_reaches_messages():
         assert request.url.path == "/provider/v1/messages"
         body = json.loads(request.content)
         assert body["system"] == "rules"
-        return httpx.Response(200, text='event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\nevent: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hello"}}\n\nevent: message_stop\ndata: {"type":"message_stop"}\n\n')
+        return httpx.Response(
+            200,
+            text='event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\nevent: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hello"}}\n\nevent: message_stop\ndata: {"type":"message_stop"}\n\n',
+        )
+
     with httpx.Client(transport=httpx.MockTransport(handle)) as client:
         lane = AggProvider(client, [Account({"preset": "commandcode", "api_key": "key"})])
         chunks = list(lane.stream_raw(lane.accounts[0], "anthropic/claude-sonnet", {"messages": [{"role": "system", "content": "rules"}]}))
@@ -42,9 +46,23 @@ def test_merge_pagination_and_free_price_require_one_real_free_route():
         assert request.url.path == "/v1/models"
         if request.url.params.get("cursor"):
             return httpx.Response(200, json={"data": [{"model": "two", "vendors": {"free": {**route, "pricing": {"input_per_million": 0, "output_per_million": 0}}}}]})
-        return httpx.Response(200, json={"data": [{"model": "one", "vendors": {
-            "a": {**route, "pricing": {"input_per_million": 0, "output_per_million": 2}},
-            "b": {**route, "pricing": {"input_per_million": 2, "output_per_million": 0}}}}], "has_more": True, "next_cursor": "next"})
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {
+                        "model": "one",
+                        "vendors": {
+                            "a": {**route, "pricing": {"input_per_million": 0, "output_per_million": 2}},
+                            "b": {**route, "pricing": {"input_per_million": 2, "output_per_million": 0}},
+                        },
+                    }
+                ],
+                "has_more": True,
+                "next_cursor": "next",
+            },
+        )
+
     with httpx.Client(transport=httpx.MockTransport(handle)) as client:
         lane = AggProvider(client, [Account({"preset": "merge", "api_key": "key"})])
         assert lane.models() == ["one", "two"]
@@ -61,6 +79,7 @@ def test_ollama_capabilities_do_not_invent_free_prices():
             return httpx.Response(200, json={"data": [{"id": "cloud-model"}]})
         assert request.url.path == "/api/show"
         return httpx.Response(200, json={"capabilities": ["completion", "vision", "thinking", "tools"], "model_info": {"test.context_length": 8000}})
+
     with httpx.Client(transport=httpx.MockTransport(handle)) as client:
         lane = AggProvider(client, [Account({"preset": "ollama-cloud", "api_key": "key"})])
         spec = lane.specs()["cloud-model"]
@@ -70,10 +89,12 @@ def test_ollama_capabilities_do_not_invent_free_prices():
 def test_kilo_device_login_reports_code_and_returns_a_key(monkeypatch):
     monkeypatch.setattr("hoshimi.core.login.kilo.poll_pause", lambda seconds: None)
     events = []
+
     def handle(request):
         if request.method == "POST":
             return httpx.Response(200, json={"code": "CODE", "verificationUrl": "https://app.kilo.ai/device", "expiresIn": 60})
         return httpx.Response(200, json={"status": "approved", "token": "secret"})
+
     with httpx.Client(transport=httpx.MockTransport(handle)) as client:
         credential = start_kilo_login(client, LoginReporter(events.append))
     assert credential == {"access_token": "secret"}

@@ -101,7 +101,7 @@ def test_the_header_reaches_the_error_that_needs_it() -> None:
             return exc
         return None
 
-    assert classify({}) .retry_after is None
+    assert classify({}).retry_after is None
     assert classify({"retry-after": "120"}).retry_after == 120.0
     # And it rides the classification the body earned, not a new one.
     from hoshimi.core.providers.base import RequestThrottled

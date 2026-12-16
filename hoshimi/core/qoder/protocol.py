@@ -165,11 +165,13 @@ def transform_messages(messages: Any) -> tuple[list[dict[str, Any]], str]:
                 if not isinstance(arguments, str):
                     arguments = json.dumps(arguments if arguments is not None else {}, ensure_ascii=False)
                 call_id = call.get("id")
-                tool_calls.append({
-                    "id": mapper(str(call_id)) if call_id else "",
-                    "type": "function",
-                    "function": {"name": str(function.get("name") or ""), "arguments": arguments},
-                })
+                tool_calls.append(
+                    {
+                        "id": mapper(str(call_id)) if call_id else "",
+                        "type": "function",
+                        "function": {"name": str(function.get("name") or ""), "arguments": arguments},
+                    }
+                )
             mapped: dict[str, Any] = {
                 "role": "assistant",
                 # A placeholder keeps the gateway from dropping a turn whose
@@ -188,11 +190,13 @@ def transform_messages(messages: Any) -> tuple[list[dict[str, Any]], str]:
             while index < len(rows) and str(rows[index].get("role") or "") == "tool":
                 result = rows[index]
                 call_id = result.get("tool_call_id")
-                out.append({
-                    "role": "tool",
-                    "tool_call_id": mapper(str(call_id)) if call_id else "",
-                    "content": _text_of(result.get("content")),
-                })
+                out.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": mapper(str(call_id)) if call_id else "",
+                        "content": _text_of(result.get("content")),
+                    }
+                )
                 images.extend(_image_parts(result.get("content")))
                 index += 1
             if images:

@@ -113,7 +113,12 @@ def test_a_reply_keeps_its_tokens_and_how_long_it_worked(client: Any) -> None:
     assert reply["duration_ms"] >= 0 and reply["finished_at"] > 0
     view = client.get(f"/api/v1/playground/conversations/{cid}/context").json()
     assert (view["model"], view["window"], view["window_source"], view["limit"], view["used"], view["used_source"]) == (
-        "long", WINDOW, "catalog", 13_600, reply["usage"]["context"], "usage",
+        "long",
+        WINDOW,
+        "catalog",
+        13_600,
+        reply["usage"]["context"],
+        "usage",
     )
     assert view["totals"]["cached"] == 7 and view["replies"] == 1 and view["compactions"] == 0 and view["running_since"] is None
 

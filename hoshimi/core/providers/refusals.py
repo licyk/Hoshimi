@@ -112,7 +112,18 @@ def provider_refusal(provider: str, payload: Any, *, status: int | None = None, 
         if "4011" in codes:
             return failure(RequestThrottled, 429, "4011")
     elif provider in ("lobsterai", "loomy", "raccoon"):
-        markers = ("积分不足", "余额不足", "额度已用完", "insufficient credit", "insufficient balance", "insufficient points", "credit exhausted", "out of credit", "freecreditsused", "free credits used")
+        markers = (
+            "积分不足",
+            "余额不足",
+            "额度已用完",
+            "insufficient credit",
+            "insufficient balance",
+            "insufficient points",
+            "credit exhausted",
+            "out of credit",
+            "freecreditsused",
+            "free credits used",
+        )
         if "402" in codes or any(marker in lower.replace("_", " ") for marker in markers):
             return failure(QuotaExceeded, 429, "quota_exhausted")
         if provider == "lobsterai" and (matched := sorted(codes & {"40100", "40101"})):

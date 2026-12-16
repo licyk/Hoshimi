@@ -21,9 +21,9 @@ def iter_sse(lines: Iterable[str]) -> Iterator[tuple[str | None, str]]:
             data_lines = []
             continue
         if line.startswith("event:"):
-            event = line[len("event:"):].strip()
+            event = line[len("event:") :].strip()
         elif line.startswith("data:"):
-            data_lines.append(line[len("data:"):].lstrip())
+            data_lines.append(line[len("data:") :].lstrip())
 
     if data_lines:
         yield event, "\n".join(data_lines)

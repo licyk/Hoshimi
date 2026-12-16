@@ -65,9 +65,16 @@ def capture_request(model: str, prompt: str = "Reply with only OK. Do not call t
     with httpx.Client(transport=httpx.MockTransport(capture)) as client:
         account = Account({"id": "opencode-public"}, provider_id="opencode", anonymous=True)
         provider = OpencodeProvider(client, [account])
-        list(provider.stream_raw(account, model, {
-            "messages": [{"role": "user", "content": prompt}], "max_tokens": 256,
-        }))
+        list(
+            provider.stream_raw(
+                account,
+                model,
+                {
+                    "messages": [{"role": "user", "content": prompt}],
+                    "max_tokens": 256,
+                },
+            )
+        )
     assert len(requests) == 1
     return requests[0]
 
@@ -157,14 +164,26 @@ def main() -> None:
         headers["accept-encoding"] = "identity"
         headers["connection"] = "close"
     record = {"url": str(request.url), "headers": headers, "body": request.content.decode(), "proxy": proxy, "timeout": args.timeout}
-    print(json.dumps({
-        "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "hoshimi": VERSION, "python": platform.python_version(), "platform": platform.system(),
-        "pyopenssl": OpenSSL.__version__, "openssl": SSL.SSLeay_version(SSL.SSLEAY_VERSION).decode(),
-        "route": route, "proxy_scheme": httpx.URL(proxy).scheme if proxy else None,
-        "header_profile": args.headers, "accept_encoding": headers.get("accept-encoding"), "connection": headers.get("connection"),
-        "account": "anonymous", "body_sha256": hashlib.sha256(request.content).hexdigest(),
-    }), flush=True)
+    print(
+        json.dumps(
+            {
+                "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "hoshimi": VERSION,
+                "python": platform.python_version(),
+                "platform": platform.system(),
+                "pyopenssl": OpenSSL.__version__,
+                "openssl": SSL.SSLeay_version(SSL.SSLEAY_VERSION).decode(),
+                "route": route,
+                "proxy_scheme": httpx.URL(proxy).scheme if proxy else None,
+                "header_profile": args.headers,
+                "accept_encoding": headers.get("accept-encoding"),
+                "connection": headers.get("connection"),
+                "account": "anonymous",
+                "body_sha256": hashlib.sha256(request.content).hexdigest(),
+            }
+        ),
+        flush=True,
+    )
 
     start = time.monotonic()
     try:
@@ -184,7 +203,9 @@ def main() -> None:
     start = time.monotonic()
     assert executable is not None
     try:
-        completed = subprocess.run([executable, "--eval", _BUN_FETCH], input=json.dumps(record), text=True, encoding="utf-8", capture_output=True, env=env, timeout=args.timeout + 5, check=True)
+        completed = subprocess.run(
+            [executable, "--eval", _BUN_FETCH], input=json.dumps(record), text=True, encoding="utf-8", capture_output=True, env=env, timeout=args.timeout + 5, check=True
+        )
         raw = json.loads(completed.stdout)
         result = {key: raw[key] for key in ("status", "retry_after", "bun", "error") if key in raw}
         if "body" in raw:

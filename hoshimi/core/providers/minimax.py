@@ -88,9 +88,7 @@ class MinimaxProvider(Provider):
     def stream_raw(self, account: Account, model: str, body: dict[str, Any]) -> Iterator[dict[str, Any]]:
         payload = build_anthropic_body(body, model=model, extra=self._thinking_extra(model, body))
         url = f"{MINIMAX_API_HOST}{MINIMAX_MESSAGES_PATH}"
-        with self.client.stream(
-            "POST", url, json=payload, headers=self._headers(account)
-        ) as response:
+        with self.client.stream("POST", url, json=payload, headers=self._headers(account)) as response:
             observe_response(self.id, response)
             if response.status_code >= 400:
                 from hoshimi.core.providers.openai_compat import raise_for_status

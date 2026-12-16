@@ -199,9 +199,7 @@ def settings_from_dict(data: dict[str, Any], settings: Settings | None = None) -
 
     settings.allow_cidrs = _split_list(security.get("allow_cidr") or security.get("allow_cidrs"))
     settings.allow_hosts = _split_list(security.get("allow_host") or security.get("allow_hosts"))
-    settings.allow_origins = _split_list(
-        security.get("allow_origin") or security.get("allow_origins")
-    )
+    settings.allow_origins = _split_list(security.get("allow_origin") or security.get("allow_origins"))
 
     playground = data.get("playground")
     if isinstance(playground, dict):

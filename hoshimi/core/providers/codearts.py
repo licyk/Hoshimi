@@ -74,14 +74,7 @@ def sign_request_huawei(
     if not uri.endswith("/"):
         uri += "/"
     query = parts.query
-    date_stamp = (
-        datetime.now(timezone.utc)
-        .isoformat()
-        .replace("-", "")
-        .replace(":", "")
-        .split(".")[0]
-        + "Z"
-    )
+    date_stamp = datetime.now(timezone.utc).isoformat().replace("-", "").replace(":", "").split(".")[0] + "Z"
     payload_hash = _sha256_hex(body)
 
     headers: dict[str, str] = {
@@ -98,14 +91,12 @@ def sign_request_huawei(
     signed_keys = sorted(headers)
     canonical_headers = "\n".join(f"{key}:{headers[key]}" for key in signed_keys)
     signed_headers = ";".join(signed_keys)
-    canonical_request = (f"{method.upper()}\n{uri}\n{query}\n{canonical_headers}\n\n{signed_headers}\n{payload_hash}")
+    canonical_request = f"{method.upper()}\n{uri}\n{query}\n{canonical_headers}\n\n{signed_headers}\n{payload_hash}"
     canonical_hash = _sha256_hex(canonical_request.encode("utf-8"))
     string_to_sign = f"SDK-HMAC-SHA256\n{date_stamp}\n{canonical_hash}"
     signature = _hmac_sha256_hex(sk.encode("utf-8"), string_to_sign.encode("utf-8"))
 
-    headers["Authorization"] = (
-        f"SDK-HMAC-SHA256 Access={ak},SignedHeaders={signed_headers},Signature={signature}"
-    )
+    headers["Authorization"] = f"SDK-HMAC-SHA256 Access={ak},SignedHeaders={signed_headers},Signature={signature}"
     return headers
 
 
@@ -146,9 +137,7 @@ class CodeArtsProvider(OpenAiCompatProvider):
             "messages": body.get("messages") or [],
             "stream": True,
             "prompt_cache_key": str(body.get("prompt_cache_key") or "fma-default"),
-            "max_tokens": int(
-                body.get("max_tokens") or body.get("max_completion_tokens") or 65536
-            ),
+            "max_tokens": int(body.get("max_tokens") or body.get("max_completion_tokens") or 65536),
         }
         if body.get("temperature") is not None:
             out["temperature"] = body["temperature"]
@@ -211,29 +200,19 @@ class CodeArtsProvider(OpenAiCompatProvider):
                     response.read()
                     if response.status_code >= 500 and extra is None:
                         raise_for_status(response, provider=self.id)
-                    last_error = ProviderError(
-                        response.status_code, f"{self.id}: HTTP {response.status_code}"
-                    )
+                    last_error = ProviderError(response.status_code, f"{self.id}: HTTP {response.status_code}")
                     continue
                 try:
-                    yield from self._consume_with_benefit_fallback(
-                        response.iter_lines(), drop_benefit=extra is not None
-                    )
+                    yield from self._consume_with_benefit_fallback(response.iter_lines(), drop_benefit=extra is not None)
                 except _BenefitHeaderRejected:
                     last_error = None
                     continue
             return
         raise last_error or ProviderError(502, f"{self.id}: request failed")
 
-    def _consume_with_benefit_fallback(
-        self, lines: Iterable[str], *, drop_benefit: bool
-    ) -> Iterator[dict[str, Any]]:
+    def _consume_with_benefit_fallback(self, lines: Iterable[str], *, drop_benefit: bool) -> Iterator[dict[str, Any]]:
         for chunk in consume_openai_sse(lines, provider=self.id):
-            if (
-                drop_benefit
-                and chunk.get("type") == "error"
-                and "InferHub.4004.200" in str(chunk.get("error") or "")
-            ):
+            if drop_benefit and chunk.get("type") == "error" and "InferHub.4004.200" in str(chunk.get("error") or ""):
                 raise _BenefitHeaderRejected()
             yield chunk
 

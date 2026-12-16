@@ -180,7 +180,9 @@ def test_a_version_2_conversation_becomes_a_single_path(tmp_path: Path) -> None:
     assert old is not None
     assert (old.current_leaf, old.title_state) == ("c1-2", "auto")
     assert [(m.id, m.parent_id, m.content) for m in path_to(old.messages, old.current_leaf)] == [
-        ("c1-0", None, "Old question"), ("c1-1", "c1-0", "Old answer"), ("c1-2", "c1-1", "Follow-up"),
+        ("c1-0", None, "Old question"),
+        ("c1-1", "c1-0", "Old answer"),
+        ("c1-2", "c1-1", "Follow-up"),
     ]
     empty = store.get("c2")
     assert empty is not None and (empty.current_leaf, empty.title_state, empty.messages) == ("", "", [])

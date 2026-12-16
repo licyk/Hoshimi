@@ -89,8 +89,11 @@ def _identity(client: httpx.Client, jwks_uri: str, token: Any, client_id: str, *
     keys = _metadata(client, jwks_uri, "signing-key service").get("keys")
     if not isinstance(keys, list):
         raise LoginError("OpenAI signing-key service returned an invalid key set. Try again shortly.")
-    matches = [key for key in keys if isinstance(key, dict) and key.get("kid") == header["kid"] and key.get("kty") == "RSA"
-               and key.get("use", "sig") == "sig" and key.get("alg", "RS256") == "RS256"]
+    matches = [
+        key
+        for key in keys
+        if isinstance(key, dict) and key.get("kid") == header["kid"] and key.get("kty") == "RSA" and key.get("use", "sig") == "sig" and key.get("alg", "RS256") == "RS256"
+    ]
     if len(matches) != 1:
         raise LoginError("OpenAI signing key is temporarily unavailable. Try again shortly.")
     try:
@@ -103,8 +106,14 @@ def _identity(client: httpx.Client, jwks_uri: str, token: Any, client_id: str, *
     try:
         # A rotated token may await signing-key recovery beyond its lifetime.
         # Check its validity at receipt, while still verifying signature and all identity bindings.
-        claims = jwt.decode(token, key, algorithms=["RS256"], issuer=ISSUER, audience=client_id,
-                            options={"require": ["exp", "iat", "iss", "aud", "sub"], "verify_exp": False, "verify_iat": False, "verify_nbf": False})
+        claims = jwt.decode(
+            token,
+            key,
+            algorithms=["RS256"],
+            issuer=ISSUER,
+            audience=client_id,
+            options={"require": ["exp", "iat", "iss", "aud", "sub"], "verify_exp": False, "verify_iat": False, "verify_nbf": False},
+        )
         dates = [claims["iat"], claims["exp"], claims.get("nbf", claims["iat"])]
         if any(type(value) not in (int, float) or not math.isfinite(value) for value in dates):
             raise ValueError
@@ -163,8 +172,15 @@ def _credentials(body: dict[str, Any], received_at: float) -> dict[str, Any]:
     fields: dict[str, Any] = {"scope": scope, "plan_authorized": direct}
     if direct or "offline_access" in scope.split() or body.get("access_token"):
         expiry = body.get("expires_in")
-        if (str(body.get("token_type")).lower() != "bearer" or not isinstance(body.get("access_token"), str) or not body["access_token"]
-                or not isinstance(expiry, (int, float)) or isinstance(expiry, bool) or not math.isfinite(expiry) or expiry <= 0):
+        if (
+            str(body.get("token_type")).lower() != "bearer"
+            or not isinstance(body.get("access_token"), str)
+            or not body["access_token"]
+            or not isinstance(expiry, (int, float))
+            or isinstance(expiry, bool)
+            or not math.isfinite(expiry)
+            or expiry <= 0
+        ):
             raise InvalidTokenResponse("OpenAI returned incomplete access credentials.")
         fields.update(access_token=body["access_token"], expires_at=str(int((received_at + expiry) * 1000)))
         if isinstance(body.get("refresh_token"), str) and body["refresh_token"]:
@@ -184,8 +200,18 @@ def start_openai_login(client: httpx.Client, report: Callable[[str], None], *, p
         state, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         server = CallbackServer("/auth/callback", state=state)
         redirect = server.redirect_uri()
-        params = {"response_type": "code", "redirect_uri": redirect, "code_challenge": challenge, "code_challenge_method": "S256",
-                  "state": state, "nonce": nonce, "scope": SCOPES, "resource": RESOURCE, "ext_agent_host_id": host_id, "client_id": client_id or DYNAMIC_CLIENT}
+        params = {
+            "response_type": "code",
+            "redirect_uri": redirect,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "state": state,
+            "nonce": nonce,
+            "scope": SCOPES,
+            "resource": RESOURCE,
+            "ext_agent_host_id": host_id,
+            "client_id": client_id or DYNAMIC_CLIENT,
+        }
         if not client_id:
             params["agent_name_hint"] = "Hoshimi"
         if previous.get("plan_authorized") is False:
@@ -209,8 +235,11 @@ def start_openai_login(client: httpx.Client, report: Callable[[str], None], *, p
             raise LoginError("OpenAI callback contains no authorization code.")
         client_id = issued
         try:
-            body = _tokens(client, config["token_endpoint"], {"grant_type": "authorization_code", "client_id": issued, "code": answer["code"],
-                           "code_verifier": verifier, "redirect_uri": redirect})
+            body = _tokens(
+                client,
+                config["token_endpoint"],
+                {"grant_type": "authorization_code", "client_id": issued, "code": answer["code"], "code_verifier": verifier, "redirect_uri": redirect},
+            )
         except TokenError as exc:
             if attempt == 0 and exc.code == "invalid_grant":
                 continue
@@ -274,7 +303,15 @@ def refresh_openai(client: httpx.Client, account: Account) -> bool:
     except (InvalidIdentity, InvalidTokenResponse) as exc:
         raise RefreshTokenRejected(401, str(exc)) from None
     except TokenError as exc:
-        if exc.code in {"invalid_grant", "invalid_refresh_token", "token_expired", "refresh_token_expired", "refresh_token_invalidated", "refresh_token_reused", "refresh_token_revoked"}:
+        if exc.code in {
+            "invalid_grant",
+            "invalid_refresh_token",
+            "token_expired",
+            "refresh_token_expired",
+            "refresh_token_invalidated",
+            "refresh_token_reused",
+            "refresh_token_revoked",
+        }:
             raise RefreshTokenRejected(exc.status, str(exc)) from None
         raise ProviderError(exc.status, str(exc)) from None
     except LoginError as exc:

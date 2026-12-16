@@ -13,7 +13,7 @@ from hoshimi.api.app import create_app
 from hoshimi.core.providers.base import Account
 from tests.conftest import FakeProvider, make_services
 
-PATCH = "*** Begin Patch\n*** Add File: 中文.txt\n+hello \"world\"\n*** End Patch"
+PATCH = '*** Begin Patch\n*** Add File: 中文.txt\n+hello "world"\n*** End Patch'
 TOOLS = [
     {"type": "custom", "name": "apply_patch", "description": "Edit a file.", "format": {"type": "text"}},
     {"type": "function", "name": "read_file", "parameters": {"type": "object", "properties": {"path": {"type": "string"}}}},
@@ -60,7 +60,8 @@ def test_custom_tool_roundtrip_preserves_input_and_call_result_pairs(stream: boo
         assert first["tools"][0]["function"]["parameters"]["required"] == ["input"]
         assert first["tool_choice"] == {"type": "function", "function": {"name": "apply_patch"}}
         history = [
-            {"role": "user", "content": "edit"}, *output,
+            {"role": "user", "content": "edit"},
+            *output,
             {"type": "custom_tool_call_output", "call_id": "patch-1", "output": "patched"},
             {"type": "function_call_output", "call_id": "read-1", "output": "read"},
         ]

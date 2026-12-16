@@ -32,7 +32,7 @@ def _parse_data_url(url: str) -> tuple[str, str] | None:
         header, data = url.split(",", 1)
     except ValueError:
         return None
-    media = header[len("data:"):].split(";")[0] or "image/png"
+    media = header[len("data:") :].split(";")[0] or "image/png"
     return media, data
 
 
@@ -178,8 +178,7 @@ def build_anthropic_body(
             {
                 "name": name,
                 "description": fn.get("description") or "",
-                "input_schema": fn.get("parameters")
-                or {"type": "object", "properties": {}},
+                "input_schema": fn.get("parameters") or {"type": "object", "properties": {}},
             }
         )
         if isinstance(fn.get("strict"), bool):
@@ -224,9 +223,7 @@ def _tool_result_content(content: Any) -> Any:
                 parsed = _parse_data_url(url) if isinstance(url, str) else None
                 if parsed:
                     media, data = parsed
-                    out.append(
-                        {"type": "image", "source": {"type": "base64", "media_type": media, "data": data}}
-                    )
+                    out.append({"type": "image", "source": {"type": "base64", "media_type": media, "data": data}})
             elif isinstance(block.get("text"), str):
                 out.append({"type": "text", "text": block["text"]})
         if out:
@@ -269,11 +266,7 @@ def iter_anthropic_chunks(
             raise_provider_refusal(provider, frame, retry_after=retry_after)
         if kind == "error":
             error = frame.get("error")
-            message = (
-                error.get("message")
-                if isinstance(error, dict) and isinstance(error.get("message"), str)
-                else "Upstream stream failed."
-            )
+            message = error.get("message") if isinstance(error, dict) and isinstance(error.get("message"), str) else "Upstream stream failed."
             yield {"type": "error", "error": message}
             return
 

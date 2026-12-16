@@ -41,8 +41,9 @@ class TypeSafeProvider(KeyedProvider):
             if not isinstance(question, dict) or question.get("type") not in ("bool", "score", "choice"):
                 raise ValidationError("Question types must be bool, score or choice.")
             wire_questions[key] = {**question, "type": "noul" if question["type"] == "bool" else question["type"]}
-        response = self.client.post(f"{self.base_url}/systemone", headers=self.build_headers(account, model),
-                                    json={"model": model, "state": body["state"], "questions": wire_questions}, timeout=60)
+        response = self.client.post(
+            f"{self.base_url}/systemone", headers=self.build_headers(account, model), json={"model": model, "state": body["state"], "questions": wire_questions}, timeout=60
+        )
         observe_response(self.id, response)
         raise_for_status(response, provider=self.id)
         payload = response.json()
@@ -63,7 +64,9 @@ class TypeSafeProvider(KeyedProvider):
                     raise ProviderError(502, "typesafe: invalid answer type or confidence")
                 if kind == "score" and not _number(answer.get("score")):
                     raise ProviderError(502, "typesafe: invalid score")
-                if kind == "choice" and (not isinstance(answer.get("choice"), str) or not isinstance(answer.get("probabilities"), dict) or not all(_number(p) for p in answer["probabilities"].values())):
+                if kind == "choice" and (
+                    not isinstance(answer.get("choice"), str) or not isinstance(answer.get("probabilities"), dict) or not all(_number(p) for p in answer["probabilities"].values())
+                ):
                     raise ProviderError(502, "typesafe: invalid choice probabilities")
                 result[key] = answer
         usage = payload.get("usage")

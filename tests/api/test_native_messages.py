@@ -18,8 +18,13 @@ from hoshimi.core.providers.base import Account
 
 def message(**extra):
     return {
-        "id": "msg_upstream", "type": "message", "role": "assistant", "model": "claude-test",
-        "content": [{"type": "text", "text": "你好"}], "stop_reason": "end_turn", "stop_sequence": None,
+        "id": "msg_upstream",
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-test",
+        "content": [{"type": "text", "text": "你好"}],
+        "stop_reason": "end_turn",
+        "stop_sequence": None,
         "usage": {"input_tokens": 3, "output_tokens": 2, "cache_read_input_tokens": 5, "cache_creation_input_tokens": 7},
         **extra,
     }
@@ -47,9 +52,16 @@ def event_stream(*extra):
 def install(services, handle, accounts=None, options=None):
     lane = PROVIDER_CLASSES["anthropic"](
         httpx.Client(transport=httpx.MockTransport(handle)),
-        [Account(data, index=index, provider_id="anthropic") for index, data in enumerate(accounts or [
-            {"api_key": "upstream-key", "models": ["claude-test"]},
-        ])], options,
+        [
+            Account(data, index=index, provider_id="anthropic")
+            for index, data in enumerate(
+                accounts
+                or [
+                    {"api_key": "upstream-key", "models": ["claude-test"]},
+                ]
+            )
+        ],
+        options,
     )
     services.registry.providers = {"anthropic": lane}
     services.settings.model_api_key = "gateway-key"
@@ -86,12 +98,23 @@ def test_native_extensions_and_error_metadata_are_not_rebuilt(services):
         system=[{"type": "text", "text": "attribution"}, {"type": "text", "text": "system", "cache_control": {"type": "ephemeral", "ttl": "1h"}}],
         context_management={"edits": [{"type": "clear_tool_uses_20250919"}]},
         output_config={"effort": "xhigh", "format": {"type": "json_schema", "schema": {"type": "object"}}},
-        tools=[{"name": "Read", "input_schema": {"type": "object"}, "defer_loading": True, "input_examples": [{}]},
-               {"name": "tool_search_tool_regex", "type": "tool_search_tool_regex_20251119"}],
-        messages=[{"role": "user", "content": "hi"}, {"role": "assistant", "content": [
-            {"type": "thinking", "thinking": "thought", "signature": "original-signature"},
-            {"type": "text", "text": "A"}, {"type": "tool_use", "id": "t1", "name": "Read", "input": {}}, {"type": "text", "text": "B"},
-        ]}, {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "tool_reference", "tool_name": "Read"}]}]}],
+        tools=[
+            {"name": "Read", "input_schema": {"type": "object"}, "defer_loading": True, "input_examples": [{}]},
+            {"name": "tool_search_tool_regex", "type": "tool_search_tool_regex_20251119"},
+        ],
+        messages=[
+            {"role": "user", "content": "hi"},
+            {
+                "role": "assistant",
+                "content": [
+                    {"type": "thinking", "thinking": "thought", "signature": "original-signature"},
+                    {"type": "text", "text": "A"},
+                    {"type": "tool_use", "id": "t1", "name": "Read", "input": {}},
+                    {"type": "text", "text": "B"},
+                ],
+            },
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "tool_reference", "tool_name": "Read"}]}]},
+        ],
         future_field={"preserve": True},
     )
     original = json.dumps(body)
@@ -108,10 +131,16 @@ def test_native_extensions_and_error_metadata_are_not_rebuilt(services):
 
     install(services, handle)
     with TestClient(create_app(services, serve_ui=False), base_url="http://localhost") as client:
-        response = client.post("/v1/messages?beta=true", json=body, headers={
-            "x-api-key": "gateway-key", "anthropic-beta": "future-capability-2026,another-beta",
-            "anthropic-version": "2023-06-01", "anthropic-future": "yes",
-        })
+        response = client.post(
+            "/v1/messages?beta=true",
+            json=body,
+            headers={
+                "x-api-key": "gateway-key",
+                "anthropic-beta": "future-capability-2026,another-beta",
+                "anthropic-version": "2023-06-01",
+                "anthropic-future": "yes",
+            },
+        )
         sample = services.stats.calls(limit=1)[0][0]
     assert response.status_code == 200
     assert response.json() == message()
@@ -129,9 +158,16 @@ def test_upstream_errors_and_retry_headers_survive_exactly(services, status):
 
     def handle(upstream):
         calls.append(upstream)
-        return httpx.Response(status, content=raw, headers={
-            "content-type": "application/json", "retry-after": "7", "x-should-retry": "false", "request-id": "req_error",
-        })
+        return httpx.Response(
+            status,
+            content=raw,
+            headers={
+                "content-type": "application/json",
+                "retry-after": "7",
+                "x-should-retry": "false",
+                "request-id": "req_error",
+            },
+        )
 
     install(services, handle, accounts=[{"id": str(i), "api_key": str(i), "models": ["claude-test"]} for i in range(2)])
     with TestClient(create_app(services, serve_ui=False), base_url="http://localhost") as client:
@@ -151,9 +187,15 @@ def test_native_rotation_uses_the_next_compatible_account_and_records_one_turn(s
         calls.append(key)
         return httpx.Response(401, json={"type": "error", "error": {"type": "authentication_error", "message": "expired"}}) if key == "bad" else httpx.Response(200, json=message())
 
-    install(services, handle, accounts=[
-        {"api_key": "chat-only", "protocol": "chat"}, {"api_key": "bad"}, {"api_key": "good"},
-    ])
+    install(
+        services,
+        handle,
+        accounts=[
+            {"api_key": "chat-only", "protocol": "chat"},
+            {"api_key": "bad"},
+            {"api_key": "good"},
+        ],
+    )
     with TestClient(create_app(services, serve_ui=False), base_url="http://localhost") as client:
         response = client.post("/v1/messages", json=request(), headers={"x-api-key": "gateway-key"})
         assert len(services.stats.calls()[0]) == 1
@@ -208,9 +250,14 @@ def test_native_token_count_or_marked_fallback_accepts_full_content(services, st
 
     install(services, handle)
     with TestClient(create_app(services, serve_ui=False), base_url="http://localhost") as client:
-        response = client.post("/v1/messages/count_tokens", json={
-            "model": "anthropic/claude-test", "messages": [{"role": "user", "content": [{"type": "document", "source": {"type": "base64", "data": "opaque"}}]}],
-        }, headers={"x-api-key": "gateway-key"})
+        response = client.post(
+            "/v1/messages/count_tokens",
+            json={
+                "model": "anthropic/claude-test",
+                "messages": [{"role": "user", "content": [{"type": "document", "source": {"type": "base64", "data": "opaque"}}]}],
+            },
+            headers={"x-api-key": "gateway-key"},
+        )
         assert not services.stats.calls()[0]
     assert response.status_code == 200
     assert (response.headers.get("x-hoshimi-token-count") == "estimate") == (status == 404)
@@ -280,9 +327,18 @@ def test_gateway_model_discovery_keeps_openai_shape_and_a_limit(services):
 @pytest.mark.parametrize("native", [False, True])
 def test_official_sdk_consumes_json_stream_tools_and_counts(services, native, monkeypatch):
     if native:
-        install(services, lambda req: httpx.Response(200, json={"input_tokens": 11}) if req.url.path.endswith("count_tokens") else (
-            httpx.Response(200, content=event_stream(), headers={"content-type": "text/event-stream"}) if json.loads(req.content).get("stream") else httpx.Response(200, json=message())
-        ))
+        install(
+            services,
+            lambda req: (
+                httpx.Response(200, json={"input_tokens": 11})
+                if req.url.path.endswith("count_tokens")
+                else (
+                    httpx.Response(200, content=event_stream(), headers={"content-type": "text/event-stream"})
+                    if json.loads(req.content).get("stream")
+                    else httpx.Response(200, json=message())
+                )
+            ),
+        )
     else:
         services.settings.model_api_key = "gateway-key"
     model = "anthropic/claude-test" if native else "fake-1"
@@ -290,12 +346,14 @@ def test_official_sdk_consumes_json_stream_tools_and_counts(services, native, mo
     # server's own httpx version. The SDK still performs all real parsing.
     sdk_http = importlib.import_module(anthropic.DefaultHttpxClient.__mro__[1].__module__.split(".")[0])
     with TestClient(create_app(services, serve_ui=False), base_url="http://localhost") as gateway:
+
         def transport(req):
             response = gateway.request(req.method, str(req.url), headers=dict(req.headers), content=req.read())
             return sdk_http.Response(response.status_code, headers=dict(response.headers), content=response.content)
 
-        with anthropic.Anthropic(api_key="gateway-key", base_url="http://localhost", max_retries=0,
-                                 http_client=anthropic.DefaultHttpxClient(transport=sdk_http.MockTransport(transport))) as sdk:
+        with anthropic.Anthropic(
+            api_key="gateway-key", base_url="http://localhost", max_retries=0, http_client=anthropic.DefaultHttpxClient(transport=sdk_http.MockTransport(transport))
+        ) as sdk:
             result = sdk.messages.create(model=model, max_tokens=1024, messages=[{"role": "user", "content": "hi"}])
             assert result.type == "message" and result.stop_reason == "end_turn"
             with sdk.messages.stream(model=model, max_tokens=1024, messages=[{"role": "user", "content": "hi"}]) as stream:
@@ -303,6 +361,7 @@ def test_official_sdk_consumes_json_stream_tools_and_counts(services, native, mo
                 assert final.content[0].type == "text" and final.content[0].text
             assert sdk.messages.count_tokens(model=model, messages=[{"role": "user", "content": "hi"}]).input_tokens > 0
             if not native:
+
                 def tool_stream(*args):
                     yield {"type": "tool_call_start", "id": "toolu_read", "name": "Read", "arguments": '{"file":', "index": 0}
                     yield {"type": "tool_call_start", "id": "toolu_read2", "name": "Read", "arguments": '{"file":', "index": 1}
@@ -311,7 +370,9 @@ def test_official_sdk_consumes_json_stream_tools_and_counts(services, native, mo
                     yield {"type": "finish", "reason": "tool_calls"}
 
                 monkeypatch.setattr(services.registry.providers["fake"], "stream_raw", tool_stream)
-                with sdk.messages.stream(model=model, max_tokens=1024, tools=[{"name": "Read", "input_schema": {"type": "object"}}], messages=[{"role": "user", "content": "read"}]) as stream:
+                with sdk.messages.stream(
+                    model=model, max_tokens=1024, tools=[{"name": "Read", "input_schema": {"type": "object"}}], messages=[{"role": "user", "content": "read"}]
+                ) as stream:
                     final = stream.get_final_message()
                     assert final.stop_reason == "tool_use" and final.content[0].input == {"file": "a"}
                     assert final.content[1].input == {"file": "b"}

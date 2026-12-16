@@ -53,7 +53,12 @@ def bedrock_payload(body: dict[str, Any], model: str, *, binary_images: bool = T
             config[key] = source[original]
     payload["inferenceConfig"] = config
     if source.get("tools"):
-        tool_config: dict[str, Any] = {"tools": [{"toolSpec": {"name": tool["name"], **({"description": tool["description"]} if tool["description"] else {}), "inputSchema": {"json": tool["input_schema"]}}} for tool in source["tools"]]}
+        tool_config: dict[str, Any] = {
+            "tools": [
+                {"toolSpec": {"name": tool["name"], **({"description": tool["description"]} if tool["description"] else {}), "inputSchema": {"json": tool["input_schema"]}}}
+                for tool in source["tools"]
+            ]
+        }
         payload["toolConfig"] = tool_config
         choice = source.get("tool_choice", {})
         if choice.get("type") == "tool":
@@ -101,7 +106,10 @@ def bedrock_chunks(events: Iterable[dict[str, Any]]) -> Iterator[dict[str, Any]]
                 yield {"type": "reasoning_details", "details": [{"type": "bedrock_reasoning", **state}]}
         if "metadata" in event:
             usage = event["metadata"].get("usage", {})
-            yield {"type": "usage", "usage": {"prompt_tokens": usage.get("inputTokens", 0), "completion_tokens": usage.get("outputTokens", 0), "total_tokens": usage.get("totalTokens", 0)}}
+            yield {
+                "type": "usage",
+                "usage": {"prompt_tokens": usage.get("inputTokens", 0), "completion_tokens": usage.get("outputTokens", 0), "total_tokens": usage.get("totalTokens", 0)},
+            }
         if "messageStop" in event:
             reason = event["messageStop"].get("stopReason")
             finished = True
@@ -132,8 +140,7 @@ class BedrockProvider(KeyedProvider):
         for account in self.accounts:
             if account_token(account):
                 continue  # Bearer keys do not authorize a control-plane listing.
-            with self._session(boto3, account).client("bedrock", region_name=self._region(account),
-                                                   config=bedrock_config(self.client, "bedrock", self._region(account))) as sdk:
+            with self._session(boto3, account).client("bedrock", region_name=self._region(account), config=bedrock_config(self.client, "bedrock", self._region(account))) as sdk:
                 for row in sdk.list_foundation_models(byOutputModality="TEXT")["modelSummaries"]:
                     if row.get("responseStreamingSupported") is not True:
                         continue
@@ -165,10 +172,15 @@ class BedrockProvider(KeyedProvider):
             base = str(account.get("base_url") or self.options.get("base_url") or f"https://bedrock-runtime.{region}.amazonaws.com").rstrip("/")
             payload = bedrock_payload(body, model, binary_images=False)
             payload.pop("modelId")
-            with self.client.stream("POST", f"{base}/model/{quote(model, safe='')}/converse-stream", json=payload,
-                                    headers={"Authorization": f"Bearer {account_token(account)}", "Content-Type": "application/json"}) as response:
+            with self.client.stream(
+                "POST",
+                f"{base}/model/{quote(model, safe='')}/converse-stream",
+                json=payload,
+                headers={"Authorization": f"Bearer {account_token(account)}", "Content-Type": "application/json"},
+            ) as response:
                 observe_response(self.id, response)
                 raise_for_status(response, provider=self.id)
+
                 def events() -> Iterator[dict[str, Any]]:
                     buffer = EventStreamBuffer()
                     for data in response.iter_bytes():
@@ -176,27 +188,36 @@ class BedrockProvider(KeyedProvider):
                         for message in buffer:
                             payload = json.loads(message.payload)
                             yield {message.headers.get(":event-type") or message.headers.get(":exception-type"): payload}
+
                 yield from bedrock_chunks(events())
             return
         trace = current_trace.get()
         payload = bedrock_payload(body, model)
-        captured: dict[str, Any] = {"protocol": "aws-sdk", "provider": self.id, "account": account.id,
-                                    "request": json_value(payload), "response": {"events": [], "complete": False}}
+        captured: dict[str, Any] = {
+            "protocol": "aws-sdk",
+            "provider": self.id,
+            "account": account.id,
+            "request": json_value(payload),
+            "response": {"events": [], "complete": False},
+        }
         if trace is not None:
             captured.update(trace.route)
             trace.upstream.append(captured)
         try:
-            with self._session(boto3, account).client("bedrock-runtime", region_name=self._region(account),
-                                                   config=bedrock_config(self.client, "bedrock-runtime", self._region(account))) as sdk:
+            with self._session(boto3, account).client(
+                "bedrock-runtime", region_name=self._region(account), config=bedrock_config(self.client, "bedrock-runtime", self._region(account))
+            ) as sdk:
                 response = sdk.converse_stream(**payload)
                 captured["response"]["metadata"] = json_value({key: value for key, value in response.items() if key != "stream"})
                 stream = response["stream"]
+
                 def captured_events() -> Iterator[dict[str, Any]]:
                     for event in stream:
                         if trace is not None:
                             captured["response"]["events"].append(json_value(event))
                         yield event
                     captured["response"]["complete"] = True
+
                 try:
                     yield from bedrock_chunks(captured_events())
                 finally:

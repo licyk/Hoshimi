@@ -106,11 +106,13 @@ def test_relogin_targets_selected_relay_and_restores_authorization_on_write_fail
     with httpx.Client(transport=httpx.MockTransport(handle)) as client:
         manager = LoginManager(settings, client=client)
         run = manager._run
+
         def wrapped(*args):
             try:
                 run(*args)
             finally:
                 finished.set()
+
         monkeypatch.setattr(manager, "_run", wrapped)
         session = manager.start("eac", account_id="second")
         assert finished.wait(3)

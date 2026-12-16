@@ -23,7 +23,9 @@ MAX_AGE = 7 * 24 * 3600
 
 def cache_path(provider: Provider) -> Path:
     identity = {
-        "version": 1, "provider": provider.id, "options": provider.options,
+        "version": 1,
+        "provider": provider.id,
+        "options": provider.options,
         "accounts": [account.data for account in provider.accounts],
     }
     digest = hashlib.sha256(json.dumps(identity, sort_keys=True, default=str).encode()).hexdigest()
@@ -72,7 +74,8 @@ def persist(provider: Provider, specs: dict[str, ModelSpec], timestamp: float) -
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
-            "at": timestamp, "models": [asdict(spec) for spec in specs.values()],
+            "at": timestamp,
+            "models": [asdict(spec) for spec in specs.values()],
             "accounts": {key: list(rows) for key, rows in getattr(provider, "_account_rows", {}).items()},
         }
         descriptor, name = tempfile.mkstemp(dir=path.parent, suffix=".tmp")

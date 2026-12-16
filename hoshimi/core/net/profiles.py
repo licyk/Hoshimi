@@ -30,17 +30,25 @@ def request_operation(request: httpx.Request, current: str, login: bool) -> str:
 def cline_headers(*, profile: str = "sdk", accept: str = "application/json", task_id: str | None = None) -> dict[str, str]:
     """Keep the WorkOS SDK and extension identities internally consistent."""
     headers = {
-        "Content-Type": "application/json", "Accept": accept,
-        "HTTP-Referer": "https://cline.bot", "X-Title": "Cline",
-        "X-IS-MULTIROOT": "false", "X-CLIENT-TYPE": "cline-sdk",
+        "Content-Type": "application/json",
+        "Accept": accept,
+        "HTTP-Referer": "https://cline.bot",
+        "X-Title": "Cline",
+        "X-IS-MULTIROOT": "false",
+        "X-CLIENT-TYPE": "cline-sdk",
     }
     if profile == "extension":
         # Pinned to the inspected pi-free snapshot; change with a parity check.
-        headers.update({
-            "User-Agent": "Cline/4.1.10", "X-PLATFORM": "Visual Studio Code",
-            "X-PLATFORM-VERSION": "1.109.3", "X-CLIENT-TYPE": "VSCode Extension",
-            "X-CLIENT-VERSION": "4.1.10", "X-CORE-VERSION": "4.1.10",
-        })
+        headers.update(
+            {
+                "User-Agent": "Cline/4.1.10",
+                "X-PLATFORM": "Visual Studio Code",
+                "X-PLATFORM-VERSION": "1.109.3",
+                "X-CLIENT-TYPE": "VSCode Extension",
+                "X-CLIENT-VERSION": "4.1.10",
+                "X-CORE-VERSION": "4.1.10",
+            }
+        )
         if task_id:
             headers["X-Task-ID"] = task_id
     elif profile != "sdk":

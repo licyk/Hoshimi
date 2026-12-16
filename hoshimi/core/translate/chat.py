@@ -11,11 +11,7 @@ def text_from_content(content: Any) -> str:
         return content
     if isinstance(content, list):
         parts = [
-            item.get("text", "")
-            for item in content
-            if isinstance(item, dict)
-            and item.get("type") in ("text", "input_text", "output_text")
-            and isinstance(item.get("text"), str)
+            item.get("text", "") for item in content if isinstance(item, dict) and item.get("type") in ("text", "input_text", "output_text") and isinstance(item.get("text"), str)
         ]
         return "".join(parts)
     return ""
@@ -75,8 +71,7 @@ def convert_tools(tools: Any) -> list[dict[str, Any]]:
             "type": "function",
             "function": {
                 "name": name,
-                "parameters": fn.get("parameters")
-                or {"type": "object", "properties": {}},
+                "parameters": fn.get("parameters") or {"type": "object", "properties": {}},
             },
         }
         if isinstance(fn.get("description"), str):

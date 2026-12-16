@@ -56,18 +56,22 @@ def test_a_lane_that_signs_in_and_takes_a_key_offers_both() -> None:
 def test_cancelled_login_cannot_persist_late_credentials(tmp_path, monkeypatch):
     released = threading.Event()
     finished = threading.Event()
+
     def flow(client, report):
         report("https://login.example")
         released.wait(5)
         return {"api_key": "late"}
+
     monkeypatch.setattr("hoshimi.core.login.manager._flows", lambda: {"test": flow})
     manager = LoginManager(Settings(), client=httpx.Client())
     original = manager._run
+
     def run(*args):
         try:
             original(*args)
         finally:
             finished.set()
+
     monkeypatch.setattr(manager, "_run", run)
     session = manager.start("test")
     manager.cancel(session.id)

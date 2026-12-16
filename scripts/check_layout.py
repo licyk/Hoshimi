@@ -66,7 +66,12 @@ def states(page: Any, path: str) -> list[tuple[str, Any]]:
     if path == "/playground":
         out += [
             ("chat list toggled", click(".chat-header .list-toggle")),
-            ("editor open", lambda: page.evaluate("""() => { const b = document.querySelector('.user-message .actions button:nth-child(2)'); if (!b) return false; b.click(); return true; }""")),
+            (
+                "editor open",
+                lambda: page.evaluate(
+                    """() => { const b = document.querySelector('.user-message .actions button:nth-child(2)'); if (!b) return false; b.click(); return true; }"""
+                ),
+            ),
             ("chat menu open", click(".chat-header .menu-root md-icon-button")),
         ]
     out.append(("first menu open", click("main .menu-root md-icon-button, main .menu-root button")))

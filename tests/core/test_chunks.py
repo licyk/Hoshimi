@@ -34,9 +34,7 @@ def test_emit_chat_chunks_roundtrip() -> None:
         {"type": "usage", "usage": {"prompt_tokens": 3, "completion_tokens": 5, "total_tokens": 8}},
         {"type": "finish", "reason": "tool_calls"},
     )
-    emitted = list(
-        emit_chat_chunks(source, model="m", completion_id="chatcmpl_x", created=1)
-    )
+    emitted = list(emit_chat_chunks(source, model="m", completion_id="chatcmpl_x", created=1))
     # First chunk announces the role.
     assert emitted[0]["choices"][0]["delta"] == {"role": "assistant"}
     # Finish chunk carries the reason.
@@ -70,9 +68,7 @@ def test_responses_event_sequence() -> None:
         {"type": "text_delta", "text": "b"},
         {"type": "finish", "reason": "stop"},
     )
-    events = list(
-        emit_responses_events(source, model="m", response_id="resp_1", created=7)
-    )
+    events = list(emit_responses_events(source, model="m", response_id="resp_1", created=7))
     types = [event["type"] for event in events]
     assert types[0] == "response.created"
     assert types[1] == "response.in_progress"
@@ -115,7 +111,7 @@ def test_aggregate_chat_propagates_upstream_error() -> None:
         )
 
 
-@pytest.mark.parametrize("arguments", ['{"input":', '{}', '{"input":42}'])
+@pytest.mark.parametrize("arguments", ['{"input":', "{}", '{"input":42}'])
 def test_custom_tool_invalid_transport_does_not_complete(arguments: str) -> None:
     from hoshimi.core.chunks import UpstreamStreamFailure
 

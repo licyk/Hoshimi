@@ -120,8 +120,13 @@ class ProviderFormsView(Record):
 
 @router.get("/provider-forms", operation_id="list_provider_forms")
 def list_provider_forms() -> list[ProviderFormsView]:
-    return [ProviderFormsView(id=provider, forms=[CredentialFormView(method=form.method, fields=[CredentialFieldView(**asdict(field)) for field in form.fields], defaults=dict(form.defaults)) for form in forms])
-            for provider, forms in credential_forms().items()]
+    return [
+        ProviderFormsView(
+            id=provider,
+            forms=[CredentialFormView(method=form.method, fields=[CredentialFieldView(**asdict(field)) for field in form.fields], defaults=dict(form.defaults)) for form in forms],
+        )
+        for provider, forms in credential_forms().items()
+    ]
 
 
 class AccountAddition(Record):
@@ -196,8 +201,7 @@ def get_provider_account(provider_id: str, account_id: str, services: ServicesDe
     account = {key: value for key, value in raw.items() if key != "_hoshimi_login" and not (provider_id == "openai" and key == "pending_refresh")}
     form = account_form(provider_id, account)
     response.headers["Cache-Control"] = "no-store"
-    return AccountDetail(account=account,
-                         form=CredentialFormView(method=form.method, fields=[CredentialFieldView(**asdict(f)) for f in form.fields], defaults=dict(form.defaults)))
+    return AccountDetail(account=account, form=CredentialFormView(method=form.method, fields=[CredentialFieldView(**asdict(f)) for f in form.fields], defaults=dict(form.defaults)))
 
 
 @router.put("/providers/{provider_id}/accounts/{account_id}", operation_id="update_provider_account", responses=ERROR_RESPONSES)
@@ -339,8 +343,7 @@ def list_stations() -> list[StationView]:
     export before pasting.
     """
     return [
-        StationView(id=preset.id, display_name=preset.display_name, base_url=preset.base_url, key_env=preset.key_env, catalog_keyless=preset.catalog_keyless)
-        for preset in PRESETS
+        StationView(id=preset.id, display_name=preset.display_name, base_url=preset.base_url, key_env=preset.key_env, catalog_keyless=preset.catalog_keyless) for preset in PRESETS
     ]
 
 
@@ -452,11 +455,13 @@ def reorder_provider_accounts(provider_id: str, submission: AccountOrder, servic
         missing = sorted(set(current) - set(wanted))
         unknown = sorted(set(wanted) - set(current))
         detail = ", ".join(
-            part for part in (
+            part
+            for part in (
                 f"missing {', '.join(missing)}" if missing else "",
                 f"unknown {', '.join(unknown)}" if unknown else "",
                 "duplicated" if len(set(wanted)) != len(wanted) else "",
-            ) if part
+            )
+            if part
         )
         raise ValidationError(f"The new order must name every account of '{provider_id}' exactly once ({detail}).")
 

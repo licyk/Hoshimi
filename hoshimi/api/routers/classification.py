@@ -22,8 +22,14 @@ class ClassificationRequest(Record):
 
 @router.get("/classifiers", operation_id="list_classifiers")
 def list_classifiers(services: ServicesDep) -> dict[str, Any]:
-    return {"data": [{"id": f"{provider.id}/{model}", "owned_by": provider.id} for provider in services.registry.providers.values()
-                     if isinstance(provider, TypeSafeProvider) for model in provider.classifier_models()]}
+    return {
+        "data": [
+            {"id": f"{provider.id}/{model}", "owned_by": provider.id}
+            for provider in services.registry.providers.values()
+            if isinstance(provider, TypeSafeProvider)
+            for model in provider.classifier_models()
+        ]
+    }
 
 
 @router.post("/classify", operation_id="create_classification")

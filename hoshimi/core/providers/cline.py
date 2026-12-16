@@ -30,8 +30,7 @@ class ClineProvider(OpenAiCompatProvider):
     ]
 
     def build_headers(self, account: Account, model: str) -> dict[str, str]:
-        headers = cline_headers(profile=str(account.get("client_profile", self.options.get("client_profile", "sdk"))),
-                                accept="text/event-stream", task_id=uuid.uuid4().hex)
+        headers = cline_headers(profile=str(account.get("client_profile", self.options.get("client_profile", "sdk"))), accept="text/event-stream", task_id=uuid.uuid4().hex)
         token = str(account.get("access_token", ""))
         headers["Authorization"] = f"Bearer {token if token.startswith('workos:') else 'workos:' + token}"
         return headers
@@ -53,11 +52,7 @@ class ClineProvider(OpenAiCompatProvider):
             inner = data.get("data") if isinstance(data.get("data"), dict) else data
             free = inner.get("free") if isinstance(inner, dict) else None
             if isinstance(free, list):
-                return [
-                    item["id"]
-                    for item in free
-                    if isinstance(item, dict) and isinstance(item.get("id"), str)
-                ]
+                return [item["id"] for item in free if isinstance(item, dict) and isinstance(item.get("id"), str)]
         return super().parse_models_response(data)
 
     def refresh_account(self, account: Account) -> bool:

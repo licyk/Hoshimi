@@ -230,8 +230,7 @@ class CallTrace:
             "response": {"chunks": self.chunks, "complete": self.complete},
             "client_request": {**exchange.request, **exchange.request_body.view()} if exchange else None,
             "client_response": {**exchange.response, **exchange.response_body.view(), "finished": exchange.finished} if exchange else None,
-            "upstream": [{key: (value.view(row.get("response", {}).get("headers")) if key == "response_body" else value)
-                          for key, value in row.items()} for row in self.upstream],
+            "upstream": [{key: (value.view(row.get("response", {}).get("headers")) if key == "response_body" else value) for key, value in row.items()} for row in self.upstream],
         }
         return redact(result, self.secrets)
 
@@ -286,7 +285,8 @@ class TraceTransport(httpx.BaseTransport):
             assert isinstance(request.stream, httpx.SyncByteStream)
             request.stream = CapturedStream(request.stream, body)
         row: dict[str, Any] = {
-            "provider": self.provider, **trace.route,
+            "provider": self.provider,
+            **trace.route,
             "request": {"method": request.method, "url": safe_url(str(request.url)), "headers": safe_headers(request.headers)},
             "response_body": BodyCapture(),
         }

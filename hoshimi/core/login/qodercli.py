@@ -99,11 +99,13 @@ def _exchange_pasted(client: httpx.Client, reporter: LoginReporter, region: Qode
 
 def _wait_for_pat(client: httpx.Client, reporter: LoginReporter, region: QoderRegion, timeout: float) -> dict[str, Any]:
     """China: the token is the only way in, so the session just waits for it."""
-    reporter.update({
-        "waiting_for": "personal_token",
-        "instructions": f"Paste the Personal Access Token (pt-…) from {region.pat_manage_url}",
-        "expires_at": time.time() + timeout,
-    })
+    reporter.update(
+        {
+            "waiting_for": "personal_token",
+            "instructions": f"Paste the Personal Access Token (pt-…) from {region.pat_manage_url}",
+            "expires_at": time.time() + timeout,
+        }
+    )
     deadline = time.monotonic() + timeout
     try:
         while time.monotonic() < deadline:
@@ -128,11 +130,13 @@ def _device_or_pat(client: httpx.Client, reporter: LoginReporter, region: QoderR
     nonce = str(uuid.uuid4())
     machine_id = get_machine_id()
     reporter(device_login_url(region, challenge, machine_id, nonce))
-    reporter.update({
-        "waiting_for": "personal_token",
-        "instructions": f"Finish sign-in in the browser, or paste a Personal Access Token (pt-…) from {region.pat_manage_url}",
-        "expires_at": time.time() + PAT_PROMPT_SECONDS,
-    })
+    reporter.update(
+        {
+            "waiting_for": "personal_token",
+            "instructions": f"Finish sign-in in the browser, or paste a Personal Access Token (pt-…) from {region.pat_manage_url}",
+            "expires_at": time.time() + PAT_PROMPT_SECONDS,
+        }
+    )
     poll = device_poll_url(region, nonce, verifier)
     deadline = time.monotonic() + min(DEVICE_POLL_BUDGET_SECONDS, PAT_PROMPT_SECONDS)
     failures = 0

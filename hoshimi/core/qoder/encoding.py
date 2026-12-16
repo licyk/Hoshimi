@@ -29,7 +29,7 @@ def encode_body(plaintext: bytes | str) -> bytes:
     std = base64.b64encode(raw).decode("ascii")
     n = len(std)
     a = n // 3
-    reordered = std[n - a:] + std[a:n - a] + std[:a]
+    reordered = std[n - a :] + std[a : n - a] + std[:a]
     return reordered.translate(_ENCODE_TABLE).encode("ascii")
 
 
@@ -42,5 +42,5 @@ def decode_body(encoded: bytes | str) -> str:
     a = n // 3
     # Undo `tail + middle + head`: the first `a` characters are the tail, the
     # middle block stays put, and the last `a` characters are the head.
-    restored = text[n - a:].translate(_DECODE_TABLE) + text[a:n - a].translate(_DECODE_TABLE) + text[:a].translate(_DECODE_TABLE)
+    restored = text[n - a :].translate(_DECODE_TABLE) + text[a : n - a].translate(_DECODE_TABLE) + text[:a].translate(_DECODE_TABLE)
     return base64.b64decode(restored).decode("utf-8", "replace")

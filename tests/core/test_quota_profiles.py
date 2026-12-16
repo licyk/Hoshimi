@@ -229,7 +229,11 @@ def test_a_remembered_endpoint_is_used_without_probing() -> None:
         return httpx.Response(200, json={"data": {"quota": 10}})
 
     reading = query_quota(
-        _client(handler), provider="p", account="a", base_url="https://relay.example/v1", key="k",
+        _client(handler),
+        provider="p",
+        account="a",
+        base_url="https://relay.example/v1",
+        key="k",
         known_endpoints={"https://relay.example": "https://relay.example/api/known"},
     )
     assert reading is not None and reading.source == "probe"
@@ -255,7 +259,11 @@ def test_rate_limit_headers_are_the_last_resort() -> None:
         return httpx.Response(404, json={})
 
     reading = query_quota(
-        _client(handler), provider="p", account="a", base_url="https://relay.example/v1", key="k",
+        _client(handler),
+        provider="p",
+        account="a",
+        base_url="https://relay.example/v1",
+        key="k",
         headers={"x-ratelimit-remaining-requests": "42", "x-ratelimit-limit-requests": "100"},
     )
     assert reading is not None and reading.source == "headers"
@@ -348,14 +356,30 @@ def test_zhipu_falls_back_to_reset_order_when_unit_is_missing_or_unknown() -> No
     found = windows(body, spec)
     assert [(w["name"], w["percent_used"], w["resets_at"]) for w in found] == [("5h", 0.0, ""), ("weekly", 25.0, iso_time(2_000_000_000_000))]
 
-    body = _zhipu_plan_body([{"type": "TOKENS_LIMIT", "unit": 9, "percentage": 53.0, "nextResetTime": 2_000_000_000_000}, {"type": "TOKENS_LIMIT", "unit": 9, "percentage": 44.0, "nextResetTime": 1_000_000_000_000}])
+    body = _zhipu_plan_body(
+        [
+            {"type": "TOKENS_LIMIT", "unit": 9, "percentage": 53.0, "nextResetTime": 2_000_000_000_000},
+            {"type": "TOKENS_LIMIT", "unit": 9, "percentage": 44.0, "nextResetTime": 1_000_000_000_000},
+        ]
+    )
     assert [(w["name"], w["percent_used"]) for w in windows(body, spec)] == [("5h", 44.0), ("weekly", 53.0)]
 
 
 def test_zhipu_old_plan_single_tier_case_insensitive_type_and_junk_percentage() -> None:
     spec = ZHIPU.windows[0]
-    assert [(w["name"], w["percent_used"]) for w in windows(_zhipu_plan_body([{"type": "tokens_limit", "percentage": 2.0, "nextResetTime": 1_774_967_594_803}, {"type": "TIME_LIMIT", "percentage": 0.0}]), spec)] == [("5h", 2.0)]
-    found = windows(_zhipu_plan_body([{"type": "TOKENS_LIMIT", "percentage": "invalid", "nextResetTime": 1_000_000_000_000}, {"type": "Tokens_Limit", "percentage": None, "nextResetTime": 2_000_000_000_000}]), spec)
+    assert [
+        (w["name"], w["percent_used"])
+        for w in windows(_zhipu_plan_body([{"type": "tokens_limit", "percentage": 2.0, "nextResetTime": 1_774_967_594_803}, {"type": "TIME_LIMIT", "percentage": 0.0}]), spec)
+    ] == [("5h", 2.0)]
+    found = windows(
+        _zhipu_plan_body(
+            [
+                {"type": "TOKENS_LIMIT", "percentage": "invalid", "nextResetTime": 1_000_000_000_000},
+                {"type": "Tokens_Limit", "percentage": None, "nextResetTime": 2_000_000_000_000},
+            ]
+        ),
+        spec,
+    )
     assert [(w["name"], w["percent_used"]) for w in found] == [("5h", 0.0), ("weekly", 0.0)]
     assert windows(_zhipu_plan_body([{"type": "TIME_LIMIT", "percentage": 5.0}]), spec) == []
     assert len(windows(_zhipu_plan_body([{"type": "TOKENS_LIMIT", "percentage": float(i), "nextResetTime": i * 1_000_000_000_000} for i in (1, 2, 3)]), spec)) == 2
@@ -389,6 +413,7 @@ def test_a_pay_as_you_go_zhipu_key_falls_back_to_the_account_balance() -> None:
 
 def test_a_balance_without_available_balance_reads_the_plain_balance() -> None:
     """``availableBalance`` is what is left after holds; an account without the field still has ``balance``."""
+
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("quota/limit"):
             return httpx.Response(200, json=ZHIPU_NO_PLAN)

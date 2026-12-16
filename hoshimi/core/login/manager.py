@@ -246,8 +246,11 @@ class LoginManager:
         report = LoginReporter(update, inputs=session.inputs, cancelled=session.cancelled)
         cfg = self.settings.providers.get(session.provider)
         client = self._client or NetworkClient(
-            provider=session.provider, network=self.settings.network,
-            options=cfg.options if cfg else {}, timeout=30.0, login=True,
+            provider=session.provider,
+            network=self.settings.network,
+            options=cfg.options if cfg else {},
+            timeout=30.0,
+            login=True,
         )
         try:
             with operation("login"):

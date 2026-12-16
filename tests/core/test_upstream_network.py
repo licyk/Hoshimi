@@ -18,15 +18,18 @@ from hoshimi.core.providers.cline import ClineProvider
 from hoshimi.core.providers.openai_compat import raise_for_status
 
 
-@pytest.mark.parametrize("status,headers,text,kind", [
-    (403, {}, "<!doctype html><html>blocked</html>", "edge_rejected"),
-    (401, {"content-type": "text/html"}, "expired", "edge_rejected"),
-    (200, {"content-type": "text/html"}, "<html>browser required</html>", "invalid_response"),
-    (200, {"cf-mitigated": "challenge"}, "challenge", "challenge"),
-    (403, {}, '{"error":{"type":"FreeTierError"}}', "client_restricted"),
-    (403, {}, '{"error":{"type":"RegionError"}}', "region_restricted"),
-    (403, {}, '{"error":{"message":"signature rejected"}}', "signature_rejected"),
-])
+@pytest.mark.parametrize(
+    "status,headers,text,kind",
+    [
+        (403, {}, "<!doctype html><html>blocked</html>", "edge_rejected"),
+        (401, {"content-type": "text/html"}, "expired", "edge_rejected"),
+        (200, {"content-type": "text/html"}, "<html>browser required</html>", "invalid_response"),
+        (200, {"cf-mitigated": "challenge"}, "challenge", "challenge"),
+        (403, {}, '{"error":{"type":"FreeTierError"}}', "client_restricted"),
+        (403, {}, '{"error":{"type":"RegionError"}}', "region_restricted"),
+        (403, {}, '{"error":{"message":"signature rejected"}}', "signature_rejected"),
+    ],
+)
 def test_interceptions_do_not_refresh_or_disable_accounts(status, headers, text, kind):
     account = Account({"id": "one", "access_token": "good", "refresh_token": "still-good"})
     calls = []
@@ -47,13 +50,16 @@ def test_interceptions_do_not_refresh_or_disable_accounts(status, headers, text,
         assert client.diagnostics()[0]["operation"] == "inference"
 
 
-@pytest.mark.parametrize("status,payload,rejected", [
-    (403, {"error": "forbidden"}, False),
-    (400, {"error": "invalid_client"}, False),
-    (400, {"error": "invalid_grant"}, True),
-    (403, {"error": {"code": "invalid_refresh_token"}}, True),
-    (401, {}, True),
-])
+@pytest.mark.parametrize(
+    "status,payload,rejected",
+    [
+        (403, {"error": "forbidden"}, False),
+        (400, {"error": "invalid_client"}, False),
+        (400, {"error": "invalid_grant"}, True),
+        (403, {"error": {"code": "invalid_refresh_token"}}, True),
+        (401, {}, True),
+    ],
+)
 def test_refresh_requires_a_token_verdict(status, payload, rejected):
     assert refresh_token_rejected(httpx.Response(status, json=payload)) is rejected
 
@@ -103,8 +109,7 @@ def test_invalid_proxy_configuration_is_rejected(raw):
 
 
 def test_network_configuration_roundtrip():
-    raw = {"network": {"mode": "proxy", "proxy": "http://user:secret@host:8000"},
-           "providers": {"cline": {"options": {"network": {"mode": "direct"}}}}}
+    raw = {"network": {"mode": "proxy", "proxy": "http://user:secret@host:8000"}, "providers": {"cline": {"options": {"network": {"mode": "direct"}}}}}
     settings = settings_from_dict(raw)
     assert validate_settings(settings) is None
     assert settings_from_dict(settings_to_dict(settings)) == settings

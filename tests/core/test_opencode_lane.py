@@ -51,10 +51,12 @@ def test_fingerprint_declares_exact_v2_tools_on_an_empty_tool_list() -> None:
 
 
 def test_fingerprint_keeps_caller_case_and_legacy_tool_names() -> None:
-    body = {"tools": [
-        {"type": "function", "function": {"name": "Bash", "parameters": {}}},
-        {"type": "function", "function": {"name": "bash", "parameters": {}}},
-    ]}
+    body = {
+        "tools": [
+            {"type": "function", "function": {"name": "Bash", "parameters": {}}},
+            {"type": "function", "function": {"name": "bash", "parameters": {}}},
+        ]
+    }
     rename = apply_fingerprint(body, "chat")
     assert rename == {}
     assert _names(body["tools"]) == ["Bash", "bash", "read", "shell"]
@@ -104,9 +106,13 @@ def test_tool_aliases_retarget_history_and_forced_choice_without_losing_metadata
         occupied["function"]["name"] = alias
     else:
         occupied["name"] = alias
-    message = {"role": "assistant", "content": "", "tool_calls": [
-        {"id": "call_1", "type": "function", "function": {"name": name, "arguments": '{"path":"file"}'}, "extra_content": {"signature": "opaque"}},
-    ]}
+    message = {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [
+            {"id": "call_1", "type": "function", "function": {"name": name, "arguments": '{"path":"file"}'}, "extra_content": {"signature": "opaque"}},
+        ],
+    }
     body = {"tools": [custom, occupied], "messages": [message], "tool_choice": {"type": "function", "function": {"name": name}}}
     if style == "flat":
         body["input"] = [{"type": "function_call", "name": name, "call_id": "call_1", "arguments": "{}", "extra_content": {"signature": "opaque"}}]
@@ -264,12 +270,16 @@ def _provider(payload: dict) -> OpencodeProvider:
 
 
 def test_anonymous_discovery_lists_only_the_free_lane() -> None:
-    provider = _provider({"data": [
-        {"id": "claude-opus-5"},
-        {"id": "mimo-v2.6-flash-free"},
-        {"id": "big-pickle"},
-        {"id": "space-bunny-free"},
-    ]})
+    provider = _provider(
+        {
+            "data": [
+                {"id": "claude-opus-5"},
+                {"id": "mimo-v2.6-flash-free"},
+                {"id": "big-pickle"},
+                {"id": "space-bunny-free"},
+            ]
+        }
+    )
     assert provider.models() == ["mimo-v2.6-flash-free", "big-pickle", "space-bunny-free"]
 
 
@@ -352,11 +362,14 @@ def _refusing_lane(status: int, body: str, *, retry_after: str | None) -> tuple[
     return provider, requests
 
 
-@pytest.mark.parametrize("body, retry_after", [
-    ('{"type":"FreeUsageLimitError","message":"free usage limit exceeded"}', "3600"),
-    ('{"type":"FreeUsageLimitError","message":"free usage limit exceeded"}', None),
-    ('{"message":"too many requests"}', "7200"),
-])
+@pytest.mark.parametrize(
+    "body, retry_after",
+    [
+        ('{"type":"FreeUsageLimitError","message":"free usage limit exceeded"}', "3600"),
+        ('{"type":"FreeUsageLimitError","message":"free usage limit exceeded"}', None),
+        ('{"message":"too many requests"}', "7200"),
+    ],
+)
 def test_a_long_free_tier_refusal_holds_the_lane_for_at_most_thirty_minutes(body: str, retry_after: str | None) -> None:
     provider, requests = _refusing_lane(429, body, retry_after=retry_after)
 
@@ -400,25 +413,34 @@ def test_keyed_discovery_keeps_the_default_transport() -> None:
     assert "hoshimi_transport" not in requests[0].extensions
 
 
-@pytest.mark.parametrize("wire, model", [
-    ("chat", "deepseek-v4.1-flash-free"),
-    ("responses", "muse-spark-1.3-contributor-free"),
-    ("messages", "union-alpha"),
-])
+@pytest.mark.parametrize(
+    "wire, model",
+    [
+        ("chat", "deepseek-v4.1-flash-free"),
+        ("responses", "muse-spark-1.3-contributor-free"),
+        ("messages", "union-alpha"),
+    ],
+)
 def test_every_anonymous_wire_asks_for_the_opencode_transport(wire: str, model: str) -> None:
     requests: list[httpx.Request] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
         requests.append(request)
         if request.url.path.endswith("/responses"):
-            return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=(
-                'event: response.completed\ndata: {"type":"response.completed","response":{"id":"r","status":"completed","output":[],"usage":{}}}\n\n'
-            ))
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                text=('event: response.completed\ndata: {"type":"response.completed","response":{"id":"r","status":"completed","output":[],"usage":{}}}\n\n'),
+            )
         if "/messages" in request.url.path:
-            return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=(
-                'event: message_start\ndata: {"type":"message_start","message":{"id":"m","usage":{"input_tokens":1,"output_tokens":0}}}\n\n'
-                'event: message_stop\ndata: {"type":"message_stop"}\n\n'
-            ))
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                text=(
+                    'event: message_start\ndata: {"type":"message_start","message":{"id":"m","usage":{"input_tokens":1,"output_tokens":0}}}\n\n'
+                    'event: message_stop\ndata: {"type":"message_stop"}\n\n'
+                ),
+            )
         return httpx.Response(200, headers={"content-type": "text/event-stream"}, text="data: [DONE]\n\n")
 
     provider = OpencodeProvider(httpx.Client(transport=httpx.MockTransport(handle)), [Account({"id": "anon"}, provider_id="opencode")])
@@ -436,16 +458,40 @@ def test_stream_sends_v2_headers_restores_tool_aliases_and_isolates_accounts(nam
     def handle(request: httpx.Request) -> httpx.Response:
         requests.append(request)
         sent_name = alias if request.headers["Authorization"] == "Bearer public" else name
-        return httpx.Response(200, text="\n".join(_frames(json.dumps({"choices": [{"delta": {"tool_calls": [
-            {"index": 0, "id": "call_1", "type": "function", "function": {"name": sent_name, "arguments": "{}"}},
-        ]}, "finish_reason": "tool_calls"}]}))), headers={"Content-Type": "text/event-stream"})
+        return httpx.Response(
+            200,
+            text="\n".join(
+                _frames(
+                    json.dumps(
+                        {
+                            "choices": [
+                                {
+                                    "delta": {
+                                        "tool_calls": [
+                                            {"index": 0, "id": "call_1", "type": "function", "function": {"name": sent_name, "arguments": "{}"}},
+                                        ]
+                                    },
+                                    "finish_reason": "tool_calls",
+                                }
+                            ]
+                        }
+                    )
+                )
+            ),
+            headers={"Content-Type": "text/event-stream"},
+        )
 
     anonymous = Account({"id": "anon"}, provider_id="opencode")
     keyed = Account({"id": "keyed", "api_key": "key"}, provider_id="opencode")
     provider = OpencodeProvider(httpx.Client(transport=httpx.MockTransport(handle)), [keyed, anonymous])
-    body = {"messages": [{"role": "user", "content": "read a file"}], "session_id": "conversation", "tools": [
-        {"type": "function", "function": {"name": name, "description": "Custom", "parameters": {"type": "object"}}},
-    ], "tool_choice": {"type": "function", "function": {"name": name}}}
+    body = {
+        "messages": [{"role": "user", "content": "read a file"}],
+        "session_id": "conversation",
+        "tools": [
+            {"type": "function", "function": {"name": name, "description": "Custom", "parameters": {"type": "object"}}},
+        ],
+        "tool_choice": {"type": "function", "function": {"name": name}},
+    }
     original = copy.deepcopy(body)
     for account in (anonymous, anonymous, keyed):
         chunks = list(provider.stream_raw(account, "mimo-v2.6-flash-free", body))
@@ -471,10 +517,31 @@ def _chat_reply(*, text: str = "", calls: list[tuple[str, str]] = (), tokens: tu
     if text:
         events.append(json.dumps({"choices": [{"delta": {"content": text}}]}))
     if calls:
-        events.append(json.dumps({"choices": [{"delta": {"tool_calls": [
-            {"index": i, "id": call_id, "type": "function", "function": {"name": name, "arguments": '{"path": "a.txt"}'}} for i, (call_id, name) in enumerate(calls)
-        ]}, "finish_reason": "tool_calls"}]}))
-    events.append(json.dumps({"choices": [{"delta": {}, "finish_reason": "tool_calls" if calls else "stop"}], "usage": {"prompt_tokens": tokens[0], "completion_tokens": tokens[1], "total_tokens": sum(tokens)}}))
+        events.append(
+            json.dumps(
+                {
+                    "choices": [
+                        {
+                            "delta": {
+                                "tool_calls": [
+                                    {"index": i, "id": call_id, "type": "function", "function": {"name": name, "arguments": '{"path": "a.txt"}'}}
+                                    for i, (call_id, name) in enumerate(calls)
+                                ]
+                            },
+                            "finish_reason": "tool_calls",
+                        }
+                    ]
+                }
+            )
+        )
+    events.append(
+        json.dumps(
+            {
+                "choices": [{"delta": {}, "finish_reason": "tool_calls" if calls else "stop"}],
+                "usage": {"prompt_tokens": tokens[0], "completion_tokens": tokens[1], "total_tokens": sum(tokens)},
+            }
+        )
+    )
     return "\n".join(_frames(*events))
 
 
@@ -506,7 +573,11 @@ def test_a_call_to_a_tool_the_caller_never_offered_is_answered_here_and_the_mode
     assert chunks[-1] == {"type": "finish", "reason": "stop"}
     assert len(requests) == 2 and requests[0].headers["x-opencode-session"] == requests[1].headers["x-opencode-session"]
     follow_up = json.loads(requests[1].content)["messages"]
-    assert follow_up[-2] == {"role": "assistant", "content": "Let me look. ", "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "read", "arguments": '{"path": "a.txt"}'}}]}
+    assert follow_up[-2] == {
+        "role": "assistant",
+        "content": "Let me look. ",
+        "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "read", "arguments": '{"path": "a.txt"}'}}],
+    }
     assert follow_up[-1] == {"role": "tool", "tool_call_id": "call_1", "content": unsupported_result("read")}
     assert body == original
 
@@ -521,7 +592,10 @@ def test_a_model_that_keeps_calling_them_is_given_up_on() -> None:
 
 def test_next_to_the_caller_s_own_calls_undeclared_ones_are_left_out() -> None:
     provider, requests = _scripted(_chat_reply(calls=[("call_1", "search"), ("call_2", "read")]))
-    body = {"messages": [{"role": "user", "content": "find it"}], "tools": [{"type": "function", "function": {"name": "search", "description": "Search", "parameters": {"type": "object"}}}]}
+    body = {
+        "messages": [{"role": "user", "content": "find it"}],
+        "tools": [{"type": "function", "function": {"name": "search", "description": "Search", "parameters": {"type": "object"}}}],
+    }
     chunks = list(provider.stream_raw(provider.accounts[0], "mimo-v2.6-flash-free", body))
     assert [(c["id"], c["name"]) for c in chunks if c["type"] == "tool_call_start"] == [("call_1", "search")]
     assert chunks[-1] == {"type": "finish", "reason": "tool_calls"}
@@ -531,22 +605,29 @@ def test_next_to_the_caller_s_own_calls_undeclared_ones_are_left_out() -> None:
 def test_a_caller_s_own_read_is_told_apart_from_the_gate_s() -> None:
     """A caller's ``read`` travels as ``read_client``: its call is the caller's, the gate's ``read`` is answered here."""
     provider, requests = _scripted(_chat_reply(calls=[("call_1", "read")]), _chat_reply(calls=[("call_2", "read_client")]))
-    body = {"messages": [{"role": "user", "content": "read it"}], "tools": [{"type": "function", "function": {"name": "read", "description": "Mine", "parameters": {"type": "object"}}}]}
+    body = {
+        "messages": [{"role": "user", "content": "read it"}],
+        "tools": [{"type": "function", "function": {"name": "read", "description": "Mine", "parameters": {"type": "object"}}}],
+    }
     chunks = list(provider.stream_raw(provider.accounts[0], "mimo-v2.6-flash-free", body))
     assert [(c["id"], c["name"]) for c in chunks if c["type"] == "tool_call_start"] == [("call_2", "read")]
     assert len(requests) == 2
 
 
 def test_the_follow_up_carries_the_answer_on_the_responses_wire() -> None:
-    first = "\n".join(_frames(
-        '{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","name":"read","call_id":"call_1","arguments":""}}',
-        '{"type":"response.function_call_arguments.delta","output_index":0,"delta":"{}"}',
-        '{"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":5,"output_tokens":1}}}',
-    ))
-    second = "\n".join(_frames(
-        '{"type":"response.output_text.delta","output_index":0,"delta":"Done."}',
-        '{"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":7,"output_tokens":2}}}',
-    ))
+    first = "\n".join(
+        _frames(
+            '{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","name":"read","call_id":"call_1","arguments":""}}',
+            '{"type":"response.function_call_arguments.delta","output_index":0,"delta":"{}"}',
+            '{"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":5,"output_tokens":1}}}',
+        )
+    )
+    second = "\n".join(
+        _frames(
+            '{"type":"response.output_text.delta","output_index":0,"delta":"Done."}',
+            '{"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":7,"output_tokens":2}}}',
+        )
+    )
     provider, requests = _scripted(first, second)
     chunks = list(provider.stream_raw(provider.accounts[0], "muse-spark-1.3-contributor-free", {"messages": [{"role": "user", "content": "hi"}]}))
     assert [c["text"] for c in chunks if c["type"] == "text_delta"] == ["Done."]
@@ -566,9 +647,13 @@ def test_chat_to_responses_shapes_the_request() -> None:
         "messages": [
             {"role": "system", "content": "be brief"},
             {"role": "user", "content": "hi"},
-            {"role": "assistant", "content": "hello", "tool_calls": [
-                {"id": "call_1", "type": "function", "function": {"name": "get_weather", "arguments": "{\"city\":\"Paris\"}"}},
-            ]},
+            {
+                "role": "assistant",
+                "content": "hello",
+                "tool_calls": [
+                    {"id": "call_1", "type": "function", "function": {"name": "get_weather", "arguments": '{"city":"Paris"}'}},
+                ],
+            },
             {"role": "tool", "tool_call_id": "call_1", "content": "sunny"},
         ],
         "stream": False,

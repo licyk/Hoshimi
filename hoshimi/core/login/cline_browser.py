@@ -31,7 +31,9 @@ def start_cline_browser_login(client: httpx.Client, report: Callable[[str], None
         response = client.get(
             f"{CLINE_API_BASE}/api/v1/auth/authorize",
             params={"client_type": "extension", "callback_url": redirect, "redirect_uri": redirect},
-            headers=headers, follow_redirects=False, timeout=30.0,
+            headers=headers,
+            follow_redirects=False,
+            timeout=30.0,
         )
         reject_interception(response, provider="cline")
         if response.is_redirect:
@@ -64,7 +66,14 @@ def start_cline_browser_login(client: httpx.Client, report: Callable[[str], None
     except ValueError:
         raw = None
         data = None
-    if response.is_error or not isinstance(raw, dict) or raw.get("success") is not True or not isinstance(data, dict) or not isinstance(data.get("accessToken"), str) or not data["accessToken"]:
+    if (
+        response.is_error
+        or not isinstance(raw, dict)
+        or raw.get("success") is not True
+        or not isinstance(data, dict)
+        or not isinstance(data.get("accessToken"), str)
+        or not data["accessToken"]
+    ):
         raise LoginError(f"cline: token exchange failed (HTTP {response.status_code}); start a new login")
     access = data["accessToken"]
     result: dict[str, Any] = {"access_token": access if access.startswith(TOKEN_PREFIX) else TOKEN_PREFIX + access, "client_profile": "extension"}

@@ -120,9 +120,7 @@ def get_update(services: ServicesDep) -> UpdateInfo:
 @router.get("/meta", operation_id="get_app_meta")
 def get_meta(request: Request, services: ServicesDep) -> AppMeta:
     client = request.client.host if request.client else ""
-    accounts = sum(
-        real_account_count(provider) for provider in services.registry.providers.values()
-    )
+    accounts = sum(real_account_count(provider) for provider in services.registry.providers.values())
     return AppMeta(
         version=VERSION,
         auth_required=bool(services.settings.access_token),

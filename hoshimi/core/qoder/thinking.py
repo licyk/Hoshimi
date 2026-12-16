@@ -29,9 +29,7 @@ ALL_THINKING_TAGS: tuple[str, ...] = tuple(tag for pair in THINKING_TAG_VARIANTS
 # Leaked DSML: full-width or ASCII pipes around the tag name, and the bare
 # invoke/parameter/function_call closers, alone or repeated dozens of times.
 DSML_TAG = re.compile(r"</?[\uFF5C|]{0,2}\s*DSML\s*[\uFF5C|]{0,2}[^>]*>|</?(?:invoke|invocation|parameter|function_call|function_calls)\b[^>]*>")
-DEGENERATE_DSML_TAIL = re.compile(
-    r"(?:(?:</?(?:invoke|invocation|parameter|function_call|function_calls)\b[^>]*>)\s*|(?:</?[\uFF5C|]{0,2}\s*DSML\s*[\uFF5C|]{0,2}[^>]*>)\s*){2,}$"
-)
+DEGENERATE_DSML_TAIL = re.compile(r"(?:(?:</?(?:invoke|invocation|parameter|function_call|function_calls)\b[^>]*>)\s*|(?:</?[\uFF5C|]{0,2}\s*DSML\s*[\uFF5C|]{0,2}[^>]*>)\s*){2,}$")
 
 
 def strip_thinking_tags(text: str) -> str:
@@ -133,7 +131,7 @@ class ThinkingTagParser:
             position, opener, closer = best_open
             if position > 0:
                 self._emit_text(self._buffer[:position])
-            self._buffer = self._buffer[position + len(opener):]
+            self._buffer = self._buffer[position + len(opener) :]
             self._active_end_tag = closer
             self._in_thinking = True
             return
@@ -145,7 +143,7 @@ class ThinkingTagParser:
             position, closer = best_close
             if position > 0:
                 self._emit_text(self._buffer[:position])
-            self._buffer = self._buffer[position + len(closer):]
+            self._buffer = self._buffer[position + len(closer) :]
             self._buffer = self._buffer.removeprefix("\n\n").removeprefix("\n")
             return
 
@@ -160,7 +158,7 @@ class ThinkingTagParser:
         if position != -1:
             if position > 0:
                 self._emit_thinking(self._buffer[:position])
-            self._buffer = self._buffer[position + len(self._active_end_tag):]
+            self._buffer = self._buffer[position + len(self._active_end_tag) :]
             self._in_thinking = False
             self._extracted = True
             self._buffer = self._buffer.removeprefix("\n\n")

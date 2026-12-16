@@ -188,11 +188,13 @@ def _add_usage(total: dict[str, Any] | None, more: dict[str, Any]) -> dict[str, 
 def _with_unsupported_answers(body: dict[str, Any], text: str, calls: list[dict[str, Any]]) -> dict[str, Any]:
     """The conversation carried one round on: the model's turn with its calls, and an answer to each."""
     messages = list(body.get("messages") or [])
-    messages.append({
-        "role": "assistant",
-        "content": text or None,
-        "tool_calls": [{"id": call["id"], "type": "function", "function": {"name": call["name"], "arguments": call["arguments"] or "{}"}} for call in calls],
-    })
+    messages.append(
+        {
+            "role": "assistant",
+            "content": text or None,
+            "tool_calls": [{"id": call["id"], "type": "function", "function": {"name": call["name"], "arguments": call["arguments"] or "{}"}} for call in calls],
+        }
+    )
     messages += [{"role": "tool", "tool_call_id": call["id"], "content": unsupported_result(call["name"])} for call in calls]
     return {**body, "messages": messages}
 
@@ -310,7 +312,6 @@ class OpencodeProvider(OpenAiCompatProvider):
                 headers[name] = session
         return headers
 
-
     def build_body(self, body: dict[str, Any], model: str) -> dict[str, Any]:
         out = super().build_body(body, model)
         out.pop("session_id", None)
@@ -342,7 +343,11 @@ class OpencodeProvider(OpenAiCompatProvider):
             for chunk, own in self._stream_once(account, model, current, anonymous=anonymous):
                 kind = chunk.get("type")
                 if kind == "tool_call_start" and not own:
-                    held[int(chunk.get("index") or 0)] = {"id": str(chunk.get("id") or f"call_{len(held)}"), "name": str(chunk.get("name") or ""), "arguments": str(chunk.get("arguments") or "")}
+                    held[int(chunk.get("index") or 0)] = {
+                        "id": str(chunk.get("id") or f"call_{len(held)}"),
+                        "name": str(chunk.get("name") or ""),
+                        "arguments": str(chunk.get("arguments") or ""),
+                    }
                     held_ids.add(str(chunk.get("id") or ""))
                     continue
                 if kind == "tool_call_delta" and int(chunk.get("index") or 0) in held:

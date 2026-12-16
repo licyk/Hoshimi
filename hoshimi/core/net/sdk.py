@@ -20,8 +20,8 @@ class GoogleResponse:
 
 def google_request(client: httpx.Client):
     """Supply google-auth's callable transport contract using the provider client."""
-    def request(url: str, method: str = "GET", body: bytes | None = None, headers: dict[str, str] | None = None,
-                timeout: float = 30.0, **kwargs: Any) -> GoogleResponse:
+
+    def request(url: str, method: str = "GET", body: bytes | None = None, headers: dict[str, str] | None = None, timeout: float = 30.0, **kwargs: Any) -> GoogleResponse:
         with operation("token_refresh"):
             try:
                 response = client.request(method, url, content=body, headers=headers, timeout=timeout)
@@ -30,6 +30,7 @@ def google_request(client: httpx.Client):
 
                 raise TransportError("Credential service connection failed") from None
         return GoogleResponse(response.status_code, dict(response.headers), response.content)
+
     return request
 
 
@@ -38,7 +39,8 @@ def bedrock_config(client: httpx.Client, service: str, region: str):
     from botocore.config import Config
 
     options: dict[str, Any] = {
-        "connect_timeout": 15.0, "read_timeout": client.timeout.read or 600.0,
+        "connect_timeout": 15.0,
+        "read_timeout": client.timeout.read or 600.0,
         "retries": {"total_max_attempts": 1},
     }
     if isinstance(client, NetworkClient):

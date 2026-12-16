@@ -46,8 +46,12 @@ def text_of(chunks: list[dict[str, Any]], kind: str = "text_delta") -> str:
 # -- the happy path ---------------------------------------------------------- #
 def test_envelopes_become_normalized_chunks_with_credits() -> None:
     usage = {
-        "prompt_tokens": 19, "completion_tokens": 2, "total_tokens": 21,
-        "credits": 0.000613272, "original_credits": 0.001, "billable": True,
+        "prompt_tokens": 19,
+        "completion_tokens": 2,
+        "total_tokens": 21,
+        "credits": 0.000613272,
+        "original_credits": 0.001,
+        "billable": True,
         "prompt_tokens_details": {"cached_tokens": 4, "cache_write_tokens": 1},
     }
     frames = lines(
@@ -69,7 +73,9 @@ def test_envelopes_become_normalized_chunks_with_credits() -> None:
 
 
 def test_non_billable_requests_charge_zero() -> None:
-    frames = lines(chunk({"content": "hi"}), envelope({"choices": [], "usage": {"prompt_tokens": 1, "completion_tokens": 1, "credits": 0.005, "billable": False}}), envelope("[DONE]"))
+    frames = lines(
+        chunk({"content": "hi"}), envelope({"choices": [], "usage": {"prompt_tokens": 1, "completion_tokens": 1, "credits": 0.005, "billable": False}}), envelope("[DONE]")
+    )
     reported = next(c for c in stream.iter_agent_chunks(frames, provider="qodercli") if c["type"] == "usage")["usage"]
     assert reported["credits"] == 0.005 and reported["charged_credits"] == 0
 
@@ -105,7 +111,8 @@ def test_generated_invalid_arguments_reach_the_tool_caller(arguments: str) -> No
     source = list(stream.iter_agent_chunks(frames, provider="qodercli-cn"))
     calls = [entry for entry in source if entry["type"] == "tool_call_start"]
     assert [(entry["id"], entry["name"], entry["arguments"]) for entry in calls] == [
-        ("bad-call", "read_file", arguments), ("good-call", "list_directory", "{}"),
+        ("bad-call", "read_file", arguments),
+        ("good-call", "list_directory", "{}"),
     ]
     assert source[-1] == {"type": "finish", "reason": "tool_calls"}
     chat, finish, usage = aggregate_chat(emit_chat_chunks(source, model="DeepSeek-Flash", completion_id="chat-1", created=1))
@@ -176,7 +183,7 @@ def test_malformed_envelopes_are_skipped_but_a_lost_payload_is_reported() -> Non
     frames = lines("data:not json", chunk({"content": "ok"}), envelope("[DONE]"))
     assert text_of(list(stream.iter_agent_chunks(frames, provider="qodercli"))) == "ok"
 
-    broken = "data:" + json.dumps({"body": '{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":" \"Paris\"}', "statusCodeValue": 200})
+    broken = "data:" + json.dumps({"body": '{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":" "Paris"}', "statusCodeValue": 200})
     frames = lines(
         chunk({"tool_calls": [{"index": 0, "id": "c", "function": {"name": "f", "arguments": '{"city":'}}]}),
         broken,

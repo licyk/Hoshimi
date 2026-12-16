@@ -19,20 +19,33 @@ def test_nim_preserves_ids_capabilities_and_normalizes_requests():
         seen.append(request)
         assert request.headers["authorization"] == "Bearer secret"
         if request.method == "GET":
-            return httpx.Response(200, json={"data": [
-                {"id": "Vendor/Model_With.Case", "context_length": 32000, "max_output_tokens": 4096, "vision": True, "reasoning": True},
-                {"id": "embedding", "type": "embedding"},
-                {"id": "nvidia/nv-embedqa-mistral-7b-v2"},
-            ]})
-        return httpx.Response(200, text='data: {"choices":[{"delta":{"reasoning_content":"think","tool_calls":[{"index":0,"id":"t","function":{"name":"read","arguments":"{}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":3,"completion_tokens":2}}\n\ndata: [DONE]\n\n')
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {"id": "Vendor/Model_With.Case", "context_length": 32000, "max_output_tokens": 4096, "vision": True, "reasoning": True},
+                        {"id": "embedding", "type": "embedding"},
+                        {"id": "nvidia/nv-embedqa-mistral-7b-v2"},
+                    ]
+                },
+            )
+        return httpx.Response(
+            200,
+            text='data: {"choices":[{"delta":{"reasoning_content":"think","tool_calls":[{"index":0,"id":"t","function":{"name":"read","arguments":"{}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":3,"completion_tokens":2}}\n\ndata: [DONE]\n\n',
+        )
 
     with httpx.Client(transport=httpx.MockTransport(handle)) as client:
         lane = build_providers(client, {"nvidia": [{"api_key": "secret"}]})["nvidia"]
         assert lane.models() == ["Vendor/Model_With.Case"]
         spec = lane.specs()[lane.models()[0]]
         assert (spec.context_window, spec.max_output, spec.vision, spec.reasoning, spec.free) == (32000, 4096, True, True, None)
-        body = {"messages": [{"role": "developer", "content": "rules"}], "max_completion_tokens": 8, "store": True,
-                "reasoning_effort": "high", "tools": [{"type": "function", "function": {"name": "read", "strict": True}}]}
+        body = {
+            "messages": [{"role": "developer", "content": "rules"}],
+            "max_completion_tokens": 8,
+            "store": True,
+            "reasoning_effort": "high",
+            "tools": [{"type": "function", "function": {"name": "read", "strict": True}}],
+        }
         original = copy.deepcopy(body)
         chunks = list(lane.stream_raw(lane.accounts[0], lane.models()[0], body))
         assert body == original

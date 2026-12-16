@@ -48,16 +48,19 @@ def test_slug_catalog_is_ready_and_invalid_refresh_keeps_the_complete_catalog(se
         services.close()
 
 
-@pytest.mark.parametrize("status,body,kind", [
-    (200, '{"error":"secret-body"}', "invalid_response"),
-    (200, 'not JSON secret-body', "invalid_response"),
-    (401, '{"error":"secret-body"}', "authentication"),
-    (403, '{"error":"secret-body"}', "permission_denied"),
-    (404, '{"error":"secret-body"}', "catalog_endpoint_missing"),
-    (405, '{"error":"secret-body"}', "catalog_endpoint_missing"),
-    (429, '{"error":"secret-body"}', "rate_limited"),
-    (503, '{"error":"secret-body"}', "upstream_error"),
-])
+@pytest.mark.parametrize(
+    "status,body,kind",
+    [
+        (200, '{"error":"secret-body"}', "invalid_response"),
+        (200, "not JSON secret-body", "invalid_response"),
+        (401, '{"error":"secret-body"}', "authentication"),
+        (403, '{"error":"secret-body"}', "permission_denied"),
+        (404, '{"error":"secret-body"}', "catalog_endpoint_missing"),
+        (405, '{"error":"secret-body"}', "catalog_endpoint_missing"),
+        (429, '{"error":"secret-body"}', "rate_limited"),
+        (503, '{"error":"secret-body"}', "upstream_error"),
+    ],
+)
 def test_catalog_and_channel_report_safe_http_failures(services, status, body, kind, caplog):
     install_provider(services, lambda request: httpx.Response(status, text=body))
     try:

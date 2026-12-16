@@ -100,9 +100,7 @@ def test_a_save_that_moves_nothing_rebuilds_nothing() -> None:
 
 def test_an_unchanged_lane_keeps_its_memory_when_another_lane_changes() -> None:
     """Editing one station's key must not clear another station's rate-limit hold."""
-    registry = build_registry(
-        {"cline": [{"id": "c1", "access_token": "t"}], "agg": [{"id": "bai", "preset": "bai", "api_key": "k"}]}
-    )
+    registry = build_registry({"cline": [{"id": "c1", "access_token": "t"}], "agg": [{"id": "bai", "preset": "bai", "api_key": "k"}]})
     cline = registry.providers["cline"]
     cline.cooler.hold("cline", "c1", 3_600_000.0, reason="rate_limited")
     assert cline.cooler.blocked("cline", "c1") is True
@@ -134,9 +132,7 @@ def test_the_ban_store_survives_a_rebuild() -> None:
     services = make_services()
     services.registry.dead_models.strike("fake", "gone-model", reason="HTTP 404")
 
-    services.apply_settings(
-        _patched(services, {"providers": {"fake": {"accounts": [{"id": "brand-new", "access_token": "t"}]}}})
-    )
+    services.apply_settings(_patched(services, {"providers": {"fake": {"accounts": [{"id": "brand-new", "access_token": "t"}]}}}))
 
     assert services.registry.dead_models.is_dead("fake", "gone-model") is True
 

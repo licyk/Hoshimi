@@ -29,15 +29,24 @@ class DeviceOAuth:
 
 DEVICE_OAUTH = {
     "kimi-coding": DeviceOAuth("17e5f671-d194-4dfb-9706-5516cb48c098", "https://auth.kimi.com/api/oauth/device_authorization", "https://auth.kimi.com/api/oauth/token"),
-    "xai": DeviceOAuth("b1a00492-073a-47ea-816f-4c329264a828", "https://auth.x.ai/oauth2/device/code", "https://auth.x.ai/oauth2/token", "openid profile email offline_access grok-cli:access api:access"),
+    "xai": DeviceOAuth(
+        "b1a00492-073a-47ea-816f-4c329264a828",
+        "https://auth.x.ai/oauth2/device/code",
+        "https://auth.x.ai/oauth2/token",
+        "openid profile email offline_access grok-cli:access api:access",
+    ),
     "meta": DeviceOAuth("1031625952748946", "https://auth.meta.com/oidc/device/authorization/", "https://auth.meta.com/oidc/device/token/"),
     "github-copilot": DeviceOAuth("Iv1.b507a08c87ecfe98", "https://github.com/login/device/code", "https://github.com/login/oauth/access_token", "read:user"),
     "radius": DeviceOAuth("pi-gateway", "https://radius.pi.dev/v1/oauth/device", "https://radius.pi.dev/v1/oauth/token", "gateway offline_access"),
 }
 ANTHROPIC_CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
 ANTHROPIC_TOKEN_URL = "https://platform.claude.com/v1/oauth/token"
-COPILOT_HEADERS = {"User-Agent": "GitHubCopilotChat/0.35.0", "Editor-Version": "vscode/1.107.0",
-                   "Editor-Plugin-Version": "copilot-chat/0.35.0", "Copilot-Integration-Id": "vscode-chat"}
+COPILOT_HEADERS = {
+    "User-Agent": "GitHubCopilotChat/0.35.0",
+    "Editor-Version": "vscode/1.107.0",
+    "Editor-Plugin-Version": "copilot-chat/0.35.0",
+    "Copilot-Integration-Id": "vscode-chat",
+}
 
 
 def json_object(response: httpx.Response) -> dict[str, Any]:
@@ -139,8 +148,9 @@ def start_device_login(provider: str, client: httpx.Client, report: Callable[[st
             report.wait(interval)
         else:
             time.sleep(interval)
-        polled = client.post(spec.token_url, data={"client_id": spec.client_id, "device_code": code,
-                             "grant_type": "urn:ietf:params:oauth:grant-type:device_code"}, headers=headers, timeout=30)
+        polled = client.post(
+            spec.token_url, data={"client_id": spec.client_id, "device_code": code, "grant_type": "urn:ietf:params:oauth:grant-type:device_code"}, headers=headers, timeout=30
+        )
         payload = json_object(polled)
         error = payload.get("error")
         if error in ("authorization_pending", "slow_down"):
@@ -169,8 +179,14 @@ def start_browser_login(provider: str, client: httpx.Client, report: Callable[[s
         authorize = "https://openrouter.ai/auth"
     else:
         state = verifier
-        params.update({"state": state, "client_id": ANTHROPIC_CLIENT_ID, "code": "true",
-                       "scope": "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload"})
+        params.update(
+            {
+                "state": state,
+                "client_id": ANTHROPIC_CLIENT_ID,
+                "code": "true",
+                "scope": "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload",
+            }
+        )
         authorize = "https://claude.ai/oauth/authorize"
     try:
         report(str(httpx.URL(authorize, params=params)))
@@ -190,8 +206,11 @@ def start_browser_login(provider: str, client: httpx.Client, report: Callable[[s
         if response.is_error or not isinstance(payload.get("key"), str) or not payload["key"]:
             raise LoginError(f"OpenRouter key exchange failed (HTTP {response.status_code})")
         return {"api_key": payload["key"]}
-    response = client.post(ANTHROPIC_TOKEN_URL, json={"grant_type": "authorization_code", "client_id": ANTHROPIC_CLIENT_ID,
-                           "code": code, "state": state, "redirect_uri": redirect, "code_verifier": verifier}, timeout=30)
+    response = client.post(
+        ANTHROPIC_TOKEN_URL,
+        json={"grant_type": "authorization_code", "client_id": ANTHROPIC_CLIENT_ID, "code": code, "state": state, "redirect_uri": redirect, "code_verifier": verifier},
+        timeout=30,
+    )
     payload = json_object(response)
     if response.is_error:
         raise LoginError(f"{provider}: token exchange failed (HTTP {response.status_code})")
@@ -245,5 +264,7 @@ def refresh_provider_account(provider: str, client: httpx.Client, account: Any) 
 def provider_login_flows() -> dict[str, Callable[[httpx.Client, Callable[[str], None]], dict[str, Any]]]:
     from functools import partial
 
-    return {**{provider: partial(start_device_login, provider) for provider in DEVICE_OAUTH},
-            **{provider: partial(start_browser_login, provider) for provider in ("anthropic", "openrouter")}}
+    return {
+        **{provider: partial(start_device_login, provider) for provider in DEVICE_OAUTH},
+        **{provider: partial(start_browser_login, provider) for provider in ("anthropic", "openrouter")},
+    }

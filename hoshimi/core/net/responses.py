@@ -28,8 +28,19 @@ def response_failure(response: httpx.Response) -> ResponseFailure | None:
     except RuntimeError:
         expected = ""
         stage = ""
-    api_html = "json" in expected or "event-stream" in expected or stage in (
-        "catalog", "inference", "token_refresh", "token_exchange", "auth_poll", "balance", "checkin",
+    api_html = (
+        "json" in expected
+        or "event-stream" in expected
+        or stage
+        in (
+            "catalog",
+            "inference",
+            "token_refresh",
+            "token_exchange",
+            "auth_poll",
+            "balance",
+            "checkin",
+        )
     )
     if "text/html" in content_type and (status >= 400 or api_html):
         return ResponseFailure("edge_rejected" if status >= 400 else "invalid_response", "endpoint", "check_endpoint_and_network")
@@ -89,5 +100,6 @@ def failure_kind(response: httpx.Response) -> str:
     if failure:
         return failure.kind
     return {401: "authentication", 402: "quota_exhausted", 403: "permission_denied", 429: "rate_limited"}.get(
-        response.status_code, "upstream_error" if response.is_error else "ok",
+        response.status_code,
+        "upstream_error" if response.is_error else "ok",
     )

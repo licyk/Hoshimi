@@ -26,8 +26,19 @@ def gateway_chat_body(body: dict[str, Any], *, strict_tools: bool = True) -> dic
 
 def provider_chat_body(body: dict[str, Any], provider: str, model: str) -> dict[str, Any]:
     """Pi's explicit compatibility flags for conventional Chat Completions."""
-    nonstandard = {"ant-ling", "cerebras", "deepseek", "moonshotai", "moonshotai-cn", "together", "zai", "zai-coding-cn",
-                   "cloudflare-workers-ai", "cloudflare-ai-gateway", "opencode-go"}
+    nonstandard = {
+        "ant-ling",
+        "cerebras",
+        "deepseek",
+        "moonshotai",
+        "moonshotai-cn",
+        "together",
+        "zai",
+        "zai-coding-cn",
+        "cloudflare-workers-ai",
+        "cloudflare-ai-gateway",
+        "opencode-go",
+    }
     no_effort = {"ant-ling", "moonshotai", "moonshotai-cn", "together", "zai", "zai-coding-cn", "cloudflare-ai-gateway"}
     no_strict = {"cerebras", "moonshotai", "moonshotai-cn", "together", "cloudflare-ai-gateway"}
     out = gateway_chat_body(body, strict_tools=provider not in no_strict)

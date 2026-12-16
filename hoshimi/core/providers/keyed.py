@@ -64,8 +64,10 @@ def spec_from_row(model: str, provider: str, row: dict[str, Any], *, wire: str =
     values: dict[str, Any] = {"wire": wire}
     if isinstance(row.get("name"), str):
         values["name"] = row["name"]
-    for target, keys in {"context_window": ("context_length", "context_window", "contextWindow"),
-                         "max_output": ("max_output_tokens", "max_completion_tokens", "maxTokens")}.items():
+    for target, keys in {
+        "context_window": ("context_length", "context_window", "contextWindow"),
+        "max_output": ("max_output_tokens", "max_completion_tokens", "maxTokens"),
+    }.items():
         value = next((row[k] for k in keys if isinstance(row.get(k), int) and not isinstance(row[k], bool) and row[k] > 0), None)
         if value is not None:
             values[target] = value
@@ -184,5 +186,7 @@ class KeyedProvider(OpenAiCompatProvider):
 
     def specs(self) -> dict[str, ModelSpec]:
         models = self.models()
-        return {model: self._restored_specs[model] if self.catalog_failed and model in self._restored_specs
-                else spec_from_row(model, self.id, self.listing_rows.get(model, {})) for model in models}
+        return {
+            model: self._restored_specs[model] if self.catalog_failed and model in self._restored_specs else spec_from_row(model, self.id, self.listing_rows.get(model, {}))
+            for model in models
+        }

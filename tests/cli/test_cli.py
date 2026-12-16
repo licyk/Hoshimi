@@ -177,11 +177,20 @@ def _write_config(payload: dict) -> None:
     target.write_text(json.dumps(payload), encoding="utf-8")
 
 
-@pytest.mark.parametrize("command", [
-    ["serve"], ["check"], ["login"], ["models"], ["providers"],
-    ["config", "show"], ["config", "get", "server.port"],
-    ["config", "set", "server.port", "10600"], ["config", "path"],
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["serve"],
+        ["check"],
+        ["login"],
+        ["models"],
+        ["providers"],
+        ["config", "show"],
+        ["config", "get", "server.port"],
+        ["config", "set", "server.port", "10600"],
+        ["config", "path"],
+    ],
+)
 def test_config_file_override_option_is_removed(runner, command):
     result = runner.invoke(get_app(), [*command, "--config", "/external/config.json"])
     assert result.exit_code == 2

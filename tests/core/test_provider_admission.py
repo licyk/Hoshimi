@@ -102,11 +102,14 @@ def test_native_cancel_is_not_retried_or_marked_as_quota():
         assert provider.admission.active == 0
 
 
-@pytest.mark.parametrize(("scope", "blocked", "allowed"), [
-    (("a", ""), ("a", "different"), ("b", "m")),
-    (("", "m"), ("b", "m"), ("a", "different")),
-    (("a", "m"), ("a", "m"), ("a", "different")),
-])
+@pytest.mark.parametrize(
+    ("scope", "blocked", "allowed"),
+    [
+        (("a", ""), ("a", "different"), ("b", "m")),
+        (("", "m"), ("b", "m"), ("a", "different")),
+        (("a", "m"), ("a", "m"), ("a", "different")),
+    ],
+)
 def test_wait_scopes_do_not_block_unrelated_work(scope, blocked, allowed):
     gate = ProviderAdmission({"queue_timeout_seconds": 0})
     gate.defer(scope, 60)

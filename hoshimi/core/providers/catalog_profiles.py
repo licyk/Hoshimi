@@ -55,7 +55,11 @@ class CatalogProfile:
     def normalize(self, row: dict[str, Any]) -> dict[str, Any] | None:
         if self.pagination == "dashscope":
             capabilities = row.get("capabilities")
-            if not isinstance(capabilities, list) or not {"TG", "Reasoning", "VU", "Multimodal-Omni"}.intersection(capabilities) or any(str(c).startswith("Realtime-") for c in capabilities):
+            if (
+                not isinstance(capabilities, list)
+                or not {"TG", "Reasoning", "VU", "Multimodal-Omni"}.intersection(capabilities)
+                or any(str(c).startswith("Realtime-") for c in capabilities)
+            ):
                 return None
         if any(at(row, path) not in allowed for path, allowed in self.required):
             return None
@@ -85,7 +89,11 @@ def discover_catalog(client: httpx.Client, url: str, headers: dict[str, str], pr
         response = client.get(url, params=query, headers=headers, timeout=30, follow_redirects=False)
         response.raise_for_status()
         payload = response.json()
-        if profile.collection is None and not isinstance(payload, list) and not (isinstance(payload, dict) and any(isinstance(payload.get(key), list) for key in ("data", "models"))):
+        if (
+            profile.collection is None
+            and not isinstance(payload, list)
+            and not (isinstance(payload, dict) and any(isinstance(payload.get(key), list) for key in ("data", "models")))
+        ):
             raise ValueError("model directory response has no collection")
         raw = at(payload, profile.collection) if profile.collection is not None else (payload if isinstance(payload, list) else payload.get("data", payload.get("models")))
         if not isinstance(raw, list) or any(not isinstance(row, dict) for row in raw):
@@ -137,19 +145,46 @@ def discover_catalog(client: httpx.Client, url: str, headers: dict[str, str], pr
 CATALOG_PROFILES: dict[str, CatalogProfile] = {
     "cline-pass": CatalogProfile(path="/ai/cline/recommended-models", collection=("clinePass",)),
     "xai": CatalogProfile(path="/language-models", collection=("models",)),
-    "vercel-ai-gateway": CatalogProfile(fields=(Field("context_length", ("context_window",)), Field("max_output_tokens", ("max_tokens",)), Field("input_modalities", ("modalities", "input")), Field("reasoning", ("supported_parameters",), "reasoning"))),
-    "alibaba-cloud": CatalogProfile(path="/api/v1/models", root_relative=True, collection=("output", "models"), id_path=("model",),
-        query=(("page_size", "100"), ("supports", "inference")), pagination="dashscope", page_param="page_no",
-        fields=(Field("context_length", ("model_info", "context_window")), Field("max_output_tokens", ("model_info", "max_output_tokens")),
-                Field("reasoning", ("capabilities",), "Reasoning"), Field("input_modalities", ("inference_metadata", "request_modality")), Field("tools", ("features",), "function-calling"))),
+    "vercel-ai-gateway": CatalogProfile(
+        fields=(
+            Field("context_length", ("context_window",)),
+            Field("max_output_tokens", ("max_tokens",)),
+            Field("input_modalities", ("modalities", "input")),
+            Field("reasoning", ("supported_parameters",), "reasoning"),
+        )
+    ),
+    "alibaba-cloud": CatalogProfile(
+        path="/api/v1/models",
+        root_relative=True,
+        collection=("output", "models"),
+        id_path=("model",),
+        query=(("page_size", "100"), ("supports", "inference")),
+        pagination="dashscope",
+        page_param="page_no",
+        fields=(
+            Field("context_length", ("model_info", "context_window")),
+            Field("max_output_tokens", ("model_info", "max_output_tokens")),
+            Field("reasoning", ("capabilities",), "Reasoning"),
+            Field("input_modalities", ("inference_metadata", "request_modality")),
+            Field("tools", ("features",), "function-calling"),
+        ),
+    ),
     "siliconflow": CatalogProfile(query=(("sub_type", "chat"),)),
     "nebius": CatalogProfile(query=(("verbose", "true"),), fields=(Field("context_length", ("context_length",)), Field("input_modalities", ("architecture", "input_modalities")))),
-    "chutes": CatalogProfile(contains=((("input_modalities",), "text"), (("output_modalities",), "text")),
-        fields=(Field("tools", ("supported_features",), "tools"), Field("reasoning", ("supported_features",), "reasoning"), Field("max_output_tokens", ("max_output_length",)))),
-    "featherless": CatalogProfile(collection=("data",), query=(("available_on_current_plan", "true"), ("status", "active"), ("per_page", "1000")),
-        pagination="numbered", required=((("available_on_current_plan",), (True,)), (("is_gated",), (False,))),
-        fields=(Field("tools", ("features", "tool_use")), Field("vision", ("features", "image_input")), Field("max_output_tokens", ("max_completion_tokens",)))),
-    "mistral-codestral": CatalogProfile(fields=(Field("context_length", ("max_context_length",)), Field("vision", ("capabilities", "vision")), Field("tools", ("capabilities", "function_calling")))),
+    "chutes": CatalogProfile(
+        contains=((("input_modalities",), "text"), (("output_modalities",), "text")),
+        fields=(Field("tools", ("supported_features",), "tools"), Field("reasoning", ("supported_features",), "reasoning"), Field("max_output_tokens", ("max_output_length",))),
+    ),
+    "featherless": CatalogProfile(
+        collection=("data",),
+        query=(("available_on_current_plan", "true"), ("status", "active"), ("per_page", "1000")),
+        pagination="numbered",
+        required=((("available_on_current_plan",), (True,)), (("is_gated",), (False,))),
+        fields=(Field("tools", ("features", "tool_use")), Field("vision", ("features", "image_input")), Field("max_output_tokens", ("max_completion_tokens",))),
+    ),
+    "mistral-codestral": CatalogProfile(
+        fields=(Field("context_length", ("max_context_length",)), Field("vision", ("capabilities", "vision")), Field("tools", ("capabilities", "function_calling")))
+    ),
     "nararoute": CatalogProfile(fields=(Field("reasoning", ("reasoning",)),)),
     "lightning": CatalogProfile(fields=(Field("max_output_tokens", ("max_tokens",)), Field("input_modalities", ("architecture", "input_modalities")))),
     "cheaperinference": CatalogProfile(query=(("type", "text"), ("streaming", "true")), required=((("type",), ("text",)),)),

@@ -35,6 +35,7 @@ def _number(value: Any) -> float | None:
             return None
     return None
 
+
 REGULAR_IDS = REGULAR_PROVIDER_IDS
 
 
@@ -51,7 +52,13 @@ class ConfiguredProvider(KeyedProvider):
         configured = self.options.get("model_protocols", {})
         wire = configured.get(model) if isinstance(configured, dict) else None
         wire = wire or (account.get("protocol") if account else None) or row.get("wire") or row.get("api")
-        aliases = {"anthropic-messages": "messages", "openai-completions": "chat", "openai-responses": "responses", "openai-codex-responses": "responses", "google-generative-ai": "gemini"}
+        aliases = {
+            "anthropic-messages": "messages",
+            "openai-completions": "chat",
+            "openai-responses": "responses",
+            "openai-codex-responses": "responses",
+            "google-generative-ai": "gemini",
+        }
         if isinstance(wire, str) and wire in (*aliases, "messages", "responses", "chat"):
             return aliases.get(wire, wire)
         if self.id == "github-copilot":
@@ -82,8 +89,9 @@ class ConfiguredProvider(KeyedProvider):
             headers["ChatGPT-Account-Id"] = str(account.get("account_id"))
             headers["originator"] = "hoshimi"
         if self.id == "github-copilot":
-            headers.update({"Editor-Version": "vscode/1.107.0", "Editor-Plugin-Version": "copilot-chat/0.35.0",
-                            "Copilot-Integration-Id": "vscode-chat", "X-GitHub-Api-Version": "2026-06-01"})
+            headers.update(
+                {"Editor-Version": "vscode/1.107.0", "Editor-Plugin-Version": "copilot-chat/0.35.0", "Copilot-Integration-Id": "vscode-chat", "X-GitHub-Api-Version": "2026-06-01"}
+            )
         return headers
 
     def catalog_url(self, account: Account) -> str:
@@ -168,7 +176,13 @@ class ConfiguredProvider(KeyedProvider):
         return self.build_headers(account, model)
 
     def specs(self) -> dict[str, ModelSpec]:
-        rows = {model: replace(spec_from_row(model, self.id, self.listing_rows.get(model, {})), wire=self.wire_for(model, next((a for a in self.accounts if model in self._account_rows.get(a.id, {})), None))) for model in self.models()}
+        rows = {
+            model: replace(
+                spec_from_row(model, self.id, self.listing_rows.get(model, {})),
+                wire=self.wire_for(model, next((a for a in self.accounts if model in self._account_rows.get(a.id, {})), None)),
+            )
+            for model in self.models()
+        }
         profile = CHAT_PROFILES.get(self.id)
         return {model: profile.decorate(spec) if profile is not None and spec.wire == "chat" else spec for model, spec in rows.items()}
 
@@ -206,8 +220,7 @@ class OpenAIProvider(ConfiguredProvider):
     def discover_rows(self, account: Account) -> list[dict[str, Any]]:
         if account.get("plan_authorized") is not True:
             return super().discover_rows(account)
-        profile = CatalogProfile(collection=("models",), id_path=("slug",), fields=(Field("name", ("display_name",)),),
-                                 required=((("visibility",), ("list",)),))
+        profile = CatalogProfile(collection=("models",), id_path=("slug",), fields=(Field("name", ("display_name",)),), required=((("visibility",), ("list",)),))
         headers = {**self.build_headers(account, ""), "Accept": "application/json"}
         return discover_catalog(self.client, self.catalog_url(account), headers, profile)
 
@@ -313,7 +326,17 @@ class CopilotProvider(ConfiguredProvider):
             remaining, total = _number(bucket.get("remaining")), _number(bucket.get("entitlement"))
             if remaining is None and total is None:
                 continue
-            windows.append(QuotaWindow(name, used=_number(bucket.get("credits_used")), total=total, remaining=remaining, unit="credits", resets_at=resets_at, percent_used=(100.0 - bucket["percent_remaining"]) if isinstance(bucket.get("percent_remaining"), (int, float)) else None))
+            windows.append(
+                QuotaWindow(
+                    name,
+                    used=_number(bucket.get("credits_used")),
+                    total=total,
+                    remaining=remaining,
+                    unit="credits",
+                    resets_at=resets_at,
+                    percent_used=(100.0 - bucket["percent_remaining"]) if isinstance(bucket.get("percent_remaining"), (int, float)) else None,
+                )
+            )
         if not windows:
             return BalanceOutcome(self.id, account.id, None, message="response carried no quota buckets")
         plan = self.PLAN_NAMES.get(str(payload.get("access_type_sku") or ""), str(payload.get("copilot_plan") or ""))
@@ -385,8 +408,7 @@ class CopilotProvider(ConfiguredProvider):
         headers = self.build_headers(account, route.model_id)
         headers["Copilot-Session-Token"] = route.session_token
         headers["Openai-Intent"] = "conversation-agent"
-        yield from stream_http(self.client, provider=self.id, url=f"{self.endpoint_base(account)}/responses",
-                               headers=headers, payload=payload, wire="responses")
+        yield from stream_http(self.client, provider=self.id, url=f"{self.endpoint_base(account)}/responses", headers=headers, payload=payload, wire="responses")
 
     def auto_route(self, account: Account, body: dict[str, Any]) -> AutoRoute:
         """The Auto resolution for this turn, reused while it stays valid."""
@@ -416,17 +438,27 @@ class CopilotProvider(ConfiguredProvider):
         specs = super().specs()
         if AUTO_MODEL_ID in specs:
             return specs
-        specs[AUTO_MODEL_ID] = replace(default_spec(AUTO_MODEL_ID, self.id), wire="responses",
-                                       name="GitHub Copilot Auto")
+        specs[AUTO_MODEL_ID] = replace(default_spec(AUTO_MODEL_ID, self.id), wire="responses", name="GitHub Copilot Auto")
         return specs
 
 
 def regular_provider_classes() -> dict[str, type[KeyedProvider]]:
     """Generate thin classes from definitions; protocol logic remains shared."""
-    return {definition.id: type(definition.id.replace("-", "_").title() + "Provider", (_CLASS_FOR.get(definition.id, ConfiguredProvider),),
-                                {"id": definition.id, "display_name": definition.name, "base_url": definition.base_url,
-                                 "definition": definition, "models_path": definition.catalog if definition.catalog.startswith("/") and " " not in definition.catalog else "/models"})
-            for definition in CANONICAL_PROVIDERS if definition.id in REGULAR_IDS}
+    return {
+        definition.id: type(
+            definition.id.replace("-", "_").title() + "Provider",
+            (_CLASS_FOR.get(definition.id, ConfiguredProvider),),
+            {
+                "id": definition.id,
+                "display_name": definition.name,
+                "base_url": definition.base_url,
+                "definition": definition,
+                "models_path": definition.catalog if definition.catalog.startswith("/") and " " not in definition.catalog else "/models",
+            },
+        )
+        for definition in CANONICAL_PROVIDERS
+        if definition.id in REGULAR_IDS
+    }
 
 
 _CLASS_FOR: dict[str, type[ConfiguredProvider]] = {

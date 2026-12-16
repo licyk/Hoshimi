@@ -41,7 +41,12 @@ class AzureProvider(ConfiguredProvider):
         return f"https://{resource}.openai.azure.com/openai/v1"
 
     def wire_for(self, model: str, account: Account | None = None) -> str:
-        if not self.listing_rows.get(model, {}).get("wire") and not self.listing_rows.get(model, {}).get("api") and not self.options.get("model_protocols") and not (account and account.get("protocol")):
+        if (
+            not self.listing_rows.get(model, {}).get("wire")
+            and not self.listing_rows.get(model, {}).get("api")
+            and not self.options.get("model_protocols")
+            and not (account and account.get("protocol"))
+        ):
             return "responses"
         return super().wire_for(model, account)
 
@@ -59,8 +64,14 @@ class AzureProvider(ConfiguredProvider):
 
         wire = self.wire_for(model, account)
         suffix = "/responses" if wire == "responses" else "/chat/completions"
-        yield from stream_http(self.client, provider=self.id, url=self.endpoint_base(account) + suffix,
-                               headers=self.build_headers(account, model), payload=request_payload(body, deployment, wire), wire=wire)
+        yield from stream_http(
+            self.client,
+            provider=self.id,
+            url=self.endpoint_base(account) + suffix,
+            headers=self.build_headers(account, model),
+            payload=request_payload(body, deployment, wire),
+            wire=wire,
+        )
 
 
 class CloudflareWorkersProvider(ConfiguredProvider):
@@ -125,8 +136,14 @@ class CloudflareGatewayProvider(ConfiguredProvider):
         elif wire == "responses":
             base = base.removesuffix("/compat") + "/openai"
         suffix = {"messages": "/messages", "responses": "/responses"}.get(wire, "/chat/completions")
-        yield from stream_http(self.client, provider=self.id, url=base + suffix, headers=self.build_headers(account, model),
-                               payload=request_payload(provider_chat_body(body, self.id, model) if wire == "chat" else body, model, wire), wire=wire)
+        yield from stream_http(
+            self.client,
+            provider=self.id,
+            url=base + suffix,
+            headers=self.build_headers(account, model),
+            payload=request_payload(provider_chat_body(body, self.id, model) if wire == "chat" else body, model, wire),
+            wire=wire,
+        )
 
 
 def gemini_payload(body: dict[str, Any], model: str) -> dict[str, Any]:
@@ -146,8 +163,12 @@ def gemini_payload(body: dict[str, Any], model: str) -> dict[str, Any]:
         if source in body:
             generation[target] = body[source]
     # Each signed function call keeps its provider's opaque thought signature.
-    signed = [detail["part"] for message in body.get("messages", []) for detail in message.get("reasoning_details", [])
-              if isinstance(detail, dict) and detail.get("type") == "gemini_part" and isinstance(detail.get("part"), dict)]
+    signed = [
+        detail["part"]
+        for message in body.get("messages", [])
+        for detail in message.get("reasoning_details", [])
+        if isinstance(detail, dict) and detail.get("type") == "gemini_part" and isinstance(detail.get("part"), dict)
+    ]
     for content in payload["contents"]:
         if content.get("role") != "model":
             continue
@@ -176,10 +197,19 @@ class GoogleProvider(KeyedProvider):
         return "chat" if wire in ("chat", "openai-completions") else "gemini"
 
     def discover_rows(self, account: Account) -> list[dict[str, Any]]:
-        profile = CatalogProfile(collection=("models",), id_path=("name",), pagination="cursor", page_param="pageToken",
-            fields=(Field("context_length", ("inputTokenLimit",)), Field("max_output_tokens", ("outputTokenLimit",))))
+        profile = CatalogProfile(
+            collection=("models",),
+            id_path=("name",),
+            pagination="cursor",
+            page_param="pageToken",
+            fields=(Field("context_length", ("inputTokenLimit",)), Field("max_output_tokens", ("outputTokenLimit",))),
+        )
         rows = discover_catalog(self.client, f"{self.base_url}/models", self.build_headers(account, ""), profile)
-        return [{**row, "id": row["id"].removeprefix("models/"), "name": row.get("displayName", row["id"])} for row in rows if "generateContent" in row.get("supportedGenerationMethods", [])]
+        return [
+            {**row, "id": row["id"].removeprefix("models/"), "name": row.get("displayName", row["id"])}
+            for row in rows
+            if "generateContent" in row.get("supportedGenerationMethods", [])
+        ]
 
     def compat_url(self, account: Account) -> str:
         return f"{self.base_url}/openai/chat/completions"
@@ -213,8 +243,16 @@ class GoogleProvider(KeyedProvider):
             yield from iter_gemini_chunks(response.iter_lines())
 
     def specs(self) -> dict[str, ModelSpec]:
-        rows = {model: replace(spec_from_row(model, self.id, self.listing_rows.get(model, {})), wire=self.wire_for(model, next((a for a in self.accounts if model in self._account_rows.get(a.id, {})), None))) for model in self.models()}
-        profile = ChatProfile(reasoning="thinking") if self.id == "google-vertex" else ChatProfile(reasoning="effort", efforts=(("minimal", "low"), ("xhigh", "high"), ("max", "high")))
+        rows = {
+            model: replace(
+                spec_from_row(model, self.id, self.listing_rows.get(model, {})),
+                wire=self.wire_for(model, next((a for a in self.accounts if model in self._account_rows.get(a.id, {})), None)),
+            )
+            for model in self.models()
+        }
+        profile = (
+            ChatProfile(reasoning="thinking") if self.id == "google-vertex" else ChatProfile(reasoning="effort", efforts=(("minimal", "low"), ("xhigh", "high"), ("max", "high")))
+        )
         return {model: profile.decorate(spec) for model, spec in rows.items()}
 
 
@@ -245,7 +283,7 @@ class VertexProvider(GoogleProvider):
 
             from hoshimi.core.net.sdk import google_request
         except ImportError:
-            raise ProviderError(400, 'Install hoshimi[google] to use Vertex ADC/service accounts') from None
+            raise ProviderError(400, "Install hoshimi[google] to use Vertex ADC/service accounts") from None
         try:
             with self._credentials_lock:
                 request = google_request(self.client)

@@ -90,9 +90,7 @@ def emit_chat_chunks(
         elif kind == "reasoning_delta":
             text = chunk.get("text")
             if isinstance(text, str) and text:
-                yield _chat_chunk(
-                    completion_id, created, model, {"reasoning_content": text}, None
-                )
+                yield _chat_chunk(completion_id, created, model, {"reasoning_content": text}, None)
 
         elif kind == "reasoning_details":
             yield _chat_chunk(completion_id, created, model, {"reasoning_details": chunk.get("details", [])}, None)
@@ -317,9 +315,7 @@ def _response_output(
                 "id": f"msg_{response_id[5:]}",
                 "status": "completed",
                 "role": "assistant",
-                "content": [
-                    {"type": "output_text", "text": "".join(content_parts), "annotations": []}
-                ],
+                "content": [{"type": "output_text", "text": "".join(content_parts), "annotations": []}],
             }
         )
     for slot in sorted(tools):
@@ -331,13 +327,15 @@ def _response_output(
                 raise UpstreamStreamFailure("A custom tool returned invalid JSON input.") from None
             if not isinstance(arguments, dict) or not isinstance(arguments.get("input"), str):
                 raise UpstreamStreamFailure("A custom tool returned no input string.")
-            output.append({
-                "type": "custom_tool_call",
-                "id": entry["call_id"],
-                "call_id": entry["call_id"],
-                "name": entry["name"],
-                "input": arguments["input"],
-            })
+            output.append(
+                {
+                    "type": "custom_tool_call",
+                    "id": entry["call_id"],
+                    "call_id": entry["call_id"],
+                    "name": entry["name"],
+                    "input": arguments["input"],
+                }
+            )
             continue
         output.append(
             {
@@ -507,10 +505,15 @@ def emit_responses_events(
     try:
         output = _response_output(response_id, content_parts, reasoning_parts, tools, reasoning_details, custom_tools)
     except UpstreamStreamFailure as exc:
-        yield event("response.failed", {"response": {
-            **_base_response(response_id, created, model, "failed"),
-            "error": {"code": "upstream_error", "message": str(exc)},
-        }})
+        yield event(
+            "response.failed",
+            {
+                "response": {
+                    **_base_response(response_id, created, model, "failed"),
+                    "error": {"code": "upstream_error", "message": str(exc)},
+                }
+            },
+        )
         return
 
     if reasoning_index is not None:
@@ -557,12 +560,22 @@ def emit_responses_events(
         index = tool_index_by_slot.get(slot, 0)
         if entry["name"] in custom_tools:
             item = custom_outputs[entry["call_id"]]
-            yield event("response.custom_tool_call_input.delta", {
-                "item_id": entry["call_id"], "output_index": index, "delta": item["input"],
-            })
-            yield event("response.custom_tool_call_input.done", {
-                "item_id": entry["call_id"], "output_index": index, "input": item["input"],
-            })
+            yield event(
+                "response.custom_tool_call_input.delta",
+                {
+                    "item_id": entry["call_id"],
+                    "output_index": index,
+                    "delta": item["input"],
+                },
+            )
+            yield event(
+                "response.custom_tool_call_input.done",
+                {
+                    "item_id": entry["call_id"],
+                    "output_index": index,
+                    "input": item["input"],
+                },
+            )
             yield event("response.output_item.done", {"output_index": index, "item": item})
             continue
         yield event(

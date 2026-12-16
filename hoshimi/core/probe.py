@@ -349,7 +349,11 @@ class ProbeStore:
             logger.warning("%s is unreadable (%s); probe verdicts start over", path, exc)
             return
         results = payload.get("results") if isinstance(payload, dict) else None
-        rows = [(str(model), json.dumps(row, ensure_ascii=False)) for model, row in results.items() if isinstance(row, dict) and isinstance(row.get("state"), str)] if isinstance(results, dict) else []
+        rows = (
+            [(str(model), json.dumps(row, ensure_ascii=False)) for model, row in results.items() if isinstance(row, dict) and isinstance(row.get("state"), str)]
+            if isinstance(results, dict)
+            else []
+        )
         at = payload.get("at") if isinstance(payload, dict) and isinstance(payload.get("at"), str) else None
         try:
             self._write(rows, at)

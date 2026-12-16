@@ -71,8 +71,7 @@ def test_partial_stream_is_never_replayed():
 
     def handle(request):
         calls.append(request)
-        return httpx.Response(200, text='data: {"choices":[{"delta":{"content":"partial"}}]}\n\n'
-                              + "data: " + json.dumps(FREE_ERROR) + "\n\n")
+        return httpx.Response(200, text='data: {"choices":[{"delta":{"content":"partial"}}]}\n\n' + "data: " + json.dumps(FREE_ERROR) + "\n\n")
 
     with httpx.Client(transport=httpx.MockTransport(handle)) as client:
         provider = OpencodeProvider(client, [Account({"api_key": "one"}), Account({"api_key": "two"}, index=1)])
@@ -91,8 +90,11 @@ def test_zcode_concurrency_retries_without_disabling_account():
         calls.append(request)
         if len(calls) == 1:
             return httpx.Response(429, json={"code": 3009, "msg": "model concurrency limit exceeded"}, headers={"retry-after": "0"})
-        return httpx.Response(200, text='event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}\n\n'
-                              'event: message_stop\ndata: {"type":"message_stop"}\n\n')
+        return httpx.Response(
+            200,
+            text='event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}\n\n'
+            'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+        )
 
     with httpx.Client(transport=httpx.MockTransport(handle)) as client:
         provider = ZcodeProvider(client, [Account({"id": "a"})])
@@ -103,9 +105,16 @@ def test_zcode_concurrency_retries_without_disabling_account():
 
 
 def test_cline_daily_duration_and_model_scope():
-    with httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(429, json={
-        "error": {"code": "INFERENCE_CAP_ERROR", "message": "Daily free limit reached. Try again in 19h 39m"},
-    }))) as client:
+    with httpx.Client(
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(
+                429,
+                json={
+                    "error": {"code": "INFERENCE_CAP_ERROR", "message": "Daily free limit reached. Try again in 19h 39m"},
+                },
+            )
+        )
+    ) as client:
         provider = ClineProvider(client, [Account({"id": "a"})])
         with pytest.raises(QuotaExceeded) as caught:
             list(provider.stream("limited", {}))

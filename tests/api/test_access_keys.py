@@ -39,9 +39,15 @@ def test_keys_have_independent_scopes_and_playground_uses_tool_access(services, 
         assert client.get(prefix + "/api/v1/app/health").json()["auth_required"] is True
 
 
-@pytest.mark.parametrize("tool_key,model_key,tool_status,model_status", [
-    (None, None, 200, 200), ("tool", None, 401, 200), (None, "model", 200, 401), ("tool", "model", 401, 401),
-])
+@pytest.mark.parametrize(
+    "tool_key,model_key,tool_status,model_status",
+    [
+        (None, None, 200, 200),
+        ("tool", None, 401, 200),
+        (None, "model", 200, 401),
+        ("tool", "model", 401, 401),
+    ],
+)
 def test_unset_key_opens_only_its_own_surface(services, tool_key, model_key, tool_status, model_status):
     services.settings.access_token = tool_key
     services.settings.model_api_key = model_key

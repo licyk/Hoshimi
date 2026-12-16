@@ -57,9 +57,7 @@ Row = dict[str, Any]
 
 # -- the shared vocabularies ------------------------------------------------- #
 
-CHAT_ENDPOINT_TYPES: frozenset[str] = frozenset(
-    {"openai", "openai-response", "anthropic", "anthropic-compatible", "gemini"}
-)
+CHAT_ENDPOINT_TYPES: frozenset[str] = frozenset({"openai", "openai-response", "anthropic", "anthropic-compatible", "gemini"})
 """What B.AI, OrcaRouter and TokenRouter call an endpoint a chat turn can use.
 
 Transcribed verbatim: three stations share this list in pi-free, and adding a

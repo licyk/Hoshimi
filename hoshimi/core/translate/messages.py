@@ -77,8 +77,10 @@ def _parts(content: Any, *, native: bool = False, definitions: dict[str, Any] | 
             result.append({"type": "text", "text": "Available tool: " + json.dumps(definition, ensure_ascii=False)})
         elif kind == "document":
             source = block.get("source")
-            _require(isinstance(source, dict) and source.get("type") == "text" and isinstance(source.get("data"), str),
-                     "This upstream requires native Messages for document sources other than plain text.")
+            _require(
+                isinstance(source, dict) and source.get("type") == "text" and isinstance(source.get("data"), str),
+                "This upstream requires native Messages for document sources other than plain text.",
+            )
             result.append({"type": "text", "text": source["data"]})
         else:
             raise ValidationError(f"Unsupported content block: {kind!r}.")
@@ -113,7 +115,11 @@ def _message(message: Any, *, native: bool, definitions: dict[str, Any] | None =
             call_id = _text(block.get("tool_use_id"), "tool_result.tool_use_id")
             _require(bool(call_id), "tool_result requires tool_use_id.")
             value = block.get("content", "")
-            result: dict[str, Any] = {"role": "tool", "tool_call_id": call_id, "content": value if isinstance(value, str) else _parts(value, native=native, definitions=definitions)}
+            result: dict[str, Any] = {
+                "role": "tool",
+                "tool_call_id": call_id,
+                "content": value if isinstance(value, str) else _parts(value, native=native, definitions=definitions),
+            }
             if "is_error" in block:
                 _require(isinstance(block["is_error"], bool), "is_error must be a boolean.")
                 if native:

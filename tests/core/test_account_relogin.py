@@ -52,12 +52,15 @@ def test_unsuccessful_relogin_preserves_existing_state(failure, monkeypatch):
         session.cancelled.set()
     before = copy.deepcopy(manager.settings.providers)
     saved = config_file_path().read_bytes()
+
     def flow(client, report):
         if failure == "denied":
             raise LoginError("access denied")
         return successful_flow(client, report)
+
     def fail_save(_settings):
         raise OSError("disk full")
+
     if failure == "disk":
         monkeypatch.setattr("hoshimi.core.config.save_settings", fail_save)
     elif failure == "rebuild":
@@ -111,14 +114,17 @@ def test_relogin_preserves_a_disabled_channel():
         manager.close()
 
 
-@pytest.mark.parametrize(("provider", "data", "mode"), [
-    ("openai", {"api_key": "key"}, "config"),
-    ("openai", {"access_token": "token", "refresh_token": "refresh"}, "login"),
-    ("kilo", {"access_token": "token"}, "login"),
-    ("kilo", {"api_key": "key"}, "config"),
-    ("qodercli", {"personal_token": "pat"}, "config"),
-    ("openrouter", {"api_key": "key", "_hoshimi_login": "browser"}, "login"),
-    ("openai", {"access_token": "token", "_hoshimi_login": "config"}, "config"),
-])
+@pytest.mark.parametrize(
+    ("provider", "data", "mode"),
+    [
+        ("openai", {"api_key": "key"}, "config"),
+        ("openai", {"access_token": "token", "refresh_token": "refresh"}, "login"),
+        ("kilo", {"access_token": "token"}, "login"),
+        ("kilo", {"api_key": "key"}, "config"),
+        ("qodercli", {"personal_token": "pat"}, "config"),
+        ("openrouter", {"api_key": "key", "_hoshimi_login": "browser"}, "login"),
+        ("openai", {"access_token": "token", "_hoshimi_login": "config"}, "config"),
+    ],
+)
 def test_edit_mode_distinguishes_accounts_on_the_same_provider(provider, data, mode):
     assert account_edit_mode(provider, data, loginable=True) == mode

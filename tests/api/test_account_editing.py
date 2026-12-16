@@ -52,8 +52,10 @@ def test_invalid_edit_preserves_file_and_pool(client, services, data):
 def test_write_failure_leaves_live_account_untouched(client, services, monkeypatch):
     install(services, id="mine", api_key="old")
     before = copy.deepcopy(services.settings.providers["openai"].accounts)
+
     def fail(_settings):
         raise OSError("disk full")
+
     monkeypatch.setattr("hoshimi.api.routers.providers.save_settings", fail)
     with pytest.raises(OSError, match="disk full"):
         client.put("/api/v1/providers/openai/accounts/mine", json={"account": {"api_key": "new"}})

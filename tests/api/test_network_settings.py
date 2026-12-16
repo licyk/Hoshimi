@@ -10,9 +10,13 @@ def test_diagnostics_preserve_actual_transport(client, services):
     old = services.registry.providers["fake"].client
     services.registry.providers["fake"].client = network
     try:
-        network.post("https://upstream.test/chat", extensions={
-            "hoshimi_actual_transport": "pyopenssl", "hoshimi_route": "environment_proxy",
-        })
+        network.post(
+            "https://upstream.test/chat",
+            extensions={
+                "hoshimi_actual_transport": "pyopenssl",
+                "hoshimi_route": "environment_proxy",
+            },
+        )
         row = client.get("/api/v1/network/diagnostics").json()[0]
         assert row["transport"] == "pyopenssl"
         assert row["route"] == "environment_proxy"
@@ -60,8 +64,7 @@ def test_global_route_change_keeps_account_and_client_state(client, services):
 def test_cli_masks_global_and_provider_proxy_credentials():
     from hoshimi.cli.commands.config import _mask
 
-    raw = {"network": {"mode": "proxy", "proxy": "http://user:secret@proxy.test"},
-           "providers": {"cline": {"options": {"network": {"proxy": "socks5://user:secret@other.test"}}}}}
+    raw = {"network": {"mode": "proxy", "proxy": "http://user:secret@proxy.test"}, "providers": {"cline": {"options": {"network": {"proxy": "socks5://user:secret@other.test"}}}}}
     masked = _mask(raw)
     assert masked["network"]["proxy"] == "***"
     assert masked["providers"]["cline"]["options"]["network"]["proxy"] == "***"

@@ -66,14 +66,17 @@ def test_reverted_version_is_not_a_release(history):
     assert not release_requested("push", "refs/heads/main", {"before": feature, "after": reverted}, root)
 
 
-@pytest.mark.parametrize("event_name,ref,event,expected", [
-    ("push", "refs/tags/v0.2.0", {}, True),
-    ("push", "refs/tags/other", {}, False),
-    ("push", "refs/heads/feature", {}, False),
-    ("pull_request", "refs/pull/1/merge", {}, False),
-    ("workflow_dispatch", "refs/heads/main", {}, False),
-    ("push", "refs/heads/main", {"deleted": True}, False),
-])
+@pytest.mark.parametrize(
+    "event_name,ref,event,expected",
+    [
+        ("push", "refs/tags/v0.2.0", {}, True),
+        ("push", "refs/tags/other", {}, False),
+        ("push", "refs/heads/feature", {}, False),
+        ("pull_request", "refs/pull/1/merge", {}, False),
+        ("workflow_dispatch", "refs/heads/main", {}, False),
+        ("push", "refs/heads/main", {"deleted": True}, False),
+    ],
+)
 def test_only_release_pushes_publish(event_name, ref, event, expected):
     assert release_requested(event_name, ref, event) is expected
 

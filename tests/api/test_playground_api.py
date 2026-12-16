@@ -155,7 +155,9 @@ def test_a_title_is_written_by_a_model_once_and_never_over_the_user_s(client: An
     assert client.post(f"/api/v1/playground/conversations/{named}/title").json()["title"] == "Mine"
 
 
-@pytest.mark.parametrize(("raw", "title"), [("Title: “Setting up Hoshimi”.", "Setting up Hoshimi"), ("\n\n**Gateway basics**\nmore", "Gateway basics"), ("标题：网关入门。", "网关入门")])
+@pytest.mark.parametrize(
+    ("raw", "title"), [("Title: “Setting up Hoshimi”.", "Setting up Hoshimi"), ("\n\n**Gateway basics**\nmore", "Gateway basics"), ("标题：网关入门。", "网关入门")]
+)
 def test_a_model_s_title_is_cleaned(raw: str, title: str) -> None:
     assert clean_title(raw) == title
 

@@ -34,21 +34,23 @@ def test_input_items_are_converted() -> None:
 def test_parallel_calls_remain_one_assistant_turn_through_qoder_translation() -> None:
     from hoshimi.core.qoder.protocol import transform_messages
 
-    body = responses_to_chat({
-        "model": "qodercli-cn/DeepSeek-Flash",
-        "input": [
-            {"role": "user", "content": "search twice"},
-            {"type": "reasoning", "provider_details": [{"text": "plan"}]},
-            {"type": "message", "role": "assistant", "content": "Searching."},
-            {"type": "function_call", "call_id": "call-1", "name": "web_search", "arguments": '{"query":"one"}'},
-            {"type": "function_call", "call_id": "call-2", "name": "web_search", "arguments": '{"query":"two"}'},
-            {"type": "function_call_output", "call_id": "call-2", "output": "second result"},
-            {"type": "function_call_output", "call_id": "call-1", "output": "first result"},
-            {"type": "function_call", "call_id": "call-3", "name": "web_fetch", "arguments": "{}"},
-            {"type": "function_call_output", "call_id": "call-3", "output": "page"},
-            {"role": "user", "content": "continue"},
-        ],
-    })
+    body = responses_to_chat(
+        {
+            "model": "qodercli-cn/DeepSeek-Flash",
+            "input": [
+                {"role": "user", "content": "search twice"},
+                {"type": "reasoning", "provider_details": [{"text": "plan"}]},
+                {"type": "message", "role": "assistant", "content": "Searching."},
+                {"type": "function_call", "call_id": "call-1", "name": "web_search", "arguments": '{"query":"one"}'},
+                {"type": "function_call", "call_id": "call-2", "name": "web_search", "arguments": '{"query":"two"}'},
+                {"type": "function_call_output", "call_id": "call-2", "output": "second result"},
+                {"type": "function_call_output", "call_id": "call-1", "output": "first result"},
+                {"type": "function_call", "call_id": "call-3", "name": "web_fetch", "arguments": "{}"},
+                {"type": "function_call_output", "call_id": "call-3", "output": "page"},
+                {"role": "user", "content": "continue"},
+            ],
+        }
+    )
     messages = body["messages"]
     assert [m["role"] for m in messages] == ["user", "assistant", "tool", "tool", "assistant", "tool", "user"]
     assert messages[1]["content"] == "Searching."
@@ -88,9 +90,7 @@ def test_rejects_previous_response_id() -> None:
 
 def test_rejects_structured_output() -> None:
     with pytest.raises(ResponsesRequestError):
-        responses_to_chat(
-            {"model": "m", "input": "x", "text": {"format": {"type": "json_object"}}}
-        )
+        responses_to_chat({"model": "m", "input": "x", "text": {"format": {"type": "json_object"}}})
 
 
 def test_tools_are_translated() -> None:
@@ -114,10 +114,12 @@ def test_tools_are_translated() -> None:
 
 def test_custom_tool_grammar_is_preserved_as_input_guidance() -> None:
     grammar = 'start: "*** Begin Patch" /[\\s\\S]*/ "*** End Patch"'
-    body = responses_to_chat({
-        "input": "edit",
-        "tools": [{"type": "custom", "name": "apply_patch", "description": "Edit files.", "format": {"type": "grammar", "syntax": "lark", "definition": grammar}}],
-    })
+    body = responses_to_chat(
+        {
+            "input": "edit",
+            "tools": [{"type": "custom", "name": "apply_patch", "description": "Edit files.", "format": {"type": "grammar", "syntax": "lark", "definition": grammar}}],
+        }
+    )
     tool = body["tools"][0]["function"]
     assert tool["name"] == "apply_patch"
     assert tool["parameters"]["properties"]["input"] == {"type": "string"}

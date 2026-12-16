@@ -1,4 +1,4 @@
-﻿"""Usage accounting: what the gateway served over a range, call by call, and live."""
+"""Usage accounting: what the gateway served over a range, call by call, and live."""
 
 from __future__ import annotations
 

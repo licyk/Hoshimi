@@ -291,19 +291,42 @@ def _attachment(a: AttachmentInfo) -> AttachmentView:
 
 def _message(m: ChatMessage) -> MessageView:
     return MessageView(
-        id=m.id, parent_id=m.parent_id, role=m.role, content=m.content, model=m.model, effort=m.effort, status=m.status, error=m.error,
+        id=m.id,
+        parent_id=m.parent_id,
+        role=m.role,
+        content=m.content,
+        model=m.model,
+        effort=m.effort,
+        status=m.status,
+        error=m.error,
         notices=[Notice(**{k: v for k, v in n.items() if k in ("kind", "name", "model")}) for n in m.notices if isinstance(n, dict) and n.get("kind")],
-        created_at=m.created_at, attachments=[_attachment(a) for a in m.attachments], reasoning=m.reasoning, reasoning_ms=m.reasoning_ms, steps=m.steps,
-        usage=m.usage, duration_ms=m.duration_ms, waited_ms=m.waited_ms, finished_at=m.finished_at,
+        created_at=m.created_at,
+        attachments=[_attachment(a) for a in m.attachments],
+        reasoning=m.reasoning,
+        reasoning_ms=m.reasoning_ms,
+        steps=m.steps,
+        usage=m.usage,
+        duration_ms=m.duration_ms,
+        waited_ms=m.waited_ms,
+        finished_at=m.finished_at,
     )
 
 
 def _summary(services: Services, c: Conversation) -> ConversationSummary:
     return ConversationSummary(
-        id=c.id, title=c.title, title_state=c.title_state, model=c.model, effort=c.effort, archived=c.archived, temporary=c.temporary,
-        branched_from=c.branched_from, approval=approval_mode(c.approval),
-        created_at=c.created_at, updated_at=c.updated_at,
-        running=services.agent.runs.running(c.id), waiting=services.agent.approvals.waiting(c.id),
+        id=c.id,
+        title=c.title,
+        title_state=c.title_state,
+        model=c.model,
+        effort=c.effort,
+        archived=c.archived,
+        temporary=c.temporary,
+        branched_from=c.branched_from,
+        approval=approval_mode(c.approval),
+        created_at=c.created_at,
+        updated_at=c.updated_at,
+        running=services.agent.runs.running(c.id),
+        waiting=services.agent.approvals.waiting(c.id),
     )
 
 
@@ -462,7 +485,13 @@ def update_conversation(services: ServicesDep, conversation_id: str, body: Conve
     _conversation(services, conversation_id)
     try:
         conversation = services.conversations.update(
-            conversation_id, title=body.title, model=body.model, effort=body.effort, archived=body.archived, current_leaf=body.current_leaf, approval=body.approval,
+            conversation_id,
+            title=body.title,
+            model=body.model,
+            effort=body.effort,
+            archived=body.archived,
+            current_leaf=body.current_leaf,
+            approval=body.approval,
         )
     except ValueError as exc:
         raise ValidationError(str(exc)) from None

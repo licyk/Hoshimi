@@ -221,7 +221,7 @@ class BuddyProvider(OpenAiCompatProvider):
             payload = response.json()
         except ValueError:
             # A non-JSON body is usually the gateway's HTML error page.
-                return None, f"HTTP {response.status_code}: {text[:80]}"
+            return None, f"HTTP {response.status_code}: {text[:80]}"
         if not isinstance(payload, dict):
             return None, "unparseable response"
         return payload, ""

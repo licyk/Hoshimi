@@ -73,8 +73,16 @@ def page(locale: str) -> str:
     lines.append("| " + " | ".join("---" for _ in intro["columns"]) + " |")
     for d in SOURCE_PROVIDERS:
         values = (
-            cell(d.source), cell(d.source_id, code=True), cell(d.id, code=True), cell(d.base_url, code=True), cell(d.protocol),
-            cell(", ".join(d.auth)), cell(d.plan), cell(d.catalog), cell(d.coverage), cell(d.notes),
+            cell(d.source),
+            cell(d.source_id, code=True),
+            cell(d.id, code=True),
+            cell(d.base_url, code=True),
+            cell(d.protocol),
+            cell(", ".join(d.auth)),
+            cell(d.plan),
+            cell(d.catalog),
+            cell(d.coverage),
+            cell(d.notes),
         )
         lines.append("| " + " | ".join(values) + " |")
     return "\n".join(lines) + "\n"

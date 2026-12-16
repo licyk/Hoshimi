@@ -16,13 +16,16 @@ def test_tool_images_survive_responses_and_qoder_translation(kind: str, followup
     for index in range(2):
         items.append({"type": f"{kind}_call", "call_id": f"call-{index}", "name": "view_image", "arguments": "{}", "input": "image"})
     for index, url in enumerate(urls):
-        items.append({
-            "type": f"{kind}_call_output", "call_id": f"call-{index}",
-            "output": [
-                {"type": "input_text", "text": f"image {index}"},
-                {"type": "input_image", "image_url": url, "detail": "high"},
-            ],
-        })
+        items.append(
+            {
+                "type": f"{kind}_call_output",
+                "call_id": f"call-{index}",
+                "output": [
+                    {"type": "input_text", "text": f"image {index}"},
+                    {"type": "input_image", "image_url": url, "detail": "high"},
+                ],
+            }
+        )
     if followup:
         items.append({"role": followup, "content": "next turn"})
     original = deepcopy(items)
@@ -45,11 +48,15 @@ def test_tool_images_survive_responses_and_qoder_translation(kind: str, followup
 
 def test_image_only_output_is_not_lost_and_plain_outputs_stay_plain() -> None:
     url = "data:image/png;base64,aW1hZ2U="
-    messages = responses_to_chat({"input": [
-        {"type": "function_call_output", "call_id": "plain", "output": "plain text"},
-        {"type": "function_call_output", "call_id": "blocks", "output": [{"type": "input_text", "text": "block text"}]},
-        {"type": "function_call_output", "call_id": "image", "output": [{"type": "input_image", "image_url": url}]},
-    ]})["messages"]
+    messages = responses_to_chat(
+        {
+            "input": [
+                {"type": "function_call_output", "call_id": "plain", "output": "plain text"},
+                {"type": "function_call_output", "call_id": "blocks", "output": [{"type": "input_text", "text": "block text"}]},
+                {"type": "function_call_output", "call_id": "image", "output": [{"type": "input_image", "image_url": url}]},
+            ]
+        }
+    )["messages"]
     assert [message["role"] for message in messages] == ["tool", "tool", "tool", "user"]
     assert messages[0]["content"] == "plain text"
     assert messages[1]["content"] == "block text"

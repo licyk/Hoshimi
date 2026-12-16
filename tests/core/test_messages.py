@@ -219,9 +219,21 @@ def test_tool_error_metadata_is_portable_for_chat():
 
 def test_deferred_client_tools_and_references_expand_for_chat_without_execution():
     definition = {"name": "Read", "description": "Read a file", "input_schema": {"type": "object"}, "defer_loading": True}
-    body = request(tools=[definition], messages=[{"role": "user", "content": [{
-        "type": "tool_result", "tool_use_id": "toolu_search", "content": [{"type": "tool_reference", "tool_name": "Read"}],
-    }]}])
+    body = request(
+        tools=[definition],
+        messages=[
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": "toolu_search",
+                        "content": [{"type": "tool_reference", "tool_name": "Read"}],
+                    }
+                ],
+            }
+        ],
+    )
     translated = messages_to_chat(body)
     assert translated["tools"][0]["function"]["name"] == "Read"
     assert json.loads(translated["messages"][0]["content"][0]["text"].removeprefix("Available tool: ")) == definition
@@ -231,9 +243,22 @@ def test_deferred_client_tools_and_references_expand_for_chat_without_execution(
 
 
 def test_xhigh_and_plain_text_documents_translate_for_chat():
-    translated = messages_to_chat(request(output_config={"effort": "xhigh"}, messages=[{"role": "user", "content": [{
-        "type": "document", "source": {"type": "text", "media_type": "text/plain", "data": "file contents"},
-    }]}]))
+    translated = messages_to_chat(
+        request(
+            output_config={"effort": "xhigh"},
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "document",
+                            "source": {"type": "text", "media_type": "text/plain", "data": "file contents"},
+                        }
+                    ],
+                }
+            ],
+        )
+    )
     assert translated["reasoning_effort"] == "xhigh"
     assert translated["messages"][0]["content"] == [{"type": "text", "text": "file contents"}]
 

@@ -266,14 +266,16 @@ class QoderCliProvider(Provider):
         while True:
             url = chat_url(self.region, self.endpoints.chat_base_url())
             headers = build_auth_headers(encoded, url, credentials, cosy_version=version)
-            headers.update({
-                "Content-Type": "application/json",
-                "Accept": "text/event-stream",
-                "Cache-Control": "no-cache",
-                "Accept-Encoding": "identity",
-                "X-Model-Key": entry.key,
-                "X-Model-Source": model_source,
-            })
+            headers.update(
+                {
+                    "Content-Type": "application/json",
+                    "Accept": "text/event-stream",
+                    "Cache-Control": "no-cache",
+                    "Accept-Encoding": "identity",
+                    "X-Model-Key": entry.key,
+                    "X-Model-Source": model_source,
+                }
+            )
             try:
                 with self.client.stream("POST", url, content=encoded, headers=headers) as response:
                     observe_response(self.id, response)
@@ -310,7 +312,9 @@ class QoderCliProvider(Provider):
                 if busy_retries >= DEFAULT_MODEL_BUSY_RETRIES:
                     raise ProviderError(503, f"{self.id}: server error, model is busy (10605 RESOURCE_LIMIT, attempts={busy_retries + 1})", retryable=True) from exc
                 if wait > MODEL_BUSY_MAX_WAIT_SECONDS:
-                    raise ProviderError(503, f"{self.id}: server error, model is busy (10605 RESOURCE_LIMIT, requested delay {wait}s exceeds local cap)", retryable=True, retry_after=wait) from exc
+                    raise ProviderError(
+                        503, f"{self.id}: server error, model is busy (10605 RESOURCE_LIMIT, requested delay {wait}s exceeds local cap)", retryable=True, retry_after=wait
+                    ) from exc
                 busy_retries += 1
                 if wait > 0:
                     time.sleep(wait)

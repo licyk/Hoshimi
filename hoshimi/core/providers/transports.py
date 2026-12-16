@@ -31,8 +31,12 @@ def request_payload(body: dict[str, Any], model: str, wire: str) -> dict[str, An
             payload.setdefault("reasoning", {"effort": body["reasoning_effort"]})
         return payload
     payload: dict[str, Any] = deepcopy({**{key: value for key, value in body.items() if key not in ("session_id", "conversation_id")}, "model": model, "stream": True})
-    signed = {detail.get("call_id"): detail.get("extra_content") for message in payload.get("messages", [])
-              for detail in message.get("reasoning_details", []) if isinstance(detail, dict) and detail.get("type") == "hoshimi_tool_extra"}
+    signed = {
+        detail.get("call_id"): detail.get("extra_content")
+        for message in payload.get("messages", [])
+        for detail in message.get("reasoning_details", [])
+        if isinstance(detail, dict) and detail.get("type") == "hoshimi_tool_extra"
+    }
     for message in payload.get("messages", []):
         if isinstance(message.get("reasoning_details"), list):
             message["reasoning_details"] = [d for d in message["reasoning_details"] if not isinstance(d, dict) or d.get("type") != "hoshimi_tool_extra"]

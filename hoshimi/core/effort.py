@@ -241,11 +241,7 @@ def _menu_row(spec: ModelSpec, level_id: str) -> dict[str, Any]:
     return {
         "id": level_id,
         "name": _MENU_NAMES.get(level_id, level_id),
-        "description": (
-            "thinking switched off for this turn; the answer alone"
-            if off
-            else f'thinking level "{level_id}", sent to the gateway as this model\'s own effort field'
-        ),
+        "description": ("thinking switched off for this turn; the answer alone" if off else f'thinking level "{level_id}", sent to the gateway as this model\'s own effort field'),
         "is_default": level_id == default_effort_for(spec),
         "tokens": None,
     }

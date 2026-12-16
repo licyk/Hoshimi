@@ -108,8 +108,7 @@ def _model_objects(services, specs: Iterable[ModelSpec]) -> list[ModelSpecObject
     return data
 
 
-@router.get("/catalog/stream", operation_id="stream_catalog", response_class=CatalogStreamResponse,
-            responses={200: {"model": CatalogEvent}})
+@router.get("/catalog/stream", operation_id="stream_catalog", response_class=CatalogStreamResponse, responses={200: {"model": CatalogEvent}})
 def stream_catalog(services: ServicesDep) -> StreamingResponse:
     """Send cached rows first, then each provider independently in completion order."""
     return CatalogStreamResponse(catalog_events(services), headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
@@ -126,9 +125,16 @@ async def catalog_events(services) -> AsyncIterator[str]:
         except Exception:  # noqa: BLE001 - malformed capabilities are isolated to their provider
             return CatalogProvider(id=pid, status="failed", data=[], error="invalid_response")
         state = discovery.cached(provider)
-        return CatalogProvider(id=pid, status=status, data=data, error="timeout" if status == "timeout" else state.error,
-                               last_success=state.last_success, retry_at=state.retry_at, source=state.source,
-                               diagnostic=NetworkDiagnostic(provider=pid, **state.diagnostic) if state.diagnostic and status != "timeout" else None)
+        return CatalogProvider(
+            id=pid,
+            status=status,
+            data=data,
+            error="timeout" if status == "timeout" else state.error,
+            last_success=state.last_success,
+            retry_at=state.retry_at,
+            source=state.source,
+            diagnostic=NetworkDiagnostic(provider=pid, **state.diagnostic) if state.diagnostic and status != "timeout" else None,
+        )
 
     def event(value: CatalogEvent) -> str:
         return f"data: {value.model_dump_json()}\n\n"

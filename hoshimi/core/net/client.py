@@ -118,9 +118,15 @@ class NetworkClient(httpx.Client):
     """A registry owns the root; providers borrow clients and login owns a session."""
 
     def __init__(
-        self, *, provider: str = "", root: NetworkClient | None = None,
-        network: NetworkPolicy | None = None, options: dict[str, Any] | None = None,
-        timeout: float = 600.0, login: bool = False, transport: httpx.BaseTransport | None = None,
+        self,
+        *,
+        provider: str = "",
+        root: NetworkClient | None = None,
+        network: NetworkPolicy | None = None,
+        options: dict[str, Any] | None = None,
+        timeout: float = 600.0,
+        login: bool = False,
+        transport: httpx.BaseTransport | None = None,
     ):
         self.provider = provider
         self.root = root or self
@@ -161,8 +167,12 @@ class NetworkClient(httpx.Client):
     def _record(self, stage: str, kind: str, request: httpx.Request, *, status: int | None = None) -> None:
         with self._network_lock:
             self.observations[stage] = {
-                "operation": stage, "kind": kind, "status": status, "at": time.time(),
-                "host": request.url.host, "route": request.extensions.get("hoshimi_route", "custom_transport"),
+                "operation": stage,
+                "kind": kind,
+                "status": status,
+                "at": time.time(),
+                "host": request.url.host,
+                "route": request.extensions.get("hoshimi_route", "custom_transport"),
             }
             if "hoshimi_actual_transport" in request.extensions:
                 self.observations[stage]["transport"] = request.extensions["hoshimi_actual_transport"]

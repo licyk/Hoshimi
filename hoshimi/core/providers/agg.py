@@ -116,8 +116,7 @@ class AggProvider(OpenAiCompatProvider):
             hint = f" (unknown preset {preset!r}; `hoshimi stations` lists them)" if preset else ""
             raise ProviderError(
                 400,
-                "agg: the account needs base_url (the station's OpenAI root, e.g. https://openrouter.ai/api/v1)"
-                f" or a preset naming a known station{hint}",
+                f"agg: the account needs base_url (the station's OpenAI root, e.g. https://openrouter.ai/api/v1) or a preset naming a known station{hint}",
             )
         return base
 

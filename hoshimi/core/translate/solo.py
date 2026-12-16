@@ -156,9 +156,7 @@ def iter_solo_chunks(lines: Iterable[str], *, retry_after: float | None = None) 
                         continue
                     name = str(function.get("name") or "")
                     arguments = function.get("arguments")
-                    args_text = arguments if isinstance(arguments, str) else json.dumps(
-                        arguments or {}, ensure_ascii=False
-                    )
+                    args_text = arguments if isinstance(arguments, str) else json.dumps(arguments or {}, ensure_ascii=False)
                     call_id = call.get("id") or f"call_{tool_count}"
                     index = tool_count
                     tool_count += 1

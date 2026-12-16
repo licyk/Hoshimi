@@ -96,9 +96,7 @@ do not get carried, so what came across was the free half of the file and the
 half that says what a model is.
 """
 
-FREE_MARK_STATIONS: frozenset[str] = frozenset(
-    {"agnes", "anyapi", "bai", "commandcode", "gmi", "opengateway", "orcarouter", "tokenrouter", "xkiro"}
-)
+FREE_MARK_STATIONS: frozenset[str] = frozenset({"agnes", "anyapi", "bai", "commandcode", "gmi", "opengateway", "orcarouter", "tokenrouter", "xkiro"})
 """The presets that can say whether an id is free, and no others.
 
 Nine of the twenty-two. The other thirteen are recorded rather than inferred,

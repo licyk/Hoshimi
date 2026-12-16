@@ -20,9 +20,13 @@ from hoshimi.core.translate.responses import responses_to_chat
 
 
 def test_provider_flags_preserve_supported_fields_and_do_not_mutate_history():
-    body = {"messages": [{"role": "developer", "content": "policy"}, {"role": "assistant", "content": "answer"}],
-            "store": True, "reasoning_effort": "high", "max_completion_tokens": 50,
-            "tools": [{"type": "function", "function": {"name": "read", "strict": True}}]}
+    body = {
+        "messages": [{"role": "developer", "content": "policy"}, {"role": "assistant", "content": "answer"}],
+        "store": True,
+        "reasoning_effort": "high",
+        "max_completion_tokens": 50,
+        "tools": [{"type": "function", "function": {"name": "read", "strict": True}}],
+    }
     moonshot = provider_chat_body(body, "moonshotai", "m")
     assert moonshot["messages"][0]["role"] == "system"
     assert "store" not in moonshot and "reasoning_effort" not in moonshot
@@ -40,13 +44,18 @@ def test_provider_flags_preserve_supported_fields_and_do_not_mutate_history():
 @pytest.mark.parametrize("provider", sorted(REGULAR_IDS))
 def test_every_conventional_registration_can_send_its_declared_protocol(provider):
     seen = []
+
     def handle(request):
         seen.append(request)
         if request.url.path.endswith("/messages"):
-            return httpx.Response(200, text='data: {"type":"content_block_start","index":0,"content_block":{"type":"text"}}\n\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}\n\ndata: {"type":"message_stop"}\n\n')
+            return httpx.Response(
+                200,
+                text='data: {"type":"content_block_start","index":0,"content_block":{"type":"text"}}\n\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}\n\ndata: {"type":"message_stop"}\n\n',
+            )
         if request.url.path.endswith("/responses"):
             return httpx.Response(200, text='data: {"type":"response.output_text.delta","delta":"ok"}\n\ndata: {"type":"response.completed","response":{"status":"completed"}}\n\n')
         return httpx.Response(200, text='data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+
     with httpx.Client(transport=httpx.MockTransport(handle)) as client:
         lane = PROVIDER_CLASSES[provider](client, [Account({"api_key": "secret", "models": [{"id": "m", "reasoning": True}]})])
         assert lane.models() == ["m"]
@@ -58,6 +67,7 @@ def test_openrouter_uses_account_catalog_and_preserves_native_ids():
     def handle(request):
         assert request.url.path == "/api/v1/models/user"
         return httpx.Response(200, json={"data": [{"id": "vendor/a", "context_length": 9000}]})
+
     with httpx.Client(transport=httpx.MockTransport(handle)) as client:
         lane = PROVIDER_CLASSES["openrouter"](client, [Account({"api_key": "key"})])
         assert lane.models() == ["vendor/a"]
@@ -69,6 +79,7 @@ def test_device_flows_use_real_code_then_exchange_inference_credentials(provider
     monkeypatch.setattr(LoginReporter, "wait", lambda self, seconds: None)
     requests = []
     spec = oauth.DEVICE_OAUTH[provider]
+
     def handle(request):
         requests.append(request)
         if str(request.url) == spec.device_url:
@@ -79,6 +90,7 @@ def test_device_flows_use_real_code_then_exchange_inference_credentials(provider
             assert request.headers["Authorization"] == "Bearer identity"
             return httpx.Response(200, json={"api_key": "inference"})
         return httpx.Response(200, json={"token": "inference", "expires_at": 1900000000})
+
     updates = []
     with httpx.Client(transport=httpx.MockTransport(handle)) as client:
         credential = oauth.start_device_login(provider, client, LoginReporter(updates.append))
@@ -124,22 +136,28 @@ def test_browser_exchange_uses_pkce(provider, monkeypatch):
     class Callback:
         def __init__(self, path, **kwargs):
             self.path = path
+
         def redirect_uri(self):
             return "http://127.0.0.1:1455" + self.path
+
         def close(self):
             pass
+
     monkeypatch.setattr(oauth, "CallbackServer", Callback)
     inputs = queue.Queue()
+
     def update(values):
         if "login_url" in values:
             params = parse_qs(urlsplit(values["login_url"]).query)
             assert params["code_challenge_method"] == ["S256"]
             state = params.get("state", [""])[0]
             inputs.put("http://127.0.0.1:1455/auth/callback?code=code&state=" + state + "&client_id=issued")
+
     def handle(request):
         if provider == "openrouter":
             return httpx.Response(200, json={"key": "permanent"})
         return httpx.Response(200, json={"access_token": "access", "refresh_token": "refresh", "expires_in": 3600, "scope": "chatgpt.tokens.use.direct"})
+
     with httpx.Client(transport=httpx.MockTransport(handle)) as client:
         credential = oauth.start_browser_login(provider, client, LoginReporter(update, inputs=inputs))
     assert credential.get("api_key") == "permanent" if provider == "openrouter" else credential["access_token"] == "access"

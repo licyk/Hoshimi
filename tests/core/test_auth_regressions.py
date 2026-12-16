@@ -18,10 +18,11 @@ from hoshimi.core.providers.eac import EacProvider
 def test_eac_login_updates_the_existing_relay_and_acks_with_post(tmp_path, monkeypatch):
     monkeypatch.setattr("hoshimi.core.eac_user.default_data_dir", lambda: tmp_path)
     monkeypatch.setattr(LoginReporter, "wait", lambda self, seconds: self.check_cancelled())
-    settings = Settings(providers={"eac": ProviderConfig(id="eac", accounts=[
-        {"id": "relay", "base_url": "https://relay.example/v1", "signing_secret": "secret", "user_token": "old"}
-    ])})
+    settings = Settings(
+        providers={"eac": ProviderConfig(id="eac", accounts=[{"id": "relay", "base_url": "https://relay.example/v1", "signing_secret": "secret", "user_token": "old"}])}
+    )
     acks = []
+
     def handle(request):
         if request.url.path == "/auth/github/start":
             return httpx.Response(302, headers={"location": "https://github.example/authorize"})
@@ -30,6 +31,7 @@ def test_eac_login_updates_the_existing_relay_and_acks_with_post(tmp_path, monke
         acks.append(request)
         assert read_eac_user()["token"] == "fresh"
         return httpx.Response(200, json={"ok": True})
+
     done = threading.Event()
     with httpx.Client(transport=httpx.MockTransport(handle), follow_redirects=True) as client:
         manager = LoginManager(settings, client=client, on_persist=lambda _: done.set())
@@ -51,23 +53,25 @@ def test_cancel_during_eac_poll_cannot_write_credentials(tmp_path, monkeypatch):
     monkeypatch.setattr("hoshimi.core.eac_user.default_data_dir", lambda: tmp_path)
     monkeypatch.setattr(LoginReporter, "wait", lambda self, seconds: self.check_cancelled())
     entered, release, finished = threading.Event(), threading.Event(), threading.Event()
-    settings = Settings(providers={"eac": ProviderConfig(id="eac", accounts=[
-        {"id": "relay", "base_url": "https://relay.example/v1", "signing_secret": "secret"}
-    ])})
+    settings = Settings(providers={"eac": ProviderConfig(id="eac", accounts=[{"id": "relay", "base_url": "https://relay.example/v1", "signing_secret": "secret"}])})
+
     def handle(request):
         if request.url.path == "/auth/github/start":
             return httpx.Response(302)
         entered.set()
         assert release.wait(3)
         return httpx.Response(200, json={"status": "ok", "token": "late"})
+
     with httpx.Client(transport=httpx.MockTransport(handle)) as client:
         manager = LoginManager(settings, client=client)
         run = manager._run
+
         def wrapped(*args):
             try:
                 run(*args)
             finally:
                 finished.set()
+
         monkeypatch.setattr(manager, "_run", wrapped)
         session = manager.start("eac")
         assert entered.wait(3)
@@ -96,8 +100,10 @@ def test_non_json_refresh_rejection_is_terminal(provider):
 
 def test_failed_login_save_leaves_live_credentials_unchanged(tmp_path, monkeypatch):
     settings = Settings(providers={"test": ProviderConfig(id="test", enabled=False, accounts=[{"id": "existing", "sub": "user", "access_token": "original"}])})
+
     def fail(*args, **kwargs):
         raise OSError("not writable")
+
     monkeypatch.setattr("hoshimi.core.config.save_settings", fail)
     with httpx.Client() as client:
         manager = LoginManager(settings, client=client)
@@ -141,10 +147,12 @@ def test_auth_failure_after_output_never_starts_a_second_account():
     provider = RejectedProvider()
     provider.accounts = [Account({"id": "first"}), Account({"id": "second"})]
     calls = []
+
     def stream(account, model, body):
         calls.append(account.id)
         yield {"type": "text_delta", "text": "partial"}
         raise AuthFailed(401, "interrupted")
+
     provider.stream_raw = stream
     try:
         result = provider.stream("m", {})
@@ -161,12 +169,14 @@ def test_concurrent_auth_refresh_does_not_reuse_a_rotating_token():
     provider = RejectedProvider()
     account = provider.accounts[0]
     entered, release = threading.Event(), threading.Event()
+
     def refresh(account):
         provider.refreshes += 1
         entered.set()
         assert release.wait(3)
         account.set("access_token", "fresh")
         return True
+
     provider.refresh_account = refresh
     try:
         with ThreadPoolExecutor(2) as pool:

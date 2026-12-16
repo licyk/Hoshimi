@@ -332,10 +332,7 @@ def get_credits(services: ServicesDep, provider: str | None = None) -> BalanceRe
         balances, at = services.credits.balance_snapshot(provider)
     else:
         balances, at = services.credits.balance(provider), time.time()
-    report.rows = [
-        balance_row(row)
-        for row in balances
-    ]
+    report.rows = [balance_row(row) for row in balances]
     report.balances_at = at
     report.balances_stale = at <= 0.0 or time.time() - at > BALANCE_STALE_AFTER_SECONDS
     report.checkin = CheckinState(
@@ -392,8 +389,5 @@ def claim_credits(services: ServicesDep, body: ClaimRequest | None = None) -> Cl
         last_date=doc.last_date,
         last_result=doc.last_result,
         last_at=doc.last_at,
-        rows=[
-            ClaimRow(provider=o.provider, account=o.account, status=o.status, credits=o.credits, covers_today=o.covers_today, message=o.message)
-            for o in outcomes
-        ],
+        rows=[ClaimRow(provider=o.provider, account=o.account, status=o.status, credits=o.credits, covers_today=o.covers_today, message=o.message) for o in outcomes],
     )

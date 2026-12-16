@@ -49,8 +49,7 @@ _UUID_RE = re.compile(r"(?:/connect/qrcode/|l/qrconnect\?uuid=)([A-Za-z0-9_=+/-]
 
 def _auth_url(state: str) -> str:
     return (
-        f"{WECHAT_AUTH_URL}?appid={quote(WECHAT_APP_ID)}&redirect_uri={quote(WECHAT_REDIRECT_URI)}"
-        "&response_type=code&scope=snsapi_login" + f"&state={quote(state)}#wechat_redirect"
+        f"{WECHAT_AUTH_URL}?appid={quote(WECHAT_APP_ID)}&redirect_uri={quote(WECHAT_REDIRECT_URI)}&response_type=code&scope=snsapi_login" + f"&state={quote(state)}#wechat_redirect"
     )
 
 
@@ -183,7 +182,7 @@ def _credential(login: dict[str, Any], phone: str, nickname: str) -> dict[str, A
 
 
 def _page(qr_data_url: str) -> bytes:
-    template = r'''<!doctype html><meta charset="utf-8"><title>Loomy login</title>
+    template = r"""<!doctype html><meta charset="utf-8"><title>Loomy login</title>
 <style>body{font:14px system-ui,sans-serif;background:#f5f6f8;display:grid;place-items:center;margin:0;min-height:100vh}main{width:320px;background:#fff;padding:24px;border-radius:12px;box-shadow:0 8px 30px #0002}img{width:220px;height:220px;display:block;margin:12px auto;border:1px solid #ddd;border-radius:8px}#status{min-height:20px;color:#555}form{display:none;margin-top:12px}form.show{display:block}input{width:100%;box-sizing:border-box;margin:6px 0;padding:8px;border:1px solid #ccd;border-radius:6px}button{padding:8px 12px;border:0;border-radius:6px;background:#07c160;color:#fff;cursor:pointer}</style>
 <main><h1>使用微信扫码登录 Loomy</h1><img alt="WeChat login QR" src="__QR__"><p id="status">等待扫码…</p><form id="phone"><label>首次使用需绑定手机号</label><input id="number" inputmode="numeric" maxlength="11" placeholder="手机号"><input id="code" inputmode="numeric" maxlength="6" placeholder="短信验证码"><button type="button" id="send">获取验证码</button><button type="button" id="verify">完成绑定并登录</button></form></main>
 <script>
@@ -193,12 +192,8 @@ async function poll(){try{const r=await fetch('__POLL__'),s=await r.json();if(s.
 document.getElementById('send').onclick=async()=>{const phone=document.getElementById('number').value.replace(/\D/g,'');if(phone.length!==11)return status.textContent='请输入 11 位手机号';status.textContent='正在发送验证码…';const r=await post({action:'send_sms',phone});status.textContent=r.ok?'验证码已发送':(r.message||'发送失败')};
 document.getElementById('verify').onclick=async()=>{const phone=document.getElementById('number').value.replace(/\D/g,''),code=document.getElementById('code').value;if(!phone||!code)return status.textContent='请输入手机号和验证码';status.textContent='正在完成绑定…';const r=await post({action:'verify_sms',phone,code});if(r.done)status.textContent='登录成功，可以关闭此窗口了';else status.textContent=r.message||'验证码错误'};
 poll();
-</script>'''
-    return (template
-            .replace("__QR__", qr_data_url)
-            .replace("__COMPLETE__", COMPLETE_PATH)
-            .replace("__POLL__", POLL_PATH)).encode("utf-8")
-
+</script>"""
+    return (template.replace("__QR__", qr_data_url).replace("__COMPLETE__", COMPLETE_PATH).replace("__POLL__", POLL_PATH)).encode("utf-8")
 
 
 def start_loomy_login(client: httpx.Client, report: Callable[[str], None]) -> dict[str, Any]:
@@ -298,7 +293,11 @@ def start_loomy_login(client: httpx.Client, report: Callable[[str], None]) -> di
                         raise LoginError("loomy: SMS response missing msgid")
                     self._json({"ok": True})
                 elif action == "verify_sms":
-                    login = _account_post(client, "/login/thirdAccount/bind/checkCode", {"rcode": flow["rcode"], "mcode": str(payload.get("code") or ""), "msgid": flow["msgid"], "expire": SESSION_TTL_SECONDS})
+                    login = _account_post(
+                        client,
+                        "/login/thirdAccount/bind/checkCode",
+                        {"rcode": flow["rcode"], "mcode": str(payload.get("code") or ""), "msgid": flow["msgid"], "expire": SESSION_TTL_SECONDS},
+                    )
                     self._json({"ok": True, "done": True})
                     answers.put(_credential(login, phone, str(flow["nickname"])))
                 else:

@@ -83,9 +83,7 @@ def test_signature_layout_is_the_gateway_s_wild() -> None:
     headers = sign_request(SECRET, method="POST", path="/v1/chat/completions", body='{"a": 1}', now=1700000000123)
     assert headers["x-ofm-timestamp"] == "1700000000123"
     assert headers["x-ofm-signature"] == "a73b4b48beb756a3a9c35364b9eb57d117e03fa714fcc4ea8c5895c214bd219f"
-    assert sign_request(SECRET, method="post", path="/v1/models", body="", now=1) == sign_request(
-        SECRET, method="POST", path="/v1/models", body="", now=1
-    )
+    assert sign_request(SECRET, method="post", path="/v1/models", body="", now=1) == sign_request(SECRET, method="POST", path="/v1/models", body="", now=1)
     assert sign_request(SECRET, method="GET", path="/v1/models", body="", now=1)["x-ofm-signature"] != headers["x-ofm-signature"]
 
 
@@ -525,9 +523,7 @@ def test_login_flow_reports_a_non_302_start_as_a_failure(monkeypatch: Any) -> No
 # -- EAC login binding protocol ------------------------------------------- #
 
 
-def _bound_handler(binding_headers: dict[str, str] | None = None,
-                   poll_status: str = "ok",
-                   token: str = "ghu_bound_token") -> Any:
+def _bound_handler(binding_headers: dict[str, str] | None = None, poll_status: str = "ok", token: str = "ghu_bound_token") -> Any:
     """Mock gateway that speaks the binding protocol."""
     seen: dict[str, list[str]] = {"start_headers": [], "poll_headers": [], "ack_headers": []}
 
@@ -557,7 +553,7 @@ def _login_settings(base_url: str = BASE) -> Any:
 def test_login_start_sends_challenge_and_requires_binding(monkeypatch: Any) -> None:
     monkeypatch.setattr(eac_flow, "poll_pause", lambda _seconds: None)
     _stored: dict[str, Any] = {}
-    monkeypatch.setattr("hoshimi.core.login.eac.write_eac_user", lambda record, path=None: (_stored.update(record) or True))
+    monkeypatch.setattr("hoshimi.core.login.eac.write_eac_user", lambda record, path=None: _stored.update(record) or True)
     monkeypatch.setattr("hoshimi.core.login.eac.read_eac_user", lambda path=None: dict(_stored) if _stored else None)
     eac_flow.bind_settings(lambda: _login_settings())
 
@@ -597,7 +593,7 @@ def test_login_rejects_unsupported_binding_header(monkeypatch: Any) -> None:
 def test_login_tolerates_legacy_gateway_without_binding_header(monkeypatch: Any) -> None:
     monkeypatch.setattr(eac_flow, "poll_pause", lambda _seconds: None)
     _stored: dict[str, Any] = {}
-    monkeypatch.setattr("hoshimi.core.login.eac.write_eac_user", lambda record, path=None: (_stored.update(record) or True))
+    monkeypatch.setattr("hoshimi.core.login.eac.write_eac_user", lambda record, path=None: _stored.update(record) or True)
     monkeypatch.setattr("hoshimi.core.login.eac.read_eac_user", lambda path=None: dict(_stored) if _stored else None)
     eac_flow.bind_settings(lambda: _login_settings())
 
@@ -616,7 +612,7 @@ def test_wire_link_uses_s256_prefix() -> None:
     link = eac_flow._new_link()
     assert link.startswith("s256_")
     wire = eac_flow._wire_link(link)
-    assert wire == "s256." + link[len("s256_"):]
+    assert wire == "s256." + link[len("s256_") :]
     assert wire.startswith("s256.")
     assert len(wire.split(".")[1]) == 32
 

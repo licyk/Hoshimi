@@ -1062,8 +1062,9 @@ class StatsStore:
             with self._db.transaction() as conn:
                 if self._pending_calls:
                     _insert_calls(conn, self._pending_calls)
-                conn.executemany("INSERT OR REPLACE INTO call_traces(call_id, payload) SELECT id, ? FROM calls WHERE id = ?",
-                                 [(data, call_id) for call_id, data in self._pending_traces.items()])
+                conn.executemany(
+                    "INSERT OR REPLACE INTO call_traces(call_id, payload) SELECT id, ? FROM calls WHERE id = ?", [(data, call_id) for call_id, data in self._pending_traces.items()]
+                )
                 # A blob is shared by content; INSERT OR IGNORE keeps the first copy. References
                 # go in only where both the trace and the blob exist, so a pruned call leaves none.
                 if self._pending_blobs:

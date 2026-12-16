@@ -158,13 +158,34 @@ def test_cline_device_code_then_register() -> None:
         body = payload(request)
         calls.append((f"{host}{path}", body))
         if host == "api.workos.com" and path.endswith("/authorize/device"):
-            return httpx.Response(200, json={"device_code": "dc", "user_code": "UC", "verification_uri": "https://web.workos.com", "verification_uri_complete": "https://web.workos.com/?code=UC", "expires_in": 900, "interval": 1})
+            return httpx.Response(
+                200,
+                json={
+                    "device_code": "dc",
+                    "user_code": "UC",
+                    "verification_uri": "https://web.workos.com",
+                    "verification_uri_complete": "https://web.workos.com/?code=UC",
+                    "expires_in": 900,
+                    "interval": 1,
+                },
+            )
         if host == "api.workos.com" and path.endswith("/authenticate"):
             if len([c for c in calls if c[0].endswith("/authenticate")]) == 1:
                 return httpx.Response(400, json={"error": "authorization_pending"})
             return httpx.Response(200, json={"access_token": "workos-raw", "refresh_token": "wr"})
         if host == "api.cline.bot":
-            return httpx.Response(200, json={"success": True, "data": {"accessToken": "workos:jwt", "refreshToken": "cr", "expiresAt": "2027-01-02T03:04:05Z", "userInfo": {"clineUserId": "usr-1", "email": "a@example.com"}}})
+            return httpx.Response(
+                200,
+                json={
+                    "success": True,
+                    "data": {
+                        "accessToken": "workos:jwt",
+                        "refreshToken": "cr",
+                        "expiresAt": "2027-01-02T03:04:05Z",
+                        "userInfo": {"clineUserId": "usr-1", "email": "a@example.com"},
+                    },
+                },
+            )
         return httpx.Response(500)
 
     credential, reported = run_flow(cline_flow.start_cline_login, mock_client(handler))
@@ -204,7 +225,17 @@ def test_minimax_pkce_challenge_matches_the_verifier() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/oauth2/device/code"):
             seen["device"] = payload(request)
-            return httpx.Response(200, json={"device_code": "dc", "user_code": "UC", "verification_uri": "https://account.minimax.cn/v", "verification_uri_complete": "https://account.minimax.cn/v?c=UC", "expires_in": 900, "interval": 1})
+            return httpx.Response(
+                200,
+                json={
+                    "device_code": "dc",
+                    "user_code": "UC",
+                    "verification_uri": "https://account.minimax.cn/v",
+                    "verification_uri_complete": "https://account.minimax.cn/v?c=UC",
+                    "expires_in": 900,
+                    "interval": 1,
+                },
+            )
         seen["token"] = payload(request)
         polls = seen.setdefault("polls", 0)
         seen["polls"] = polls + 1
@@ -260,7 +291,19 @@ def test_buddy_state_poll_then_account() -> None:
             seen["token_polls"] = polls + 1
             if polls == 0:
                 return httpx.Response(200, json={"code": 11217, "message": "not ready"})
-            return httpx.Response(200, json={"code": 0, "data": {"accessToken": _jwt({"sub": "u-1", "nickname": "Neo"}), "refreshToken": "br", "expiresIn": 3600, "tokenType": "Bearer", "domain": "copilot.tencent.com"}})
+            return httpx.Response(
+                200,
+                json={
+                    "code": 0,
+                    "data": {
+                        "accessToken": _jwt({"sub": "u-1", "nickname": "Neo"}),
+                        "refreshToken": "br",
+                        "expiresIn": 3600,
+                        "tokenType": "Bearer",
+                        "domain": "copilot.tencent.com",
+                    },
+                },
+            )
         if path.endswith("/v2/plugin/login/account"):
             polls = seen.setdefault("account_polls", 0)
             seen["account_polls"] = polls + 1
@@ -315,7 +358,10 @@ def test_zcode_init_then_ready() -> None:
         seen["polls"] = polls + 1
         if polls == 0:
             return httpx.Response(200, json={"code": 0, "data": {"status": "pending"}})
-        return httpx.Response(200, json={"code": 0, "data": {"status": "ready", "token": "zjwt", "user": {"user_id": "zu-1", "name": "Neo"}, "bigmodel": {"access_token": "bm", "refresh_token": "bmr"}}})
+        return httpx.Response(
+            200,
+            json={"code": 0, "data": {"status": "ready", "token": "zjwt", "user": {"user_id": "zu-1", "name": "Neo"}, "bigmodel": {"access_token": "bm", "refresh_token": "bmr"}}},
+        )
 
     credential, reported = run_flow(zcode_flow.start_zcode_login, mock_client(handler))
     assert reported == ["https://bigmodel.cn/login?x=1"]
@@ -350,7 +396,17 @@ def test_qoder_builds_the_link_locally_and_polls_the_open_api_host() -> None:
         seen["polls"] = polls + 1
         if polls == 0:
             return httpx.Response(404, json={"errorCode": "NotFound"})
-        return httpx.Response(200, json={"token": "qt", "refresh_token": "qr", "expires_at": int((time.time() + 3600) * 1000), "refresh_token_expires_at": int((time.time() + 86400) * 1000), "user_id": "qu-1", "user_name": "Neo"})
+        return httpx.Response(
+            200,
+            json={
+                "token": "qt",
+                "refresh_token": "qr",
+                "expires_at": int((time.time() + 3600) * 1000),
+                "refresh_token_expires_at": int((time.time() + 86400) * 1000),
+                "user_id": "qu-1",
+                "user_name": "Neo",
+            },
+        )
 
     credential, reported = run_flow(lambda client, report: qoder_flow.start_qoder_login(client, report, "qoder"), mock_client(handler))
     link = reported[0]
@@ -390,7 +446,9 @@ def test_gemini_loopback_callback_then_token_exchange() -> None:
         assert request.url.host == "oauth2.googleapis.com"
         seen["token_body"] = payload(request)
         sub_jwt = _jwt({"sub": "g-1", "email": "me@example.com"})
-        return httpx.Response(200, json={"access_token": "ga", "refresh_token": "gr", "expires_in": 3600, "token_type": "Bearer", "scope": "openid cloud-platform", "id_token": sub_jwt})
+        return httpx.Response(
+            200, json={"access_token": "ga", "refresh_token": "gr", "expires_in": 3600, "token_type": "Bearer", "scope": "openid cloud-platform", "id_token": sub_jwt}
+        )
 
     flow = gemini_flow.start_gemini_login
     captured: dict[str, Any] = {}
@@ -434,7 +492,6 @@ def test_gemini_loopback_callback_then_token_exchange() -> None:
     assert captured["email"] == "me@example.com"
     assert seen["token_body"]["code"] == "the-code"
     assert seen["token_body"]["grant_type"] == "authorization_code"
-
 
 
 # -- codex ------------------------------------------------------------------- #
@@ -565,6 +622,7 @@ def test_codex_rejects_a_second_concurrent_login() -> None:
     finally:
         codex_flow._LOGIN_LOCK.release()
 
+
 # -- trae ------------------------------------------------------------------- #
 def test_trae_callback_carries_tokens_and_the_exchange_rotates_them() -> None:
     seen: dict[str, Any] = {}
@@ -576,7 +634,9 @@ def test_trae_callback_carries_tokens_and_the_exchange_rotates_them() -> None:
             return httpx.Response(200, json={"Result": {"Token": "at2", "RefreshToken": "r2", "TokenExpireAt": 1786847930141}})
         if path.endswith("/GetUserInfo"):
             seen["userinfo_headers"] = dict(request.headers)
-            return httpx.Response(200, json={"Result": {"UserID": "tu-1", "ScreenName": "Neo", "EnterpriseID": "ent", "NonPlainTextMobile": "130******00", "NonPlainTextEmail": ""}})
+            return httpx.Response(
+                200, json={"Result": {"UserID": "tu-1", "ScreenName": "Neo", "EnterpriseID": "ent", "NonPlainTextMobile": "130******00", "NonPlainTextEmail": ""}}
+            )
         return httpx.Response(500)
 
     flow = trae_flow.start_trae_login
@@ -633,7 +693,9 @@ def test_lobsterai_callback_then_exchange() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/api/auth/exchange"
         seen["body"] = json.loads(request.content)
-        return httpx.Response(200, json={"code": 0, "data": {"accessToken": "la", "refreshToken": "lr", "expiresIn": 3600, "user": {"id": "lu-1", "userId": "LU-1", "nickname": "Neo"}}})
+        return httpx.Response(
+            200, json={"code": 0, "data": {"accessToken": "la", "refreshToken": "lr", "expiresIn": 3600, "user": {"id": "lu-1", "userId": "LU-1", "nickname": "Neo"}}}
+        )
 
     flow = lobsterai_flow.start_lobsterai_login
     captured: dict[str, Any] = {}
@@ -770,7 +832,7 @@ def test_loomy_can_bind_a_phone_after_wechat_confirmation() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if path == "/connect/qrconnect":
-            return httpx.Response(200, text='/connect/qrcode/bind-uuid')
+            return httpx.Response(200, text="/connect/qrcode/bind-uuid")
         if path == "/connect/qrcode/bind-uuid":
             return httpx.Response(200, content=b"\xff\xd8\xff" + b"q" * 240)
         if path == "/connect/l/qrconnect":
@@ -837,8 +899,6 @@ def test_raccoon_qr_page_then_poll_login_and_user_info() -> None:
     assert seen["userinfo_headers"]["authorization"].startswith("Bearer ")
 
 
-
-
 # -- codearts --------------------------------------------------------------- #
 def _verify_dpop(dpop: str, htm: str, htu: str) -> None:
     """Check the proof the flow signed: an ES256 JWS over the method and URL."""
@@ -870,7 +930,9 @@ def test_codearts_dpop_proof_on_the_token_exchange() -> None:
         assert request.url.host == "sts.cn-north-4.myhuaweicloud.com"
         seen["dpop"] = request.headers["dpop"]
         seen["body"] = payload(request)
-        return httpx.Response(200, json={"credentials": {"access_key_id": "ak", "secret_access_key": "sk", "security_token": "st", "expiration": "2027-01-02T03:04:05Z"}, "refresh_token": "cr"})
+        return httpx.Response(
+            200, json={"credentials": {"access_key_id": "ak", "secret_access_key": "sk", "security_token": "st", "expiration": "2027-01-02T03:04:05Z"}, "refresh_token": "cr"}
+        )
 
     flow = codearts_flow.start_codearts_login
     captured: dict[str, Any] = {}
@@ -975,7 +1037,13 @@ def test_manager_files_the_account_and_replaces_on_relogin(tmp_path: Any) -> Non
         if request.url.path.endswith("/authenticate"):
             return httpx.Response(200, json={"access_token": "raw", "refresh_token": "wr"})
         register_count["n"] += 1
-        return httpx.Response(200, json={"success": True, "data": {"accessToken": f"workos:jwt{register_count['n']}", "refreshToken": "cr", "userInfo": {"clineUserId": "usr-1", "email": "a@example.com"}}})
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "data": {"accessToken": f"workos:jwt{register_count['n']}", "refreshToken": "cr", "userInfo": {"clineUserId": "usr-1", "email": "a@example.com"}},
+            },
+        )
 
     manager = _manager(tmp_path, mock_client(handler))
     first = manager.start("cline")
@@ -1027,5 +1095,31 @@ def test_manager_rejects_an_unknown_station(tmp_path: Any) -> None:
 
 
 def test_every_registered_flow_imports() -> None:
-    assert set(login_providers()) == {"buddy", "cline", "codearts", "codex", "eac", "gemini", "kilo", "lobsterai", "loomy", "minimax", "qoder", "qodercn", "qodercli", "qodercli-cn", "raccoon", "trae", "workbuddy", "zcode",
-                                     "anthropic", "github-copilot", "kimi-coding", "meta", "openai", "openrouter", "radius", "xai"}
+    assert set(login_providers()) == {
+        "buddy",
+        "cline",
+        "codearts",
+        "codex",
+        "eac",
+        "gemini",
+        "kilo",
+        "lobsterai",
+        "loomy",
+        "minimax",
+        "qoder",
+        "qodercn",
+        "qodercli",
+        "qodercli-cn",
+        "raccoon",
+        "trae",
+        "workbuddy",
+        "zcode",
+        "anthropic",
+        "github-copilot",
+        "kimi-coding",
+        "meta",
+        "openai",
+        "openrouter",
+        "radius",
+        "xai",
+    }

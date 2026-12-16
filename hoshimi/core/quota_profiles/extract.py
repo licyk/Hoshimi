@@ -249,12 +249,14 @@ def guess_windows(body: Any) -> list[dict[str, Any]]:
             continue
         total = number(data.get(total_key)) if total_key else None
         used = number(data.get("used_quota") or data.get("total_usage") or data.get("used"))
-        return [{
-            "name": "balance",
-            "used": used,
-            "total": total,
-            "remaining": remaining,
-            "unit": unit,
-            "resets_at": iso_time(data.get("reset_time") or data.get("resets_at")),
-        }]
+        return [
+            {
+                "name": "balance",
+                "used": used,
+                "total": total,
+                "remaining": remaining,
+                "unit": unit,
+                "resets_at": iso_time(data.get("reset_time") or data.get("resets_at")),
+            }
+        ]
     return []

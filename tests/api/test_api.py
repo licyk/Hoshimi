@@ -53,11 +53,7 @@ def test_chat_completion_streaming_and_json(client: Any) -> None:
     ) as response:
         assert response.status_code == 200
         assert response.headers["content-type"].startswith("text/event-stream")
-        payloads = [
-            json.loads(line[6:])
-            for line in (text for text in response.iter_lines() if text.startswith("data: "))
-            if line != "data: [DONE]"
-        ]
+        payloads = [json.loads(line[6:]) for line in (text for text in response.iter_lines() if text.startswith("data: ")) if line != "data: [DONE]"]
     deltas = [chunk["choices"][0]["delta"].get("content") for chunk in payloads if chunk.get("choices")]
     text = "".join(part for part in deltas if part)
     assert text == "echo:fake-1:1"
@@ -80,11 +76,7 @@ def test_responses_endpoint(client: Any) -> None:
         json={"model": "fake-1", "stream": True, "input": "hello"},
     ) as response:
         assert response.status_code == 200
-        events = [
-            json.loads(line[6:])
-            for line in response.iter_lines()
-            if line.startswith("data: ") and line != "data: [DONE]"
-        ]
+        events = [json.loads(line[6:]) for line in response.iter_lines() if line.startswith("data: ") and line != "data: [DONE]"]
     assert events[0]["type"] == "response.created"
     assert events[-1]["type"] == "response.completed"
     output = events[-1]["response"]["output"]
@@ -498,10 +490,20 @@ def test_the_free_mark_reaches_both_catalogues(client: Any) -> None:
 @pytest.mark.parametrize("query", ["", "?limit=1"])
 def test_openai_models_share_catalog_capabilities(client: Any, services: Any, monkeypatch: pytest.MonkeyPatch, query: str) -> None:
     spec = ModelSpec(
-        id="fake-1", provider="fake", name="Vision Thinker", wire="messages",
-        vision=True, reasoning=True, tools=True, context_window=200000, max_output=64000,
-        can_disable_thinking=False, region_sensitive=True, free=True,
-        efforts=("low", "high"), effort_default="high",
+        id="fake-1",
+        provider="fake",
+        name="Vision Thinker",
+        wire="messages",
+        vision=True,
+        reasoning=True,
+        tools=True,
+        context_window=200000,
+        max_output=64000,
+        can_disable_thinking=False,
+        region_sensitive=True,
+        free=True,
+        efforts=("low", "high"),
+        effort_default="high",
     )
     monkeypatch.setattr(services.registry.providers["fake"], "specs", lambda: {spec.id: spec})
     catalog = client.get("/api/v1/models").json()["data"][0]
@@ -514,8 +516,7 @@ def test_openai_models_share_catalog_capabilities(client: Any, services: Any, mo
     assert row["created"] == 0
     assert row["owned_by"] == "fake"
     assert row["display_name"] == "Vision Thinker"
-    for key in ("wire", "vision", "reasoning", "tools", "context_window", "max_output", "can_disable_thinking",
-                "region_sensitive", "free", "efforts", "effort_default"):
+    for key in ("wire", "vision", "reasoning", "tools", "context_window", "max_output", "can_disable_thinking", "region_sensitive", "free", "efforts", "effort_default"):
         assert row[key] == catalog[key]
     assert row["vision"] is True and row["reasoning"] is True
     assert row["context_window"] == 200000

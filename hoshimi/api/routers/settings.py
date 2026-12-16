@@ -158,12 +158,21 @@ def _view(services: Services, request: Request | None = None) -> SettingsView:
         config_path=str(services.config_path),
         network=network_view(settings.network.as_dict()),
         playground=PlaygroundSettingsView(
-            system_prompt=settings.playground_system_prompt, title_model=settings.playground_title_model, vision_model=settings.playground_vision_model,
-            tools=list(settings.playground_tools), workspace=settings.playground_workspace, workspace_path=str(PlaygroundRunner(services).workspace()),
-            approval=approval_mode(settings.playground_approval) or DEFAULT_APPROVAL, review_model=settings.playground_review_model,
-            shell=settings.playground_shell, shell_in_effect=default_shell(settings.playground_shell).kind, shells=available_shells(),
-            search=dict(settings.playground_search), auto_compact=settings.playground_auto_compact,
-            compact_threshold=settings.playground_compact_threshold, compact_model=settings.playground_compact_model,
+            system_prompt=settings.playground_system_prompt,
+            title_model=settings.playground_title_model,
+            vision_model=settings.playground_vision_model,
+            tools=list(settings.playground_tools),
+            workspace=settings.playground_workspace,
+            workspace_path=str(PlaygroundRunner(services).workspace()),
+            approval=approval_mode(settings.playground_approval) or DEFAULT_APPROVAL,
+            review_model=settings.playground_review_model,
+            shell=settings.playground_shell,
+            shell_in_effect=default_shell(settings.playground_shell).kind,
+            shells=available_shells(),
+            search=dict(settings.playground_search),
+            auto_compact=settings.playground_auto_compact,
+            compact_threshold=settings.playground_compact_threshold,
+            compact_model=settings.playground_compact_model,
         ),
         server=ServerView(
             host=settings.host,
@@ -182,9 +191,14 @@ def _view(services: Services, request: Request | None = None) -> SettingsView:
             stats_keep_days=settings.stats_keep_days,
         ),
         providers=[
-            ProviderView(id=pid, enabled=cfg.enabled, accounts=len(cfg.accounts), options=sorted(cfg.options),
-                         network=network_view(cfg.options.get("network") or {}, "inherit"),
-                         client_profile=cfg.options.get("client_profile", "sdk") if pid == "cline" else None)
+            ProviderView(
+                id=pid,
+                enabled=cfg.enabled,
+                accounts=len(cfg.accounts),
+                options=sorted(cfg.options),
+                network=network_view(cfg.options.get("network") or {}, "inherit"),
+                client_profile=cfg.options.get("client_profile", "sdk") if pid == "cline" else None,
+            )
             for pid, cfg in sorted(settings.providers.items())
         ],
     )

@@ -9,11 +9,26 @@ import httpx
 
 from hoshimi.core.net.responses import failure_kind
 
-_KINDS = frozenset({
-    "challenge", "edge_rejected", "invalid_response", "client_restricted", "region_restricted",
-    "signature_rejected", "authentication", "permission_denied", "rate_limited", "quota_exhausted",
-    "upstream_error", "timeout", "proxy_error", "connection_error", "catalog_failed", "catalog_endpoint_missing",
-})
+_KINDS = frozenset(
+    {
+        "challenge",
+        "edge_rejected",
+        "invalid_response",
+        "client_restricted",
+        "region_restricted",
+        "signature_rejected",
+        "authentication",
+        "permission_denied",
+        "rate_limited",
+        "quota_exhausted",
+        "upstream_error",
+        "timeout",
+        "proxy_error",
+        "connection_error",
+        "catalog_failed",
+        "catalog_endpoint_missing",
+    }
+)
 
 
 def catalog_failure(exc: Exception | None, observed: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -38,8 +53,9 @@ def catalog_failure(exc: Exception | None, observed: dict[str, Any] | None = Non
         kind = kind or (code if isinstance(code, str) and code in _KINDS else None)
     # A missing catalogue endpoint says nothing about a model's inference availability.
     if kind in (None, "ok", "upstream_error"):
-        kind = {401: "authentication", 402: "quota_exhausted", 403: "permission_denied", 404: "catalog_endpoint_missing",
-                405: "catalog_endpoint_missing", 429: "rate_limited"}.get(status, "upstream_error" if status and status >= 400 else "catalog_failed")
+        kind = {401: "authentication", 402: "quota_exhausted", 403: "permission_denied", 404: "catalog_endpoint_missing", 405: "catalog_endpoint_missing", 429: "rate_limited"}.get(
+            status, "upstream_error" if status and status >= 400 else "catalog_failed"
+        )
     request = None
     if isinstance(exc, httpx.HTTPError):
         try:
@@ -47,7 +63,10 @@ def catalog_failure(exc: Exception | None, observed: dict[str, Any] | None = Non
         except RuntimeError:
             pass
     result = {
-        "operation": "catalog", "kind": kind, "status": status, "at": time.time(),
+        "operation": "catalog",
+        "kind": kind,
+        "status": status,
+        "at": time.time(),
         "host": request.url.host if request is not None else row.get("host", ""),
         "route": row.get("route", "unknown"),
     }

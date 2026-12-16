@@ -123,16 +123,10 @@ def _anthropic_lines() -> list[str]:
         'data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking"}}',
         "",
         "event: content_block_delta",
-        (
-            'data: {"type":"content_block_delta","index":0,'
-            '"delta":{"type":"thinking_delta","thinking":"hmm"}}'
-        ),
+        ('data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hmm"}}'),
         "",
         "event: content_block_delta",
-        (
-            'data: {"type":"content_block_delta","index":0,'
-            '"delta":{"type":"signature_delta","signature":"x"}}'
-        ),
+        ('data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"x"}}'),
         "",
         "event: content_block_stop",
         'data: {"type":"content_block_stop","index":0}',
@@ -147,10 +141,7 @@ def _anthropic_lines() -> list[str]:
         'data: {"type":"content_block_stop","index":1}',
         "",
         "event: message_delta",
-        (
-            'data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},'
-            '"usage":{"output_tokens":5}}'
-        ),
+        ('data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":5}}'),
         "",
         "event: message_stop",
         'data: {"type":"message_stop"}',
@@ -181,16 +172,10 @@ def test_iter_anthropic_chunks_normalizes_stream() -> None:
 def test_iter_anthropic_chunks_tool_use_and_errors() -> None:
     lines = [
         "event: content_block_start",
-        (
-            'data: {"type":"content_block_start","index":0,'
-            '"content_block":{"type":"tool_use","id":"call_1","name":"fn"}}'
-        ),
+        ('data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"call_1","name":"fn"}}'),
         "",
         "event: content_block_delta",
-        (
-            'data: {"type":"content_block_delta","index":0,'
-            '"delta":{"type":"input_json_delta","partial_json":"{\\"a\\""}}'
-        ),
+        ('data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"a\\""}}'),
         "",
         "event: message_delta",
         'data: {"type":"message_delta","delta":{"stop_reason":"max_tokens"}}',
@@ -253,9 +238,7 @@ def test_gemini_envelope_maps_tools_and_roles() -> None:
             {
                 "role": "assistant",
                 "content": "",
-                "tool_calls": [
-                    {"id": "c1", "type": "function", "function": {"name": "fn", "arguments": '{"a":1}'}}
-                ],
+                "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "fn", "arguments": '{"a":1}'}}],
             },
             {"role": "tool", "tool_call_id": "c1", "content": "ok"},
         ],
@@ -294,9 +277,7 @@ def test_build_solo_body_shape() -> None:
             {
                 "role": "assistant",
                 "content": "using tool",
-                "tool_calls": [
-                    {"id": "call_1", "type": "function", "function": {"name": "fn", "arguments": '{"x":1}'}}
-                ],
+                "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "fn", "arguments": '{"x":1}'}}],
             },
             {"role": "tool", "tool_call_id": "call_1", "content": "ok"},
         ],

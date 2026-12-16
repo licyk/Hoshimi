@@ -34,9 +34,15 @@ def test_client_session_survives_all_protocol_entries(client, services, endpoint
     body = {"model": "opencode/deepseek-v4.1-flash-free", "stream": stream, "max_tokens": 32}
     body.update({"input": "hello"} if endpoint == "responses" else {"messages": [{"role": "user", "content": "hello"}]})
     try:
-        response = client.post("/v1/" + endpoint, json=body, headers={
-            "x-opencode-session": "ses_original_client_session", "user-agent": "opencode/test/cli", "x-opencode-project": "project-one",
-        })
+        response = client.post(
+            "/v1/" + endpoint,
+            json=body,
+            headers={
+                "x-opencode-session": "ses_original_client_session",
+                "user-agent": "opencode/test/cli",
+                "x-opencode-project": "project-one",
+            },
+        )
         assert response.status_code == 200, response.text
         assert requests[0].url.path == "/inference/openai/v1/chat/completions"
         assert requests[0].headers["x-opencode-session"] == "ses_original_client_session"
@@ -72,9 +78,18 @@ def test_playground_sessions_stay_distinct_and_survive_compaction(services):
 def test_free_usage_wait_reaches_api_caller(client, services, endpoint):
     provider, _requests = install_provider(services)
     provider.client.close()
-    provider.client = httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(403, json={
-        "type": "error", "error": {"type": "FreeUsageLimitError", "message": "Free usage limit reached"},
-    }, headers={"retry-after": "60"})))
+    provider.client = httpx.Client(
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(
+                403,
+                json={
+                    "type": "error",
+                    "error": {"type": "FreeUsageLimitError", "message": "Free usage limit reached"},
+                },
+                headers={"retry-after": "60"},
+            )
+        )
+    )
     body = {"model": "opencode/deepseek-v4.1-flash-free", "stream": False, "max_tokens": 32}
     body.update({"input": "hello"} if endpoint == "responses" else {"messages": [{"role": "user", "content": "hello"}]})
     try:

@@ -55,7 +55,9 @@ class LocalProvider(ConfiguredProvider):
             return cached[1]
         contexts: dict[str, int] = {}
         try:
-            response = self.client.get(self.endpoint_base(account).removesuffix("/v1") + "/api/v0/models", headers=self.build_headers(account, ""), timeout=2, follow_redirects=False)
+            response = self.client.get(
+                self.endpoint_base(account).removesuffix("/v1") + "/api/v0/models", headers=self.build_headers(account, ""), timeout=2, follow_redirects=False
+            )
             response.raise_for_status()
             for row in response.json().get("data", []):
                 model, limit = row.get("id"), row.get("loaded_context_length")
@@ -123,5 +125,11 @@ class LocalProvider(ConfiguredProvider):
 
 
 def local_provider_classes() -> dict[str, type[LocalProvider]]:
-    return {name: type(name.title() + "Provider", (LocalProvider,), {"id": name, "display_name": PROVIDER_BY_ID[name].name,
-                 "base_url": PROVIDER_BY_ID[name].base_url, "definition": PROVIDER_BY_ID[name]}) for name in ("lmstudio", "llamacpp", "ollama")}
+    return {
+        name: type(
+            name.title() + "Provider",
+            (LocalProvider,),
+            {"id": name, "display_name": PROVIDER_BY_ID[name].name, "base_url": PROVIDER_BY_ID[name].base_url, "definition": PROVIDER_BY_ID[name]},
+        )
+        for name in ("lmstudio", "llamacpp", "ollama")
+    }

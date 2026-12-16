@@ -272,7 +272,9 @@ def query_quota(
             url = check_endpoint(endpoint, allow_http=allow_http)
             response = client.get(url, headers=_auth_headers(None, key), timeout=timeout, follow_redirects=False)
             if response.status_code in (401, 403):
-                return QuotaReading(provider=provider, account=account, is_valid=False, message=f"Authentication failed (HTTP {response.status_code})", source="configured", endpoint=url)
+                return QuotaReading(
+                    provider=provider, account=account, is_valid=False, message=f"Authentication failed (HTTP {response.status_code})", source="configured", endpoint=url
+                )
             if response.status_code < 400:
                 body = _read_json(response)
                 guessed = guess_windows(body)

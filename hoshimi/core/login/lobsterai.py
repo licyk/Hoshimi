@@ -36,10 +36,7 @@ def _login_url(port: int, state: str) -> str:
     redirect_uri = f"http://127.0.0.1:{port}{CALLBACK_PATH}"
     from urllib.parse import quote
 
-    return (
-        f"{PORTAL_BASE}/portal#/login?source=electron"
-        f"&redirect_uri={quote(redirect_uri, safe='')}&state={quote(state, safe='')}"
-    )
+    return f"{PORTAL_BASE}/portal#/login?source=electron&redirect_uri={quote(redirect_uri, safe='')}&state={quote(state, safe='')}"
 
 
 def _uid_of(payload: dict[str, Any], access_token: str) -> str:

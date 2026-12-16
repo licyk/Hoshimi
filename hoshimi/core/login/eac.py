@@ -114,7 +114,7 @@ def _wire_link(link: str) -> str:
     """Send the link on the wire as ``s256.<32 chars>`` so legacy gateways
     reject it while bound gateways recognize the versioned spelling."""
     assert link.startswith(BOUND_LINK_PREFIX)
-    return WIRE_LINK_PREFIX + link[len(BOUND_LINK_PREFIX):]
+    return WIRE_LINK_PREFIX + link[len(BOUND_LINK_PREFIX) :]
 
 
 def _gateway_root(account: dict[str, Any]) -> str:
@@ -159,7 +159,7 @@ def _poll_once(client: httpx.Client, base_root: str, link: str, verifier: str = 
         response = client.get(
             f"{base_root}/auth/poll",
             params={"link": link, "retain": "1"},
-            headers={"accept": "application/json", **( {VERIFIER_HEADER: verifier} if verifier else {} )},
+            headers={"accept": "application/json", **({VERIFIER_HEADER: verifier} if verifier else {})},
             timeout=POLL_TIMEOUT_SECONDS,
             follow_redirects=False,
         )
@@ -189,9 +189,13 @@ def _persist_authorization(client: httpx.Client, record: dict[str, Any], *, base
         raise LoginError("eac: the persisted token did not survive a write-then-read round trip")
     if ack_required:
         try:
-            client.post(f"{base_root}/auth/ack", params={"link": link},
-                        headers={"x-ofm-user": record["token"], VERIFIER_HEADER: verifier or "", "accept": "application/json"},
-                        timeout=ACK_TIMEOUT_SECONDS, follow_redirects=False)
+            client.post(
+                f"{base_root}/auth/ack",
+                params={"link": link},
+                headers={"x-ofm-user": record["token"], VERIFIER_HEADER: verifier or "", "accept": "application/json"},
+                timeout=ACK_TIMEOUT_SECONDS,
+                follow_redirects=False,
+            )
         except httpx.HTTPError:
             pass
 

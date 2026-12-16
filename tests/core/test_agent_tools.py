@@ -221,7 +221,16 @@ def test_too_many_background_commands_are_refused(ctx: ToolContext) -> None:
 # -- shells ------------------------------------------------------------------------------ #
 def test_a_shell_is_known_by_its_name_or_its_path() -> None:
     assert [shell_kind(n) for n in ("bash", "/bin/zsh", "sh", "pwsh", "/usr/bin/pwsh", "powershell.exe", r"C:\Windows\System32\cmd.exe", "CMD", "fish", "")] == [
-        "bash", "zsh", "sh", "powershell", "powershell", "powershell", "cmd", "cmd", None, None,
+        "bash",
+        "zsh",
+        "sh",
+        "powershell",
+        "powershell",
+        "powershell",
+        "cmd",
+        "cmd",
+        None,
+        None,
     ]
 
 
@@ -265,7 +274,11 @@ def test_the_command_tools_say_which_shells_there_are(fake_shells: Any) -> None:
     offered = {t.name: t for t in tools_for(["shell", "terminal"], shell="powershell")}
     assert "Runs in powershell" in offered["shell"].description and "in powershell unless" in offered["exec_command"].description
     for name in ("shell", "exec_command"):
-        assert offered[name].parameters["properties"]["shell"]["description"].startswith("The shell to run it in, by name or by path: one of bash, powershell (installed here). Default: powershell.")
+        assert (
+            offered[name]
+            .parameters["properties"]["shell"]["description"]
+            .startswith("The shell to run it in, by name or by path: one of bash, powershell (installed here). Default: powershell.")
+        )
     assert "shell" not in offered["write_stdin"].parameters["properties"] and offered["write_stdin"] is TOOLS["write_stdin"]
     assert "{default}" in TOOLS["shell"].description  # the registry keeps the template
 
@@ -384,7 +397,10 @@ def test_an_approval_waits_for_the_answer_and_always_is_remembered() -> None:
 
 
 # -- web ---------------------------------------------------------------------------------- #
-@pytest.mark.parametrize("url", ["http://127.0.0.1:10600/api", "http://localhost/", "http://10.0.0.1/", "http://[::1]/", "http://169.254.169.254/latest", "file:///etc/passwd", "http://user:pw@example.com/"])
+@pytest.mark.parametrize(
+    "url",
+    ["http://127.0.0.1:10600/api", "http://localhost/", "http://10.0.0.1/", "http://[::1]/", "http://169.254.169.254/latest", "file:///etc/passwd", "http://user:pw@example.com/"],
+)
 def test_web_fetch_reads_public_pages_only(url: str) -> None:
     with pytest.raises(Exception, match="local or private|Only http|user name"):
         check_url(url)
@@ -461,4 +477,3 @@ def test_web_search_says_which_engines_refused_when_all_of_them_do(ctx: ToolCont
     result = call("web_search", ctx, query="q")
     assert not result.ok
     assert "No results for “q”." in result.output and "duckduckgo" in result.output
-

@@ -200,7 +200,7 @@ class Live:
         messages = self.messages if messages is None else messages
         if self.mark is None or self.mark > len(messages):
             return estimate(messages, self.definitions), "estimate"
-        return self.base + estimate(messages[self.mark:]), "usage"
+        return self.base + estimate(messages[self.mark :]), "usage"
 
     def compactable(self) -> bool:
         """Whether there is anything before the question to summarise."""
@@ -298,8 +298,20 @@ class Run:
         self.end_reasoning()
         if not call_id or any(s.get("id") == call_id for s in self.steps):
             call_id = f"call_{uuid.uuid4().hex[:24]}"
-        step = {"type": "tool", "id": call_id, "name": name, "arguments": "", "status": "pending", "output": "", "exit_code": None, "ms": 0,
-                "meta": {}, "approval": "", "review": None, "round": self.round}
+        step = {
+            "type": "tool",
+            "id": call_id,
+            "name": name,
+            "arguments": "",
+            "status": "pending",
+            "output": "",
+            "exit_code": None,
+            "ms": 0,
+            "meta": {},
+            "approval": "",
+            "review": None,
+            "round": self.round,
+        }
         self.steps.append(step)
         return step
 
@@ -381,11 +393,13 @@ def replay_steps(steps: list[dict[str, Any]], *, tools: bool, from_round: int = 
             done = "\n\n".join(f"[Called {c['name']}({c['arguments']}); it gave:]\n{call_result(c)}" for c in calls)
             out.append({"role": "assistant", "content": (text + "\n\n" if text.strip() else "") + done})
             continue
-        out.append({
-            "role": "assistant",
-            "content": text or None,
-            "tool_calls": [{"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": c["arguments"] or "{}"}} for c in calls],
-        })
+        out.append(
+            {
+                "role": "assistant",
+                "content": text or None,
+                "tool_calls": [{"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": c["arguments"] or "{}"}} for c in calls],
+            }
+        )
         out.extend({"role": "tool", "tool_call_id": c["id"], "content": call_result(c)} for c in calls)
     return out
 
@@ -465,7 +479,12 @@ class PlaygroundRunner:
         if attachment.description:
             return attachment.description
         url = f"data:{attachment.mime};base64,{base64.b64encode(attachment.data).decode()}"
-        text = self._ask(model, [{"role": "user", "content": [{"type": "text", "text": VISION_PROMPT}, {"type": "image_url", "image_url": {"url": url}}]}], origin="playground-vision", conversation_id=conversation_id)
+        text = self._ask(
+            model,
+            [{"role": "user", "content": [{"type": "text", "text": VISION_PROMPT}, {"type": "image_url", "image_url": {"url": url}}]}],
+            origin="playground-vision",
+            conversation_id=conversation_id,
+        )
         if text:
             self.store.describe(attachment.id, text)
         return text
@@ -535,7 +554,7 @@ class PlaygroundRunner:
                 if at > 0 and path[at - 1].role == "user":
                     prepared.messages.append(user(path[at - 1]))
                 prepared.messages.extend(after_compaction(holder.steps, record, tools=tools))
-            path = path[at + 1:]
+            path = path[at + 1 :]
         for message in path:
             if message.role == "checkpoint":
                 continue
@@ -569,8 +588,13 @@ class PlaygroundRunner:
 
     def context(self, conversation_id: str, cancel: threading.Event) -> ToolContext:
         return ToolContext(
-            workspace=self.workspace(), conversation_id=conversation_id, cancel=cancel, terminals=self.services.agent.terminals,
-            network=self.services.settings.network, search=SearchOptions.from_dict(self.services.settings.playground_search), shell=self.services.settings.playground_shell,
+            workspace=self.workspace(),
+            conversation_id=conversation_id,
+            cancel=cancel,
+            terminals=self.services.agent.terminals,
+            network=self.services.settings.network,
+            search=SearchOptions.from_dict(self.services.settings.playground_search),
+            shell=self.services.settings.playground_shell,
         )
 
     def request(self, conversation_id: str, message_id: str) -> dict[str, Any]:
@@ -631,8 +655,17 @@ class PlaygroundRunner:
 
         def settle(status: Status, error: str = "") -> None:
             self.store.finish_message(
-                message.id, content=run.text, status=status, error=error, notices=notices, reasoning=run.reasoning, reasoning_ms=run.reasoning_ms,
-                steps=run.kept_steps(), usage=run.usage(), duration_ms=run.duration_ms, waited_ms=round(run.waited * 1000),
+                message.id,
+                content=run.text,
+                status=status,
+                error=error,
+                notices=notices,
+                reasoning=run.reasoning,
+                reasoning_ms=run.reasoning_ms,
+                steps=run.kept_steps(),
+                usage=run.usage(),
+                duration_ms=run.duration_ms,
+                waited_ms=round(run.waited * 1000),
             )
 
         def notice(item: dict[str, Any]) -> Iterator[dict[str, Any]]:
@@ -702,8 +735,17 @@ class PlaygroundRunner:
         return int(prior.usage.get("context") or 0) or None
 
     def _agent(
-        self, run: Run, conversation_id: str, message_id: str, model: str, effort: str, messages: list[dict[str, Any]], tools: list[Tool],
-        cancel: threading.Event, *, opening: int | None = None,
+        self,
+        run: Run,
+        conversation_id: str,
+        message_id: str,
+        model: str,
+        effort: str,
+        messages: list[dict[str, Any]],
+        tools: list[Tool],
+        cancel: threading.Event,
+        *,
+        opening: int | None = None,
     ) -> Iterator[dict[str, Any]]:
         """Rounds of streaming and calling, until a round calls nothing (and no message steers it on).
 
@@ -723,7 +765,9 @@ class PlaygroundRunner:
             steering.open(conversation_id)
         offered = {t.name: t for t in tools}
         live = Live(
-            messages=messages, definitions=[t.definition() for t in tools], budget=self.budget(model),
+            messages=messages,
+            definitions=[t.definition() for t in tools],
+            budget=self.budget(model),
             system=messages[0] if messages and messages[0].get("role") == "system" else None,
             question=messages[-1] if messages and messages[-1].get("role") == "user" else None,
         )
@@ -799,7 +843,7 @@ class PlaygroundRunner:
                     verdict = yield from self._call(run, step, offered.get(step["name"]), ctx, router, live.messages)
                     live.messages.append({"role": "tool", "tool_call_id": step["id"], "content": call_result(step)})
                     if run.denials.record(verdict):
-                        for rest in calls[index + 1:]:
+                        for rest in calls[index + 1 :]:
                             rest.update(status="stopped", output=DENIED_TOO_OFTEN_CALL)
                             yield event("tool", step=rest)
                         self.store.save_steps(message_id, run.steps, run.text)
@@ -828,7 +872,13 @@ class PlaygroundRunner:
             self.store.save_steps(message_id, run.steps, run.text)
 
     def _call(
-        self, run: Run, step: dict[str, Any], tool: Tool | None, ctx: ToolContext, router: ApprovalRouter, messages: list[dict[str, Any]],
+        self,
+        run: Run,
+        step: dict[str, Any],
+        tool: Tool | None,
+        ctx: ToolContext,
+        router: ApprovalRouter,
+        messages: list[dict[str, Any]],
     ) -> Generator[dict[str, Any], None, Verdict | None]:
         """Run one call (approved first, when it must be) and keep how it went on its step; returns how it was approved (None: it needed no one's leave).
 
@@ -866,7 +916,10 @@ class PlaygroundRunner:
         result = run_tool(tool, step["name"], args, ctx)
         step.update(
             status="stopped" if result.meta.get("cancelled") else "done" if result.ok else "error",
-            output=result.output, exit_code=result.exit_code, ms=round((time.monotonic() - started) * 1000), meta=result.meta,
+            output=result.output,
+            exit_code=result.exit_code,
+            ms=round((time.monotonic() - started) * 1000),
+            meta=result.meta,
         )
         yield event("tool", step=step)
         return verdict
@@ -950,8 +1003,9 @@ class PlaygroundRunner:
     # -- context and compaction ----------------------------------------------- #
     def budget(self, model: str) -> Budget:
         """``model``'s window (lowered to what a station said it is), the room kept for a reply, and where compaction starts."""
-        return budget(self.services.registry.spec(model) if model else None, learned=self.services.agent.windows.get(model),
-                      threshold=self.services.settings.playground_compact_threshold)
+        return budget(
+            self.services.registry.spec(model) if model else None, learned=self.services.agent.windows.get(model), threshold=self.services.settings.playground_compact_threshold
+        )
 
     def _learn(self, model: str, exc: HoshimiError) -> None:
         window = context_limit_in(getattr(exc, "body", "") or exc.message or str(exc))
@@ -968,7 +1022,16 @@ class PlaygroundRunner:
         return out + after_compaction(steps, record, tools=tools)
 
     def _compact_live(
-        self, run: Run, message_id: str, live: Live, model: str, cancel: threading.Event, *, trigger: compaction.Trigger, round_: int, tools: bool,
+        self,
+        run: Run,
+        message_id: str,
+        live: Live,
+        model: str,
+        cancel: threading.Event,
+        *,
+        trigger: compaction.Trigger,
+        round_: int,
+        tools: bool,
     ) -> Generator[dict[str, Any], None, list[dict[str, Any]] | None]:
         """Compact the reply under way before ``round_``; the messages to go on with, or None when it could not be compacted."""
         record = run.add_step(compaction.new_record(trigger, "pre-turn" if round_ == 0 else "mid-turn", round_))
@@ -988,8 +1051,7 @@ class PlaygroundRunner:
             self.store.save_steps(message_id, run.steps, run.text)
             yield event("compaction", step=record)
             return None
-        record.update(status="done", summary=summary, recent=compaction.recent_user_texts(zone, live.budget.window), model=writer,
-                      ms=round((time.monotonic() - started) * 1000))
+        record.update(status="done", summary=summary, recent=compaction.recent_user_texts(zone, live.budget.window), model=writer, ms=round((time.monotonic() - started) * 1000))
         rebuilt = self._assemble(live, record, run.steps, tools=tools)
         record["tokens_after"] = estimate(rebuilt, live.definitions)
         self.store.save_steps(message_id, run.steps, run.text)
@@ -1011,8 +1073,13 @@ class PlaygroundRunner:
             ask += f"\n\nIn the summary, pay particular attention to: {instructions.strip()}"
         for attempt in range(3):
             body = {
-                "model": writer, "stream": True, **self._quiet(writer),
-                "messages": [{"role": "system", "content": compaction.COMPACT_PROMPT}, {"role": "user", "content": ask.format(transcript=compaction.fit(entries, max(2_000, room)))}],
+                "model": writer,
+                "stream": True,
+                **self._quiet(writer),
+                "messages": [
+                    {"role": "system", "content": compaction.COMPACT_PROMPT},
+                    {"role": "user", "content": ask.format(transcript=compaction.fit(entries, max(2_000, room)))},
+                ],
             }
             try:
                 summary = self._collect(writer, body, cancel, origin="playground-compact", conversation_id=conversation_id)
@@ -1069,7 +1136,7 @@ class PlaygroundRunner:
         path = path_to(conversation.messages, conversation.current_leaf)
         at, _ = last_compaction(path)
         # A reply compacted inside has its later rounds to compact; a checkpoint has only what follows it.
-        since = path[at:] if at >= 0 and path[at].role == "assistant" else path[at + 1:]
+        since = path[at:] if at >= 0 and path[at].role == "assistant" else path[at + 1 :]
         if not any(m.role == "assistant" and m.status != "streaming" for m in since):
             raise ValidationError("Nothing to compact yet: there is no reply since the conversation was last compacted.")
         model = self._model_of(conversation)
@@ -1078,7 +1145,13 @@ class PlaygroundRunner:
         return self._checkpoint(conversation, model, prepared.messages, [t.definition() for t in tools], instructions, cancel or threading.Event())
 
     def _checkpoint(
-        self, conversation: Conversation, model: str, messages: list[dict[str, Any]], definitions: list[dict[str, Any]], instructions: str, cancel: threading.Event,
+        self,
+        conversation: Conversation,
+        model: str,
+        messages: list[dict[str, Any]],
+        definitions: list[dict[str, Any]],
+        instructions: str,
+        cancel: threading.Event,
     ) -> Iterator[dict[str, Any]]:
         busy = self.services.agent.busy
         busy.start(conversation.id)
@@ -1101,8 +1174,9 @@ class PlaygroundRunner:
                 record.update(status="failed", error=error, ms=round((time.monotonic() - started) * 1000))
                 yield event("done", message=replace(checkpoint, status="error", error=error, steps=[record]))
                 return
-            record.update(status="done", summary=summary, recent=compaction.recent_user_texts(zone, self.budget(model).window), model=writer,
-                          ms=round((time.monotonic() - started) * 1000))
+            record.update(
+                status="done", summary=summary, recent=compaction.recent_user_texts(zone, self.budget(model).window), model=writer, ms=round((time.monotonic() - started) * 1000)
+            )
             record["tokens_after"] = estimate(([system] if system else []) + compaction.prefix(record), definitions)
             self.store.finish_message(checkpoint.id, content=summary, status="complete", steps=[record], duration_ms=record["ms"])
             settled = True
@@ -1135,16 +1209,27 @@ class PlaygroundRunner:
         records = [s for m in path if m.role in ("checkpoint", "assistant") for s in m.steps if s.get("type") == "compaction" and s.get("status") == "done"]
         durations = [m.duration_ms for m in replies if m.duration_ms]
         return {
-            "model": model, "provider": spec.provider if spec is not None else "", "effort": conversation.effort,
-            "window": window.window, "window_source": window.source, "limit": window.limit, "headroom": window.headroom,
-            "used": used, "used_source": source, "auto_compact": self.services.settings.playground_auto_compact,
-            "last": {key: int(last.get(key) or 0) for key in ("input", "cached", "output", "reasoning")}, "totals": totals,
-            "rounds": sum(int(m.usage.get("rounds") or 0) for m in replies), "replies": len(replies),
+            "model": model,
+            "provider": spec.provider if spec is not None else "",
+            "effort": conversation.effort,
+            "window": window.window,
+            "window_source": window.source,
+            "limit": window.limit,
+            "headroom": window.headroom,
+            "used": used,
+            "used_source": source,
+            "auto_compact": self.services.settings.playground_auto_compact,
+            "last": {key: int(last.get(key) or 0) for key in ("input", "cached", "output", "reasoning")},
+            "totals": totals,
+            "rounds": sum(int(m.usage.get("rounds") or 0) for m in replies),
+            "replies": len(replies),
             "compactions": len(records),
             "last_compaction": {key: records[-1].get(key) for key in ("tokens_before", "tokens_after", "at", "trigger")} if records else None,
-            "last_duration_ms": durations[-1] if durations else 0, "total_duration_ms": sum(durations),
+            "last_duration_ms": durations[-1] if durations else 0,
+            "total_duration_ms": sum(durations),
             "running_since": self.services.agent.busy.started(conversation_id),
-            "tools": self.groups(), "approval": self.approval_mode(conversation_id),
+            "tools": self.groups(),
+            "approval": self.approval_mode(conversation_id),
         }
 
     # -- titles -------------------------------------------------------------- #

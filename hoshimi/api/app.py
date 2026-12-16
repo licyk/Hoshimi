@@ -67,6 +67,7 @@ def create_app(
         # or built Services without a refresher (tests, embedders).
         if services.refresher is not None and services.settings.auto_refresh:
             services.refresher.start()
+
         # Check-in and balances are timers over recorded history, so they wait for
         # the store instead of starting against the in-memory stand-in — on a
         # thread, because a first start may still be opening a large file. The

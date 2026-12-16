@@ -18,9 +18,21 @@ class InferenceIdentity:
     @classmethod
     def from_headers(cls, headers: Mapping[str, str]) -> InferenceIdentity:
         values = {key.lower(): value.strip() for key, value in headers.items()}
-        session = next((values[name] for name in (
-            "x-opencode-session", "x-opencode-session-id", "session-id", "x-session-id", "x-claude-code-session-id", "session_id",
-        ) if values.get(name)), "")
+        session = next(
+            (
+                values[name]
+                for name in (
+                    "x-opencode-session",
+                    "x-opencode-session-id",
+                    "session-id",
+                    "x-session-id",
+                    "x-claude-code-session-id",
+                    "session_id",
+                )
+                if values.get(name)
+            ),
+            "",
+        )
         agent = values.get("user-agent", "")
         return cls(session, agent if agent.isascii() else "", values.get("x-opencode-project", ""), True)
 

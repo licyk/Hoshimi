@@ -73,9 +73,7 @@ RECOVERABLE_STATUSES: frozenset[int] = frozenset(
 # though this gateway treats them as *account* problems elsewhere: a status can
 # be recoverable by rotating credentials and unrecoverable by retrying, and
 # these two tables only ever answer the second question.
-UNRECOVERABLE_STATUSES: frozenset[int] = frozenset(
-    {400, 401, 403, 404, 405, 406, 410, 415, 418, 422, 451}
-)
+UNRECOVERABLE_STATUSES: frozenset[int] = frozenset({400, 401, 403, 404, 405, 406, 410, 415, 418, 422, 451})
 
 MODEL_GONE_STATUSES: frozenset[int] = frozenset({404, 410})
 """The two statuses that are about the id rather than about the caller.
@@ -631,8 +629,7 @@ class AccountCooler:
         """
         moment = time.time() if now is None else now
         with self._lock:
-            waits = [entry[0] - moment for key, entry in self._holds.items()
-                     if key[0] == str(provider) and key[1] == str(account) and key[2] in ("", model) and entry[0] > moment]
+            waits = [entry[0] - moment for key, entry in self._holds.items() if key[0] == str(provider) and key[1] == str(account) and key[2] in ("", model) and entry[0] > moment]
         return max(waits, default=0.0)
 
     def clear(self, provider: str, account: str | None = None) -> int:

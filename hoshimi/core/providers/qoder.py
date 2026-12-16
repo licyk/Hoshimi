@@ -148,7 +148,6 @@ class QoderProvider(OpenAiCompatProvider):
             set_from_ms(account, data.get("refresh_token_expires_at"))
         return True
 
-
     # -- credits ---------------------------------------------------------- #
     def _sash_headers(self, account: Account) -> dict[str, str]:
         return {
@@ -269,7 +268,6 @@ class QoderProvider(OpenAiCompatProvider):
             except (TypeError, ValueError):
                 continue
         return BalanceOutcome(self.id, account.id, total)
-
 
 
 class QoderCnProvider(QoderProvider):

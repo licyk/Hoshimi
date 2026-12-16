@@ -33,9 +33,14 @@ class ChatProfile:
             mapped = dict(self.efforts)
             values = tuple(dict.fromkeys(mapped.get(level, level) for level in ("minimal", "low", "medium", "high", "xhigh", "max")))
             levels = (("none",) if self.off_effort is not None else ()) + values
-        return replace(spec, efforts=levels, effort_default="high", effort_patch={"reasoning_effort": "$effort"},
-                       effort_off_id="none" if "none" in levels else None,
-                       effort_off_patch={"reasoning_effort": "none"} if "none" in levels else None)
+        return replace(
+            spec,
+            efforts=levels,
+            effort_default="high",
+            effort_patch={"reasoning_effort": "$effort"},
+            effort_off_id="none" if "none" in levels else None,
+            effort_off_patch={"reasoning_effort": "none"} if "none" in levels else None,
+        )
 
     def prepare(self, body: dict[str, Any]) -> dict[str, Any]:
         result = deepcopy(body)
@@ -100,8 +105,12 @@ CHAT_PROFILES: dict[str, ChatProfile] = {
     "featherless": ChatProfile(reasoning="template"),
     "wandb": ChatProfile(max_tokens_field="max_completion_tokens", reasoning="template", reasoning_delta="reasoning"),
     "mistral-codestral": ChatProfile(reasoning="none", tool_ids="mistral"),
-    "cohere": ChatProfile(reasoning="effort", efforts=tuple((e, "high") for e in ("minimal", "low", "medium", "high", "xhigh", "max")), strip_names=True,
-        strip=("audio", "logit_bias", "metadata", "modalities", "n", "parallel_tool_calls", "prediction", "service_tier", "store", "top_logprobs")),
+    "cohere": ChatProfile(
+        reasoning="effort",
+        efforts=tuple((e, "high") for e in ("minimal", "low", "medium", "high", "xhigh", "max")),
+        strip_names=True,
+        strip=("audio", "logit_bias", "metadata", "modalities", "n", "parallel_tool_calls", "prediction", "service_tier", "store", "top_logprobs"),
+    ),
     "wafer": ChatProfile(reasoning="effort", efforts=(("minimal", "low"), ("xhigh", "max"))),
     "zai-api": ChatProfile(reasoning="thinking"),
     "nararoute": ChatProfile(reasoning="effort", efforts=LIMITED_EFFORTS),

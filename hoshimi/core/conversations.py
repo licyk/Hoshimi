@@ -144,19 +144,22 @@ class ConversationStore:
     # -- conversations ----------------------------------------------------- #
     def conversations(self, *, archived: bool = False) -> list[Conversation]:
         """Every kept conversation on one side of the archive, the most recently used first (no messages)."""
-        rows = self._db.fetchall(
-            "SELECT * FROM conversations WHERE archived = ? AND temporary = 0 ORDER BY updated_at DESC, created_at DESC", (int(archived),)
-        )
+        rows = self._db.fetchall("SELECT * FROM conversations WHERE archived = ? AND temporary = 0 ORDER BY updated_at DESC, created_at DESC", (int(archived),))
         return [_conversation(row) for row in rows]
 
     def create(
-        self, *, model: str = "", effort: str = "", title: str = "", temporary: bool = False, approval: str = "",
+        self,
+        *,
+        model: str = "",
+        effort: str = "",
+        title: str = "",
+        temporary: bool = False,
+        approval: str = "",
     ) -> Conversation:
         now = time.time()
         conversation_id = _id()
         self._db.execute(
-            "INSERT INTO conversations(id, title, title_state, model, effort, archived, temporary, approval, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)",
+            "INSERT INTO conversations(id, title, title_state, model, effort, archived, temporary, approval, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)",
             (conversation_id, title_from(title), "user" if title.strip() else "", model, effort, int(temporary), approval_mode(approval), now, now),
         )
         conversation = self.get(conversation_id)
@@ -173,8 +176,15 @@ class ConversationStore:
         return _conversation(row, [_message(m, attached.get(m["id"], [])) for m in messages])
 
     def update(
-        self, conversation_id: str, *, title: str | None = None, title_state: TitleState | None = None, model: str | None = None,
-        effort: str | None = None, archived: bool | None = None, current_leaf: str | None = None,
+        self,
+        conversation_id: str,
+        *,
+        title: str | None = None,
+        title_state: TitleState | None = None,
+        model: str | None = None,
+        effort: str | None = None,
+        archived: bool | None = None,
+        current_leaf: str | None = None,
         approval: str | None = None,
     ) -> Conversation | None:
         """Change what is given; archiving and moving between versions do not count as use.
@@ -240,8 +250,17 @@ class ConversationStore:
         return _message(row, self._attachments_of([message_id]).get(message_id, []))
 
     def add_message(
-        self, conversation_id: str, parent_id: str | None, role: Role, content: str, *, model: str = "", effort: str = "",
-        status: Status = "complete", attachment_ids: list[str] | tuple[str, ...] = (), notices: list[dict[str, Any]] | None = None,
+        self,
+        conversation_id: str,
+        parent_id: str | None,
+        role: Role,
+        content: str,
+        *,
+        model: str = "",
+        effort: str = "",
+        status: Status = "complete",
+        attachment_ids: list[str] | tuple[str, ...] = (),
+        notices: list[dict[str, Any]] | None = None,
         steps: list[dict[str, Any]] | None = None,
     ) -> ChatMessage | None:
         """Add a message after ``parent_id`` (None: at the root) and make it the end of the path on screen.
@@ -281,14 +300,30 @@ class ConversationStore:
         return self.message(message_id)
 
     def finish_message(
-        self, message_id: str, *, content: str, status: Status, error: str = "", notices: list[dict[str, Any]] | None = None,
-        reasoning: str = "", reasoning_ms: int = 0, steps: list[dict[str, Any]] | None = None, usage: dict[str, Any] | None = None,
-        duration_ms: int = 0, waited_ms: int = 0,
+        self,
+        message_id: str,
+        *,
+        content: str,
+        status: Status,
+        error: str = "",
+        notices: list[dict[str, Any]] | None = None,
+        reasoning: str = "",
+        reasoning_ms: int = 0,
+        steps: list[dict[str, Any]] | None = None,
+        usage: dict[str, Any] | None = None,
+        duration_ms: int = 0,
+        waited_ms: int = 0,
     ) -> None:
         """Settle a streamed reply: what it said (and reasoned, and did), what it took, how long, and how it ended."""
         changes: dict[str, object] = {
-            "content": content, "status": status, "error": error, "reasoning": reasoning, "reasoning_ms": reasoning_ms, "duration_ms": duration_ms,
-            "waited_ms": waited_ms, "finished_at": time.time(),
+            "content": content,
+            "status": status,
+            "error": error,
+            "reasoning": reasoning,
+            "reasoning_ms": reasoning_ms,
+            "duration_ms": duration_ms,
+            "waited_ms": waited_ms,
+            "finished_at": time.time(),
         }
         if usage is not None:
             changes["usage"] = json.dumps(usage)
@@ -351,8 +386,26 @@ class ConversationStore:
                 conn.execute(
                     "INSERT INTO chat_messages(id, conversation_id, parent_id, role, content, model, effort, status, error, notices, reasoning, reasoning_ms, steps, "
                     "usage, duration_ms, waited_ms, finished_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (copy_id, branch_id, parent, m.role, m.content, m.model, m.effort, m.status, m.error, json.dumps(m.notices), m.reasoning, m.reasoning_ms,
-                     json.dumps(m.steps, ensure_ascii=False), json.dumps(m.usage), m.duration_ms, m.waited_ms, m.finished_at, m.created_at + i * 1e-6),
+                    (
+                        copy_id,
+                        branch_id,
+                        parent,
+                        m.role,
+                        m.content,
+                        m.model,
+                        m.effort,
+                        m.status,
+                        m.error,
+                        json.dumps(m.notices),
+                        m.reasoning,
+                        m.reasoning_ms,
+                        json.dumps(m.steps, ensure_ascii=False),
+                        json.dumps(m.usage),
+                        m.duration_ms,
+                        m.waited_ms,
+                        m.finished_at,
+                        m.created_at + i * 1e-6,
+                    ),
                 )
                 conn.executemany(
                     "INSERT INTO message_attachments(message_id, attachment_id, position) VALUES (?, ?, ?)",
@@ -364,7 +417,15 @@ class ConversationStore:
 
     # -- attachments -------------------------------------------------------- #
     def add_attachment(
-        self, *, kind: AttachmentKind, name: str, mime: str, data: bytes, text: str = "", width: int | None = None, height: int | None = None,
+        self,
+        *,
+        kind: AttachmentKind,
+        name: str,
+        mime: str,
+        data: bytes,
+        text: str = "",
+        width: int | None = None,
+        height: int | None = None,
     ) -> AttachmentInfo:
         attachment_id = _id()
         self._db.execute(
@@ -378,8 +439,16 @@ class ConversationStore:
         if row is None:
             return None
         return Attachment(
-            id=row["id"], kind=row["kind"], name=row["name"], mime=row["mime"], size=row["size"], width=row["width"], height=row["height"],
-            data=bytes(row["data"]), text=row["text"], description=row["description"],
+            id=row["id"],
+            kind=row["kind"],
+            name=row["name"],
+            mime=row["mime"],
+            size=row["size"],
+            width=row["width"],
+            height=row["height"],
+            data=bytes(row["data"]),
+            text=row["text"],
+            description=row["description"],
         )
 
     def describe(self, attachment_id: str, description: str) -> None:
@@ -402,9 +471,7 @@ class ConversationStore:
         ticked between the upload and the sweep.
         """
         cutoff = time.time() - older_than
-        return self._db.execute(
-            "DELETE FROM attachments WHERE created_at <= ? AND id NOT IN (SELECT attachment_id FROM message_attachments)", (cutoff,)
-        ).rowcount
+        return self._db.execute("DELETE FROM attachments WHERE created_at <= ? AND id NOT IN (SELECT attachment_id FROM message_attachments)", (cutoff,)).rowcount
 
     def _attachments_of(self, message_ids: list[str]) -> dict[str, list[AttachmentInfo]]:
         out: dict[str, list[AttachmentInfo]] = {}
@@ -466,10 +533,25 @@ def _message(row: sqlite3.Row, attachments: list[AttachmentInfo]) -> ChatMessage
     except ValueError:
         notices = []
     return ChatMessage(
-        id=row["id"], conversation_id=row["conversation_id"], parent_id=row["parent_id"], role=row["role"], content=row["content"],
-        model=row["model"], effort=row["effort"], status=row["status"], error=row["error"], notices=notices if isinstance(notices, list) else [],
-        created_at=row["created_at"], attachments=attachments, reasoning=row["reasoning"], reasoning_ms=row["reasoning_ms"], steps=_json_list(row["steps"]),
-        usage=_json_dict(row["usage"]), duration_ms=row["duration_ms"], waited_ms=row["waited_ms"], finished_at=row["finished_at"],
+        id=row["id"],
+        conversation_id=row["conversation_id"],
+        parent_id=row["parent_id"],
+        role=row["role"],
+        content=row["content"],
+        model=row["model"],
+        effort=row["effort"],
+        status=row["status"],
+        error=row["error"],
+        notices=notices if isinstance(notices, list) else [],
+        created_at=row["created_at"],
+        attachments=attachments,
+        reasoning=row["reasoning"],
+        reasoning_ms=row["reasoning_ms"],
+        steps=_json_list(row["steps"]),
+        usage=_json_dict(row["usage"]),
+        duration_ms=row["duration_ms"],
+        waited_ms=row["waited_ms"],
+        finished_at=row["finished_at"],
     )
 
 
@@ -491,8 +573,18 @@ def _json_dict(raw: str | None) -> dict[str, Any]:
 
 def _conversation(row: sqlite3.Row, messages: list[ChatMessage] | None = None) -> Conversation:
     return Conversation(
-        id=row["id"], title=row["title"], title_state=row["title_state"], model=row["model"], effort=row["effort"], archived=bool(row["archived"]),
-        temporary=bool(row["temporary"]), current_leaf=row["current_leaf"], branched_from=row["branched_from"], branched_at=row["branched_at"],
-        created_at=row["created_at"], updated_at=row["updated_at"], messages=messages or [],
+        id=row["id"],
+        title=row["title"],
+        title_state=row["title_state"],
+        model=row["model"],
+        effort=row["effort"],
+        archived=bool(row["archived"]),
+        temporary=bool(row["temporary"]),
+        current_leaf=row["current_leaf"],
+        branched_from=row["branched_from"],
+        branched_at=row["branched_at"],
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+        messages=messages or [],
         approval=approval_mode(row["approval"]),
     )

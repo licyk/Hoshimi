@@ -19,6 +19,7 @@ def test_separate_lane_never_reuses_agent_or_cloud_sdk_credentials(provider):
         body = json.loads(request.content)
         assert ("max_completion_tokens" in body) == (provider == "minimax-chat")
         return httpx.Response(200, text="data: [DONE]\n\n")
+
     with httpx.Client(transport=httpx.MockTransport(handle)) as client:
         lane = PROVIDER_CLASSES[provider](client, [Account({"api_key": "separate"})])
         list(lane.stream_raw(lane.accounts[0], "m", {"messages": [], "max_tokens": 10}))
@@ -38,9 +39,24 @@ def test_google_chat_mode_uses_bearer_and_preserves_tool_signatures():
         assert body["reasoning_effort"] == "high"
         assert body["messages"][0]["tool_calls"][0]["extra_content"]["google"]["thought_signature"] == "opaque"
         return httpx.Response(200, text="data: [DONE]\n\n")
+
     with httpx.Client(transport=httpx.MockTransport(handle)) as client:
         lane = GoogleProvider(client, [Account({"api_key": "key", "protocol": "chat"})])
-        list(lane.stream_raw(lane.accounts[0], "gemini", {"reasoning_effort": "max", "messages": [{"role": "assistant", "tool_calls": [{"id": "c", "function": {"name": "read", "arguments": "{}"}, "extra_content": {"google": {"thought_signature": "opaque"}}}]}]}))
+        list(
+            lane.stream_raw(
+                lane.accounts[0],
+                "gemini",
+                {
+                    "reasoning_effort": "max",
+                    "messages": [
+                        {
+                            "role": "assistant",
+                            "tool_calls": [{"id": "c", "function": {"name": "read", "arguments": "{}"}, "extra_content": {"google": {"thought_signature": "opaque"}}}],
+                        }
+                    ],
+                },
+            )
+        )
 
 
 def test_vertex_publisher_pagination_and_project_scoped_chat():
@@ -54,6 +70,7 @@ def test_vertex_publisher_pagination_and_project_scoped_chat():
         assert payload["model"] == "google/model-1"
         assert payload["extra_body"]["google"]["thinking_config"]["include_thoughts"] is True
         return httpx.Response(200, text="data: [DONE]\n\n")
+
     with httpx.Client(transport=httpx.MockTransport(handle)) as client:
         lane = VertexProvider(client, [Account({"access_token": "access", "project": "project", "protocol": "chat"})])
         assert lane.models() == ["google/model-1", "google/model-2"]
@@ -69,7 +86,7 @@ def test_existing_services_can_select_chat_without_replacing_default_protocol(pr
 
 
 def test_native_tool_markup_can_split_at_every_boundary_without_leaking_into_text():
-    raw = "hello" + MARK + '<tool_call>' + MARK + '<invoke name="read">' + MARK + '<path>a<b.txt' + MARK + '</path>' + MARK + '</invoke>' + MARK + '</tool_call>'
+    raw = "hello" + MARK + "<tool_call>" + MARK + '<invoke name="read">' + MARK + "<path>a<b.txt" + MARK + "</path>" + MARK + "</invoke>" + MARK + "</tool_call>"
     tools = [{"function": {"name": "read", "parameters": {"properties": {"path": {"type": "string"}}, "required": ["path"]}}}]
     chunks = ({"type": "text_delta", "text": c} for c in raw)
     output = list(native_tools(iter([*chunks, {"type": "finish", "reason": "stop"}]), tools))
@@ -82,4 +99,6 @@ def test_native_tool_markup_can_split_at_every_boundary_without_leaking_into_tex
 
 
 def test_nim_schema_cleanup_preserves_boolean_defaults():
-    assert clean_schema({"properties": {"flag": {"type": "boolean", "default": False}}, "additionalProperties": False}) == {"properties": {"flag": {"type": "boolean", "default": False}}}
+    assert clean_schema({"properties": {"flag": {"type": "boolean", "default": False}}, "additionalProperties": False}) == {
+        "properties": {"flag": {"type": "boolean", "default": False}}
+    }

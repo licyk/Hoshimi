@@ -328,9 +328,7 @@ VOLCENGINE = QuotaProfile(
     auth="header",
     auth_header="Authorization",
     auth_prefix="",
-    windows=(
-        WindowSpec("session", collection=("Result", "UsageList"), name_key=("Name",), used=("Used",), total=("Limit",), remaining=("Remaining",), unit="token"),
-    ),
+    windows=(WindowSpec("session", collection=("Result", "UsageList"), name_key=("Name",), used=("Used",), total=("Limit",), remaining=("Remaining",), unit="token"),),
     unit="token",
     notes="Agent Plan (/api/plan[/v3]) and Coding Plan (/api/coding[/v3]). DouBaoSeed pay-as-you-go (/api/v3) has no plan quota.",
 )

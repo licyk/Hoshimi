@@ -107,11 +107,7 @@ def derive_session_id(project: str, first_user_text: str, lane: str = GEMINI_SES
 
 def _sanitize_schema(value: Any) -> Any:
     if isinstance(value, dict):
-        return {
-            key: _sanitize_schema(item)
-            for key, item in value.items()
-            if key in _SCHEMA_KEYS
-        }
+        return {key: _sanitize_schema(item) for key, item in value.items() if key in _SCHEMA_KEYS}
     if isinstance(value, list):
         return [_sanitize_schema(item) for item in value]
     return value
@@ -136,7 +132,7 @@ def _parse_data_url(url: str) -> tuple[str, str] | None:
         header, data = url.split(",", 1)
     except ValueError:
         return None
-    media = header[len("data:"):].split(";")[0] or "image/png"
+    media = header[len("data:") :].split(";")[0] or "image/png"
     return media, data
 
 
@@ -182,9 +178,7 @@ def build_gemini_envelope(
                     continue
                 if isinstance(call_id, str) and call_id:
                     tool_names[call_id] = name
-                parts.append(
-                    {"functionCall": {"name": name, "args": parse_tool_arguments(fn.get("arguments"))}}
-                )
+                parts.append({"functionCall": {"name": name, "args": parse_tool_arguments(fn.get("arguments"))}})
         elif role == "user":
             text = text_from_content(content)
             if text:
@@ -241,9 +235,7 @@ def build_gemini_envelope(
             {
                 "name": name,
                 "description": fn.get("description") or "",
-                "parameters": _sanitize_schema(
-                    fn.get("parameters") or {"type": "object", "properties": {}}
-                ),
+                "parameters": _sanitize_schema(fn.get("parameters") or {"type": "object", "properties": {}}),
             }
         )
     if declarations:
@@ -317,9 +309,7 @@ def iter_gemini_chunks(lines: Iterable[str]) -> Iterator[dict[str, Any]]:
             if isinstance(total, (int, float)) and total >= usage_total:
                 usage_total = int(total)
                 usage_prompt = _nonneg(usage.get("promptTokenCount"))
-                usage_completion = _nonneg(usage.get("candidatesTokenCount")) or max(
-                    0, usage_total - usage_prompt
-                )
+                usage_completion = _nonneg(usage.get("candidatesTokenCount")) or max(0, usage_total - usage_prompt)
 
         candidates = inner.get("candidates")
         if not isinstance(candidates, list) or not candidates:

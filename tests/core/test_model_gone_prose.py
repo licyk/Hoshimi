@@ -180,4 +180,3 @@ def test_a_frame_that_says_nothing_is_still_passed_through_as_words() -> None:
     from hoshimi.core.providers.openai_compat import _classify_in_band
 
     assert _classify_in_band("lane", "something the table has never seen") is None
-

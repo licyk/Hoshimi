@@ -50,8 +50,7 @@ class LoginReporter:
 
     def device_code(self, url: str, code: str, expires_in: float) -> None:
         self.check_cancelled()
-        self.update({"login_url": url, "user_code": code, "instructions": "Enter this code on the authorization page.",
-                     "expires_at": time.time() + expires_in})
+        self.update({"login_url": url, "user_code": code, "instructions": "Enter this code on the authorization page.", "expires_at": time.time() + expires_in})
 
     def check_cancelled(self) -> None:
         if self.cancelled.is_set():
@@ -63,9 +62,13 @@ class LoginReporter:
 
     def authorization(self, server: CallbackServer | None, timeout: float = LOGIN_TIMEOUT_SECONDS, *, callback_state: str | None = None) -> dict[str, str]:
         """Race a loopback callback with an explicit manual submission."""
-        self.update({"waiting_for": "callback_url" if callback_state else "manual_code",
-                     "instructions": "" if callback_state else "Complete browser login, or paste the final redirect URL or authorization code.",
-                     "expires_at": time.time() + timeout})
+        self.update(
+            {
+                "waiting_for": "callback_url" if callback_state else "manual_code",
+                "instructions": "" if callback_state else "Complete browser login, or paste the final redirect URL or authorization code.",
+                "expires_at": time.time() + timeout,
+            }
+        )
         deadline = time.monotonic() + timeout
         try:
             while time.monotonic() < deadline:

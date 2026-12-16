@@ -31,12 +31,9 @@ class ModelList(Record):
 def list_models(services: ServicesDep, limit: Annotated[int | None, Query(ge=1, le=1000)] = None) -> ModelList:
     """Every advertised id, with the management catalogue's model capabilities."""
     if limit is not None:
-        return ModelList(data=[_model_object(model, owner, spec)
-                               for model, owner, spec in services.registry.quick_models()[:limit]])
+        return ModelList(data=[_model_object(model, owner, spec) for model, owner, spec in services.registry.quick_models()[:limit]])
     specs = {(spec.provider, spec.id): spec for spec in services.registry.catalog()}
-    return ModelList(
-        data=[_model_object(name, owner, specs.get((owner, name))) for name, owner in services.registry.model_ids()]
-    )
+    return ModelList(data=[_model_object(name, owner, specs.get((owner, name))) for name, owner in services.registry.model_ids()])
 
 
 def _model_object(model: str, owner: str, spec: ModelSpec | None) -> ModelObject:

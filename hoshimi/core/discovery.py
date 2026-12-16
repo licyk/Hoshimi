@@ -78,9 +78,12 @@ class CatalogDiscovery:
             if failed and previous is not None:
                 specs = previous.specs
             result = DiscoveryResult(
-                specs, failed, error or ("catalog_failed" if failed else None),
+                specs,
+                failed,
+                error or ("catalog_failed" if failed else None),
                 provider.catalog_last_success or (previous.last_success if previous else None),
-                provider.catalog_retry_at or None, "cache" if failed and specs else provider.catalog_source,
+                provider.catalog_retry_at or None,
+                "cache" if failed and specs else provider.catalog_source,
                 dict(provider.catalog_diagnostic) if failed and provider.catalog_diagnostic else None,
             )
             self._cache[provider] = result

@@ -104,8 +104,7 @@ def with_max_context_as_default(row: dict[str, Any]) -> dict[str, Any]:
         return row
     updated = dict(row)
     updated["context_config"] = {
-        name: {**(value if isinstance(value, dict) else {}), "is_default": isinstance(value, dict) and value.get("token_count") == largest}
-        for name, value in config.items()
+        name: {**(value if isinstance(value, dict) else {}), "is_default": isinstance(value, dict) and value.get("token_count") == largest} for name, value in config.items()
     }
     return updated
 
@@ -130,7 +129,7 @@ def _truthy(value: Any) -> bool:
 
 
 def thinking_menu(row: dict[str, Any]) -> tuple[tuple[str, ...], str | None, bool, bool]:
-    """ ``(efforts, default, can_disable, toggle_only)`` from ``thinking_config``.
+    """``(efforts, default, can_disable, toggle_only)`` from ``thinking_config``.
 
     Two shapes: effort-based (``enabled.efforts`` names the rungs) and
     toggle-only (``enabled`` with no efforts — any level just turns thinking on,

@@ -17,15 +17,22 @@ def _object(value: Any) -> dict[str, Any]:
 
 
 def _merge_row(entry: dict[str, Any]) -> dict[str, Any] | None:
-    routes = [route for route in _object(entry.get("vendors")).values() if isinstance(route, dict)
-              and route.get("availability_status") == "available"
-              and "text" in _object(route.get("capabilities")).get("input", [])
-              and "text" in _object(route.get("capabilities")).get("output", [])]
+    routes = [
+        route
+        for route in _object(entry.get("vendors")).values()
+        if isinstance(route, dict)
+        and route.get("availability_status") == "available"
+        and "text" in _object(route.get("capabilities")).get("input", [])
+        and "text" in _object(route.get("capabilities")).get("output", [])
+    ]
     if not routes or not isinstance(entry.get("model"), str):
         return None
-    row: dict[str, Any] = {"id": entry["model"], "name": entry.get("display_name") or entry["model"],
-                           "reasoning": any(_object(r.get("capabilities")).get("supports_reasoning") is True for r in routes),
-                           "vision": any("image" in _object(r.get("capabilities")).get("input", []) for r in routes)}
+    row: dict[str, Any] = {
+        "id": entry["model"],
+        "name": entry.get("display_name") or entry["model"],
+        "reasoning": any(_object(r.get("capabilities")).get("supports_reasoning") is True for r in routes),
+        "vision": any("image" in _object(r.get("capabilities")).get("input", []) for r in routes),
+    }
     for field in ("context_window", "max_output_tokens"):
         values = [r[field] for r in routes if isinstance(r.get(field), int) and r[field] > 0]
         if values:
@@ -33,8 +40,11 @@ def _merge_row(entry: dict[str, Any]) -> dict[str, Any] | None:
     # A single route must actually be free in both directions. Combining the
     # cheapest input of one route with another route's output invents a price.
     prices = [_object(r.get("pricing")) for r in routes]
-    known = [p for p in prices if all(isinstance(p.get(k), (int, float)) and not isinstance(p[k], bool)
-                                    and math.isfinite(p[k]) and p[k] >= 0 for k in ("input_per_million", "output_per_million"))]
+    known = [
+        p
+        for p in prices
+        if all(isinstance(p.get(k), (int, float)) and not isinstance(p[k], bool) and math.isfinite(p[k]) and p[k] >= 0 for k in ("input_per_million", "output_per_million"))
+    ]
     if known:
         row["isFree"] = any(p["input_per_million"] == p["output_per_million"] == 0 for p in known)
     return row
@@ -48,11 +58,14 @@ def normalize_row(station: str | None, row: dict[str, Any]) -> dict[str, Any] | 
             return None
         spec = _object(row.get("model_spec"))
         caps = _object(spec.get("capabilities"))
-        return {**row, "name": spec.get("name") or row.get("id"),
-                "context_length": row.get("context_length") or spec.get("availableContextTokens"),
-                "max_output_tokens": spec.get("maxCompletionTokens"),
-                "reasoning": caps.get("supportsReasoning") is True,
-                "vision": caps.get("supportsVision") is True or caps.get("supportsMultipleImages") is True}
+        return {
+            **row,
+            "name": spec.get("name") or row.get("id"),
+            "context_length": row.get("context_length") or spec.get("availableContextTokens"),
+            "max_output_tokens": spec.get("maxCompletionTokens"),
+            "reasoning": caps.get("supportsReasoning") is True,
+            "vision": caps.get("supportsVision") is True or caps.get("supportsMultipleImages") is True,
+        }
     if station == "infron":
         if str(row.get("category_type", "")).upper() != "LLM" or row.get("is_display_only") is True:
             return None
@@ -89,6 +102,7 @@ def discover(client: httpx.Client, base: str, station: str | None, headers: dict
     else:
         raise ValueError("merge: catalog exceeded 20 pages")
     if station == "ollama-cloud":
+
         def details(row: dict[str, Any]) -> dict[str, Any]:
             try:
                 response = client.post(f"{base.removesuffix('/v1')}/api/show", json={"model": row.get("id")}, headers=headers, timeout=8)
@@ -106,6 +120,7 @@ def discover(client: httpx.Client, base: str, station: str | None, headers: dict
             except (httpx.HTTPError, ValueError, AttributeError):
                 pass  # Capability discovery failure does not remove a listed model.
             return row
+
         with ThreadPoolExecutor(max_workers=4) as pool:
             rows = [row for row in pool.map(details, rows) if row]
     return rows

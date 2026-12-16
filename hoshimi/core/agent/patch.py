@@ -173,7 +173,7 @@ class _Parser:
         ):
             if trimmed.startswith(marker):
                 self._ensure_update_not_empty(trimmed)
-                self.hunks.append(make(trimmed[len(marker):]))
+                self.hunks.append(make(trimmed[len(marker) :]))
                 self.mode = mode
                 if mode == "update":
                     self.hunk_line_number = self.line_number
@@ -218,7 +218,7 @@ class _Parser:
             if not is_context_marker:
                 raise _invalid_hunk(f"Expected update hunk to start with a @@ context marker, got: '{line}'", self.line_number)
         if not chunks and hunk.move_path is None and update_line.startswith(MOVE_TO_MARKER):
-            hunk.move_path = update_line[len(MOVE_TO_MARKER):]
+            hunk.move_path = update_line[len(MOVE_TO_MARKER) :]
             return
         if is_context_marker and last is not None and last.empty:
             raise _invalid_hunk(_UNEXPECTED.format(line=line), self.line_number)
@@ -226,7 +226,7 @@ class _Parser:
             chunks.append(UpdateChunk())
             return
         if update_line.startswith(CHANGE_CONTEXT_MARKER):
-            chunks.append(UpdateChunk(change_context=update_line[len(CHANGE_CONTEXT_MARKER):]))
+            chunks.append(UpdateChunk(change_context=update_line[len(CHANGE_CONTEXT_MARKER) :]))
             return
         if update_line == EOF_MARKER:
             if last is not None and last.empty:

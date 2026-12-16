@@ -73,9 +73,7 @@ class TraeProvider(Provider):
             "X-Cloudide-Token": token,
             "X-Ide-Token": token,
             "X-Uid": str(account.get("uid") or ""),
-            "X-App-Id": str(
-                self.options.get("app_id") or "6eefa01c-1036-4c7e-9ca5-d891f63bfcd8"
-            ),
+            "X-App-Id": str(self.options.get("app_id") or "6eefa01c-1036-4c7e-9ca5-d891f63bfcd8"),
             "X-App-Version": "default",
             "X-Ide-Version": str(self.options.get("ide_version") or "0.1.52"),
             "X-Ide-Version-Code": str(self.options.get("ide_version_code") or "20260811"),
@@ -97,9 +95,7 @@ class TraeProvider(Provider):
         channel = str(self.options.get("channel") or TRAE_FUNCTION)
         payload = build_solo_body(body, model=model, channel=channel)
         url = f"{TRAE_AGENT_HOST}{TRAE_CHAT_PATH}"
-        with self.client.stream(
-            "POST", url, json=payload, headers=self._headers(account)
-        ) as response:
+        with self.client.stream("POST", url, json=payload, headers=self._headers(account)) as response:
             observe_response(self.id, response)
             if response.status_code >= 400:
                 raise_for_status(response, provider=self.id)

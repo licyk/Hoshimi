@@ -79,9 +79,7 @@ class Registry:
         if len(ordered) == 1:
             return self.providers[ordered[0]], requested
 
-        raise ModelNotFound(
-            f"Model {requested!r} not found. Use `provider/model` or see /v1/models."
-        )
+        raise ModelNotFound(f"Model {requested!r} not found. Use `provider/model` or see /v1/models.")
 
     def provider_hint(self, model: str) -> str:
         """The lane a ``provider/model`` id names, without resolving anything.
@@ -162,8 +160,7 @@ class Registry:
         """
         with self._preferred_lock:
             preferred = self._preferred.get(model)
-        carrying = [(provider_id, provider) for provider_id, provider in self.ordered_providers()
-                    if provider is first or model in provider.models()]
+        carrying = [(provider_id, provider) for provider_id, provider in self.ordered_providers() if provider is first or model in provider.models()]
         if not carrying:
             return [first]
         start = next((index for index, (provider_id, _provider) in enumerate(carrying) if provider_id == preferred), None)
@@ -180,6 +177,7 @@ class Registry:
         or about the id itself, ends the turn rather than spending the rest of
         the pool on a wall every lane shares.
         """
+
         def run() -> Iterator[dict[str, Any]]:
             last_error: Exception | None = None
             for provider in chain:
@@ -261,8 +259,9 @@ class Registry:
     def native_messages(self, model: str, context: MessagesRequest, *, on_route: RouteCallback | None = None) -> Iterator[dict[str, Any]] | None:
         """Route native requests through compatible accounts without Chat conversion."""
         provider, upstream_model = self.resolve(model)
-        candidates = [account for account in provider._stream_candidates(upstream_model)
-                      if provider.messages_endpoint(account, upstream_model, count_only=context.count_only) is not None]
+        candidates = [
+            account for account in provider._stream_candidates(upstream_model) if provider.messages_endpoint(account, upstream_model, count_only=context.count_only) is not None
+        ]
         if not candidates:
             return None
         if not context.count_only and self.dead_models.is_dead(provider.id, upstream_model):
@@ -332,8 +331,7 @@ class Registry:
 
     def _listing(self) -> Iterator[tuple[str, str, str]]:
         """(advertised id, provider, upstream name) for the whole catalogue."""
-        return self._advertised((provider_id, name) for provider_id in self._order()
-                                for name in self.providers[provider_id].models())
+        return self._advertised((provider_id, name) for provider_id in self._order() for name in self.providers[provider_id].models())
 
     def model_ids(self) -> list[tuple[str, str]]:
         """Return (model id, owning provider) pairs for /v1/models."""
@@ -345,13 +343,7 @@ class Registry:
         Only lanes that opt in: their listing is a flat id list, so the only
         thing that can say which models this egress may use is a request.
         """
-        return [
-            (provider, model_id)
-            for provider_id in self._order()
-            for provider in (self.providers[provider_id],)
-            if provider.probeable
-            for model_id in provider.models()
-        ]
+        return [(provider, model_id) for provider_id in self._order() for provider in (self.providers[provider_id],) if provider.probeable for model_id in provider.models()]
 
     def catalog(self) -> list[ModelSpec]:
         """One spec per advertised id, in listing order (first provider wins).
@@ -392,10 +384,7 @@ class Registry:
         # /v1/models?limit=N, and it must not disagree with the unbounded one
         # about which ids exist.
         by_lane = {(provider_id, model): spec for model, provider_id, spec in known}
-        return [
-            (advertised, provider_id, by_lane.get((provider_id, name)))
-            for advertised, provider_id, name in self._advertised((pid, model) for model, pid, _ in known)
-        ]
+        return [(advertised, provider_id, by_lane.get((provider_id, name))) for advertised, provider_id, name in self._advertised((pid, model) for model, pid, _ in known)]
 
     def close(self) -> None:
         self.discovery.close()
@@ -453,9 +442,10 @@ class Registry:
                     reset_accounts=before is None or before[0] != after[0],
                 )
                 replacement.admission = kept.admission
-            route_only = before is not None and before[0] == after[0] and (
-                {key: value for key, value in before[1].items() if key != "network"}
-                == {key: value for key, value in after[1].items() if key != "network"}
+            route_only = (
+                before is not None
+                and before[0] == after[0]
+                and ({key: value for key, value in before[1].items() if key != "network"} == {key: value for key, value in after[1].items() if key != "network"})
             )
             if kept is not None and (before == after or route_only):
                 kept.options = options.get(provider_id, {})

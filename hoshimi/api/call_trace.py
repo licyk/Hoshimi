@@ -12,10 +12,16 @@ from hoshimi.core.call_trace import ClientExchange, current_exchange, safe_heade
 class CallTraceMiddleware:
     def __init__(self, app: ASGIApp, prefix: str = ""):
         self.app = app
-        self.paths = {f"{prefix}{path}" for path in (
-            "/v1/chat/completions", "/v1/responses", "/v1/messages", "/v1/classify",
-            "/api/v1/playground/chat/completions",
-        )}
+        self.paths = {
+            f"{prefix}{path}"
+            for path in (
+                "/v1/chat/completions",
+                "/v1/responses",
+                "/v1/messages",
+                "/v1/classify",
+                "/api/v1/playground/chat/completions",
+            )
+        }
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or scope.get("method") != "POST" or scope.get("path") not in self.paths:
@@ -34,8 +40,10 @@ class CallTraceMiddleware:
 
         async def capture_send(message: Message) -> None:
             if message["type"] == "http.response.start":
-                exchange.response = {"status": message["status"], "headers": safe_headers(
-                    {key.decode("latin-1"): value.decode("latin-1") for key, value in message.get("headers", [])})}
+                exchange.response = {
+                    "status": message["status"],
+                    "headers": safe_headers({key.decode("latin-1"): value.decode("latin-1") for key, value in message.get("headers", [])}),
+                }
             await send(message)
             if message["type"] == "http.response.body":
                 exchange.response_body.data.extend(message.get("body", b""))

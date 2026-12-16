@@ -29,6 +29,7 @@ logger = logging.getLogger(__name__)
 class ProbeUnavailable(httpx.HTTPError):
     """The station itself could not be reached, so no candidate's answer means anything."""
 
+
 PROBE_CANDIDATES: tuple[str, ...] = (
     "/api/user/self",
     "/api/user/balance",

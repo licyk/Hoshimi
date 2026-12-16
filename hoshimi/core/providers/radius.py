@@ -48,18 +48,34 @@ def pi_context(body: dict[str, Any], model: str) -> dict[str, Any]:
         elif role == "assistant":
             for detail in original.get("reasoning_details", []):
                 if isinstance(detail, dict) and detail.get("type") == "pi_thinking":
-                    content.append({"type": "thinking", "thinking": detail.get("thinking", ""), "thinkingSignature": detail.get("signature"), "redacted": detail.get("redacted", False)})
+                    content.append(
+                        {"type": "thinking", "thinking": detail.get("thinking", ""), "thinkingSignature": detail.get("signature"), "redacted": detail.get("redacted", False)}
+                    )
             for call in original.get("tool_calls", []):
                 fn = call.get("function", {})
                 names[call["id"]] = fn.get("name", "")
                 content.append({"type": "toolCall", "id": call["id"], "name": fn.get("name"), "arguments": parse_tool_arguments(fn.get("arguments"))})
-            message.update(api="pi-messages", provider="radius", model=model, stopReason="toolUse" if original.get("tool_calls") else "stop",
-                           usage={"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0,
-                                  "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0}})
+            message.update(
+                api="pi-messages",
+                provider="radius",
+                model=model,
+                stopReason="toolUse" if original.get("tool_calls") else "stop",
+                usage={"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0, "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0}},
+            )
         elif role == "tool":
-            message.update(role="toolResult", toolCallId=original.get("tool_call_id"), toolName=names.get(original.get("tool_call_id"), ""), isError=original.get("is_error") is True)
+            message.update(
+                role="toolResult", toolCallId=original.get("tool_call_id"), toolName=names.get(original.get("tool_call_id"), ""), isError=original.get("is_error") is True
+            )
         messages.append(message)
-    tools = [{"name": tool["function"]["name"], "description": tool["function"].get("description", ""), "parameters": tool["function"].get("parameters", {"type": "object", "properties": {}})} for tool in body.get("tools", []) if tool.get("type") == "function"]
+    tools = [
+        {
+            "name": tool["function"]["name"],
+            "description": tool["function"].get("description", ""),
+            "parameters": tool["function"].get("parameters", {"type": "object", "properties": {}}),
+        }
+        for tool in body.get("tools", [])
+        if tool.get("type") == "function"
+    ]
     if tools:
         if not messages or messages[0]["role"] != "system":
             messages.insert(0, {"role": "system", "content": "", "timestamp": 0})
@@ -99,9 +115,20 @@ class RadiusProvider(KeyedProvider):
         base = self._inference_bases.get(account.id)
         if not base:
             raise ProviderError(502, "radius: no inference endpoint is configured")
-        options = {target: body[source] for source, target in (("temperature", "temperature"), ("max_tokens", "maxTokens"),
-                   ("reasoning_effort", "reasoning"), ("session_id", "sessionId"), ("tool_choice", "toolChoice")) if source in body}
-        with self.client.stream("POST", f"{base}/messages", headers=self.build_headers(account, model), json={"model": model, "context": pi_context(body, model), "options": options}) as response:
+        options = {
+            target: body[source]
+            for source, target in (
+                ("temperature", "temperature"),
+                ("max_tokens", "maxTokens"),
+                ("reasoning_effort", "reasoning"),
+                ("session_id", "sessionId"),
+                ("tool_choice", "toolChoice"),
+            )
+            if source in body
+        }
+        with self.client.stream(
+            "POST", f"{base}/messages", headers=self.build_headers(account, model), json={"model": model, "context": pi_context(body, model), "options": options}
+        ) as response:
             observe_response(self.id, response)
             raise_for_status(response, provider=self.id)
             for _, data in iter_sse(response.iter_lines()):
@@ -113,7 +140,12 @@ class RadiusProvider(KeyedProvider):
                 if kind in ("text_delta", "thinking_delta"):
                     yield {"type": "text_delta" if kind == "text_delta" else "reasoning_delta", "text": event.get("delta", "")}
                 elif kind == "thinking_end" and event.get("contentSignature"):
-                    yield {"type": "reasoning_details", "details": [{"type": "pi_thinking", "thinking": event.get("content", ""), "signature": event["contentSignature"], "redacted": event.get("redacted", False)}]}
+                    yield {
+                        "type": "reasoning_details",
+                        "details": [
+                            {"type": "pi_thinking", "thinking": event.get("content", ""), "signature": event["contentSignature"], "redacted": event.get("redacted", False)}
+                        ],
+                    }
                 elif kind == "toolcall_start":
                     yield {"type": "tool_call_start", "index": index, "id": event["id"], "name": event["toolName"], "arguments": ""}
                 elif kind == "toolcall_delta":

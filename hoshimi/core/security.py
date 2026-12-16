@@ -89,8 +89,7 @@ def validate_security_settings(settings: Settings) -> str | None:
         return "security.allow_origins requires server.access_token (browser CORS must not be open to anonymous callers)."
     if not is_loopback_bind(settings.host) and not (settings.allow_cidrs and settings.access_token) and settings.host not in ("localhost",):
         return (
-                "Refusing to bind a non-loopback host without both security.allow_cidrs and server.access_token. "
-            "The gateway can forward requests using upstream account credentials."
+            "Refusing to bind a non-loopback host without both security.allow_cidrs and server.access_token. The gateway can forward requests using upstream account credentials."
         )
     return None
 

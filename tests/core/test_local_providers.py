@@ -27,6 +27,7 @@ def test_local_chat_can_omit_auth_or_use_a_real_key(provider, key):
         if provider == "llamacpp":
             assert body["chat_template_kwargs"]["enable_thinking"] is True
         return httpx.Response(200, text="data: [DONE]\n\n")
+
     with httpx.Client(transport=httpx.MockTransport(handle)) as client:
         account = Account({"base_url": "http://local.example", **({"api_key": key} if key else {})})
         lane = PROVIDER_CLASSES[provider](client, [account])
@@ -41,6 +42,7 @@ def test_ollama_native_catalog_preserves_names_and_capabilities():
             return httpx.Response(200, json={"models": [{"name": "model:latest"}]})
         assert request.url.path == "/api/show"
         return httpx.Response(200, json={"capabilities": ["completion", "tools", "vision", "thinking"], "model_info": {"qwen.context_length": 12345}})
+
     with httpx.Client(transport=httpx.MockTransport(handle)) as client:
         lane = PROVIDER_CLASSES["ollama"](client, [Account({})])
         assert lane.models() == ["model:latest"]
@@ -54,7 +56,10 @@ def test_lmstudio_loaded_context_is_per_model_and_rejects_obvious_overflow():
         if request.url.path == "/v1/models":
             return httpx.Response(200, json={"data": [{"id": "small"}, {"id": "large"}]})
         assert request.url.path == "/api/v0/models"
-        return httpx.Response(200, json={"data": [{"id": "small", "state": "loaded", "loaded_context_length": 100}, {"id": "large", "state": "loaded", "loaded_context_length": 10000}]})
+        return httpx.Response(
+            200, json={"data": [{"id": "small", "state": "loaded", "loaded_context_length": 100}, {"id": "large", "state": "loaded", "loaded_context_length": 10000}]}
+        )
+
     with httpx.Client(transport=httpx.MockTransport(handle)) as client:
         lane = PROVIDER_CLASSES["lmstudio"](client, [Account({})])
         assert lane.specs()["small"].context_window == 100

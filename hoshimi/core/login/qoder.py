@@ -70,11 +70,7 @@ def start_qoder_login(client: httpx.Client, report: Callable[[str], None], varia
     machine_id = str(uuid.uuid4())
     nonce = str(uuid.uuid4())
     verifier, challenge = _pkce()
-    login_url = (
-        f"{auth_base}{DEVICE_SELECT_PATH}"
-        f"?challenge={challenge}&challenge_method=S256&nonce={nonce}"
-        f"&machine_id={machine_id}&client_id={client_id}"
-    )
+    login_url = f"{auth_base}{DEVICE_SELECT_PATH}?challenge={challenge}&challenge_method=S256&nonce={nonce}&machine_id={machine_id}&client_id={client_id}"
     report(login_url)
 
     poll_url = f"{open_api_base}{POLL_PATH}?nonce={nonce}&verifier={verifier}&challenge_method=S256"

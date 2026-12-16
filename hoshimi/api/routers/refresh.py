@@ -65,4 +65,7 @@ def refresh_credentials(services: ServicesDep, body: RefreshRequest | None = Non
         return []
     request = body or RefreshRequest()
     results: list[CoreRefreshResult] = services.refresher.run_once(request.provider, force=request.force)
-    return [RefreshOutcome(provider=result.provider, account=result.account, ok=result.ok, persisted=result.persisted, terminal=result.terminal, error=result.error) for result in results]
+    return [
+        RefreshOutcome(provider=result.provider, account=result.account, ok=result.ok, persisted=result.persisted, terminal=result.terminal, error=result.error)
+        for result in results
+    ]

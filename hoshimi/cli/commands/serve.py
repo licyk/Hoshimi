@@ -17,7 +17,9 @@ logger = logging.getLogger(LOGGER_NAME)
 def serve(
     host: Annotated[str | None, typer.Option(help="Address to bind (default from config: 127.0.0.1)")] = None,
     port: Annotated[int | None, typer.Option(min=0, max=65535, help="First port to try (default from config: 10600; 0 = any free port)")] = None,
-    strict_port: Annotated[bool | None, typer.Option("--strict-port/--no-strict-port", help="Fail instead of trying the next port (default from config: server.strict_port)")] = None,
+    strict_port: Annotated[
+        bool | None, typer.Option("--strict-port/--no-strict-port", help="Fail instead of trying the next port (default from config: server.strict_port)")
+    ] = None,
     open_browser: Annotated[bool | None, typer.Option("--open/--no-open", help="Open the web UI in a browser")] = True,
     access_token: Annotated[str | None, typer.Option(help="Access key for the tool UI and management API")] = None,
     model_api_key: Annotated[str | None, typer.Option(help="Independent API key for external /v1/ model requests")] = None,
@@ -59,9 +61,7 @@ def serve(
             logger.error("Set server.access_token first (hoshimi config set server.access_token <secret>).")
             raise typer.Exit(4)
         if not settings.model_api_key:
-            logger.warning(
-                "No server.model_api_key is set: external model APIs accept requests without a key."
-            )
+            logger.warning("No server.model_api_key is set: external model APIs accept requests without a key.")
 
     try:
         sock = bind_first_free_port(host, port, strict=strict)

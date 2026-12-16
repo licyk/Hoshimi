@@ -91,8 +91,8 @@ def _native_sse(upstream: Iterator[dict[str, Any]]) -> Iterator[bytes]:
                 continue
             pending += chunk["data"]
             while boundary := re.search(rb"\r?\n\r?\n", pending):
-                yield pending[:boundary.end()]
-                pending = pending[boundary.end():]
+                yield pending[: boundary.end()]
+                pending = pending[boundary.end() :]
         if pending.strip():
             raise UpstreamError("Upstream Messages stream ended inside an SSE frame.")
     except HoshimiError as exc:
@@ -127,8 +127,7 @@ def _native_response(services: Services, body: dict[str, Any], request: Request,
         upstream = services.registry.native_messages(body["model"], context, on_route=None if count_only else routed)
     except BaseException as exc:
         if not count_only:
-            services.stats.turn(body["model"], effort=effort, origin="messages", stream=streaming,
-                                provider=services.registry.provider_hint(body["model"])).fail(exc)
+            services.stats.turn(body["model"], effort=effort, origin="messages", stream=streaming, provider=services.registry.provider_hint(body["model"])).fail(exc)
         raise
     if upstream is None:
         return None
@@ -144,8 +143,9 @@ def _native_response(services: Services, body: dict[str, Any], request: Request,
         headers = first["headers"]
         if body.get("stream", False) and not count_only:
             headers.update({"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
-            return StreamingResponse(with_heartbeats(_native_sse(upstream), cancel=context.cancellation.close),
-                                     status_code=first["status"], headers=headers, media_type="text/event-stream")
+            return StreamingResponse(
+                with_heartbeats(_native_sse(upstream), cancel=context.cancellation.close), status_code=first["status"], headers=headers, media_type="text/event-stream"
+            )
         try:
             data = b"".join(chunk["data"] for chunk in upstream if chunk.get("type") == "messages_bytes")
             return Response(content=data, status_code=first["status"], headers=headers, media_type="application/json")
@@ -175,8 +175,11 @@ def create_message(
     spec = services.registry.spec(requested) if isinstance(requested, str) else None
     provider, _model = services.registry.resolve(body["model"])
     try:
-        chat = messages_to_chat(body, native=spec is not None and spec.wire == "messages",
-                                structured_output=bool(provider.options.get("structured_outputs")) and (spec is None or spec.wire in ("chat", "responses")))
+        chat = messages_to_chat(
+            body,
+            native=spec is not None and spec.wire == "messages",
+            structured_output=bool(provider.options.get("structured_outputs")) and (spec is None or spec.wire in ("chat", "responses")),
+        )
     except HoshimiError as exc:
         exc.message = f"{provider.id}: {exc.message}"
         raise

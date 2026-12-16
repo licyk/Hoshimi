@@ -46,9 +46,7 @@ def test_resolve_ignores_unknown_provider_prefix() -> None:
 
 
 def test_resolve_missing_model_raises() -> None:
-    registry = Registry(
-        {"cline": FakeProvider("cline", ["a"]), "trae": FakeProvider("trae", ["b"])}
-    )
+    registry = Registry({"cline": FakeProvider("cline", ["a"]), "trae": FakeProvider("trae", ["b"])})
     with pytest.raises(ModelNotFound):
         registry.resolve("nope")
 
@@ -155,11 +153,13 @@ def test_an_alias_carries_the_capabilities_of_the_lane_it_names() -> None:
 
 
 def test_three_lanes_sharing_a_name_get_one_alias_each() -> None:
-    registry = Registry({
-        "cline": FakeProvider("cline", ["m"]),
-        "trae": FakeProvider("trae", ["m"]),
-        "zcode": FakeProvider("zcode", ["m"]),
-    })
+    registry = Registry(
+        {
+            "cline": FakeProvider("cline", ["m"]),
+            "trae": FakeProvider("trae", ["m"]),
+            "zcode": FakeProvider("zcode", ["m"]),
+        }
+    )
     assert dict(registry.model_ids()) == {"m": "cline", "trae/m": "trae", "zcode/m": "zcode"}
 
 
@@ -171,11 +171,13 @@ def test_an_alias_never_displaces_a_name_a_lane_really_publishes() -> None:
     bare form and its lane, and the alias is dropped rather than published
     twice under one name.
     """
-    registry = Registry({
-        "cline": FakeProvider("cline", ["trae/m"]),
-        "trae": FakeProvider("trae", ["m"]),
-        "zcode": FakeProvider("zcode", ["m"]),
-    })
+    registry = Registry(
+        {
+            "cline": FakeProvider("cline", ["trae/m"]),
+            "trae": FakeProvider("trae", ["m"]),
+            "zcode": FakeProvider("zcode", ["m"]),
+        }
+    )
     ids = dict(registry.model_ids())
     # The real id keeps its bare form and its own lane.
     assert ids["trae/m"] == "cline"
@@ -189,10 +191,12 @@ def test_an_alias_never_displaces_a_name_a_lane_really_publishes() -> None:
 
 def test_the_catalogue_stays_ordered_bare_first() -> None:
     """Every bare id precedes every alias, so existing readers see a prefix."""
-    registry = Registry({
-        "cline": FakeProvider("cline", ["x", "y"]),
-        "trae": FakeProvider("trae", ["y", "z"]),
-    })
+    registry = Registry(
+        {
+            "cline": FakeProvider("cline", ["x", "y"]),
+            "trae": FakeProvider("trae", ["y", "z"]),
+        }
+    )
     names = [name for name, _ in registry.model_ids()]
     assert names == ["x", "y", "z", "trae/y"]
 

@@ -92,7 +92,9 @@ class LoomyProvider(OpenAiCompatProvider):
         # Idempotence lives in the body: a repeat call is also HTTP 200.
         if data.get("alreadyProcessed") is True:
             quota = data.get("dailyQuota")
-            return ClaimOutcome(self.id, account.id, CLAIM_ALREADY, message=f"daily quota already initialised (quota={quota})" if quota is not None else "daily quota already initialised")
+            return ClaimOutcome(
+                self.id, account.id, CLAIM_ALREADY, message=f"daily quota already initialised (quota={quota})" if quota is not None else "daily quota already initialised"
+            )
         # The station grants dailyQuota - dailyConsumed; never invent a number.
         quota = _as_int(data.get("dailyQuota"))
         consumed = _as_int(data.get("dailyConsumed"))

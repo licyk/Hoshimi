@@ -66,8 +66,7 @@ Rules:
 - Reply with the summary only."""
 
 SUMMARY_PREFIX = (
-    "This conversation was compacted to fit the model's context window. What follows is a summary of everything before this "
-    "point, written as a handoff for you to continue from."
+    "This conversation was compacted to fit the model's context window. What follows is a summary of everything before this point, written as a handoff for you to continue from."
 )
 RECENT_HEADER = "The user's latest messages from that part, verbatim:"
 ACK = "Understood. I have the summary and will continue from it."
@@ -85,8 +84,20 @@ RECENT_SHARE = 0.15
 
 def new_record(trigger: Trigger, phase: Phase, round_: int) -> dict[str, Any]:
     return {
-        "type": "compaction", "id": f"cmp_{uuid.uuid4().hex[:24]}", "status": "running", "trigger": trigger, "phase": phase, "round": round_,
-        "summary": "", "recent": [], "tokens_before": 0, "tokens_after": 0, "model": "", "ms": 0, "error": "", "at": time.time(),
+        "type": "compaction",
+        "id": f"cmp_{uuid.uuid4().hex[:24]}",
+        "status": "running",
+        "trigger": trigger,
+        "phase": phase,
+        "round": round_,
+        "summary": "",
+        "recent": [],
+        "tokens_before": 0,
+        "tokens_after": 0,
+        "model": "",
+        "ms": 0,
+        "error": "",
+        "at": time.time(),
     }
 
 
@@ -175,7 +186,7 @@ def fit(entries: list[str], tokens: int) -> str:
     data, limit = text.encode("utf-8"), tokens * 4
     if len(data) <= limit:
         return text
-    return data[: limit // 2].decode("utf-8", "ignore") + "\n[… cut]\n" + data[-(limit // 2):].decode("utf-8", "ignore")
+    return data[: limit // 2].decode("utf-8", "ignore") + "\n[… cut]\n" + data[-(limit // 2) :].decode("utf-8", "ignore")
 
 
 def recent_user_texts(messages: list[dict[str, Any]], window: int) -> list[str]:
@@ -194,7 +205,7 @@ def recent_user_texts(messages: list[dict[str, Any]], window: int) -> list[str]:
         size = message_tokens({"content": text})
         if size > room:
             if room > 200:
-                out.append("…" + text.encode("utf-8")[-room * 4:].decode("utf-8", "ignore"))
+                out.append("…" + text.encode("utf-8")[-room * 4 :].decode("utf-8", "ignore"))
             break
         out.append(text)
         room -= size

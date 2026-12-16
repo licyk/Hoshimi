@@ -76,9 +76,7 @@ class ZcodeProvider(Provider):
     def _headers(self, account: Account) -> dict[str, str]:
         app_version = str(self.options.get("app_version") or ZCODE_APP_VERSION)
         return {
-            "Authorization": (
-                f"Bearer {account.get('zcode_jwt') or account.get('access_token', '')}"
-            ),
+            "Authorization": (f"Bearer {account.get('zcode_jwt') or account.get('access_token', '')}"),
             "User-Agent": f"ZCode/{app_version}",
             "X-ZCode-App-Version": app_version,
             "X-Release-Channel": "stable",
@@ -95,9 +93,7 @@ class ZcodeProvider(Provider):
 
     @staticmethod
     def _environment_section(model: str) -> str:
-        system_name = {"Windows": "win32", "Darwin": "darwin"}.get(
-            host_platform.system(), "linux"
-        )
+        system_name = {"Windows": "win32", "Darwin": "darwin"}.get(host_platform.system(), "linux")
         shell = "powershell" if system_name == "win32" else "bash"
         os_version = f"{system_name} {host_platform.machine()}"
         return "\n".join(
@@ -135,10 +131,7 @@ class ZcodeProvider(Provider):
                 "# currentDate",
                 f"Today's date is {today}.",
                 "",
-                (
-                    "      IMPORTANT: this context may or may not be relevant to your tasks. "
-                    "You should not respond to this context unless it is directly relevant to your task."
-                ),
+                ("      IMPORTANT: this context may or may not be relevant to your tasks. You should not respond to this context unless it is directly relevant to your task."),
             ]
         )
         return f"<system-reminder>{body}</system-reminder>"
@@ -164,9 +157,7 @@ class ZcodeProvider(Provider):
             out.append(message)
         return out
 
-    def stream_raw(
-        self, account: Account, model: str, body: dict[str, Any]
-    ) -> Iterator[dict[str, Any]]:
+    def stream_raw(self, account: Account, model: str, body: dict[str, Any]) -> Iterator[dict[str, Any]]:
         from hoshimi.core.translate.chat import split_system_messages
 
         messages = body.get("messages") or []
@@ -184,9 +175,7 @@ class ZcodeProvider(Provider):
             payload["output_config"] = {"effort": effort}
 
         url = f"{ZCODE_ORIGIN}{ZCODE_MESSAGES_PATH}"
-        with self.client.stream(
-            "POST", url, json=payload, headers=self._headers(account)
-        ) as response:
+        with self.client.stream("POST", url, json=payload, headers=self._headers(account)) as response:
             observe_response(self.id, response)
             if response.status_code >= 400:
                 raise_for_status(response, provider=self.id)

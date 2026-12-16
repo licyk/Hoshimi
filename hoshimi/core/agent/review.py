@@ -134,8 +134,13 @@ class Review:
     def view(self) -> dict[str, Any]:
         """The review as a call's step keeps it."""
         return {
-            "outcome": self.outcome, "risk_level": self.risk_level, "user_authorization": self.user_authorization, "rationale": self.rationale,
-            "model": self.model, "ms": self.ms, "failed": self.failed,
+            "outcome": self.outcome,
+            "risk_level": self.risk_level,
+            "user_authorization": self.user_authorization,
+            "rationale": self.rationale,
+            "model": self.model,
+            "ms": self.ms,
+            "failed": self.failed,
         }
 
     def denial(self) -> str:

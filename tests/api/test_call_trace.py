@@ -33,7 +33,7 @@ from tests.conftest import make_services
 def detail(client: Any) -> dict[str, Any]:
     row = client.get("/api/v1/stats/calls").json()["calls"][0]
     assert "trace" not in row
-    response = client.get(f'/api/v1/stats/calls/{row["seq"]}')
+    response = client.get(f"/api/v1/stats/calls/{row['seq']}")
     assert response.status_code == 200
     return response.json()["trace"]
 
@@ -63,6 +63,7 @@ def test_client_bodies_match_actual_protocol_reply(client: Any, path: str, strea
 def test_failure_old_record_missing_record_and_reset(client: Any, services: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     def missing(*args, **kwargs):
         raise ModelNotFoundError("Unknown model")
+
     monkeypatch.setattr(services.registry, "stream", missing)
     response = client.post("/v1/chat/completions", json={"model": "unknown/model", "messages": []})
     assert response.status_code == 404
@@ -71,15 +72,15 @@ def test_failure_old_record_missing_record_and_reset(client: Any, services: Any,
     assert trace["client_response"]["status"] == 404
     assert trace["upstream"] == []
     row = services.stats.record(model="historical", ok=True)
-    assert client.get(f'/api/v1/stats/calls/{row["seq"]}').json()["trace"] is None
+    assert client.get(f"/api/v1/stats/calls/{row['seq']}").json()["trace"] is None
     # A row retention removed (or a seq never issued) is an empty detail, not a failure:
     # a client still holding the row from an older page shows "nothing kept".
     client.delete("/api/v1/stats")
-    gone = client.get(f'/api/v1/stats/calls/{row["seq"]}')
+    gone = client.get(f"/api/v1/stats/calls/{row['seq']}")
     assert gone.status_code == 200 and gone.json() == {"id": "", "trace": None, "pruned": True}
     assert client.get("/api/v1/stats/calls/999999").json()["pruned"] is True
     assert services.stats.db.fetchall("SELECT * FROM call_traces") == []
-    assert client.get(f'/api/v1/stats/calls/{row["seq"]}').json()["pruned"] is True
+    assert client.get(f"/api/v1/stats/calls/{row['seq']}").json()["pruned"] is True
 
 
 def test_detail_requires_management_key_and_supports_mount_prefix() -> None:
@@ -121,6 +122,7 @@ def test_upstream_attempts_sse_compression_and_credentials() -> None:
         return httpx.Response(200, headers={"content-encoding": "gzip", "content-type": "text/event-stream"}, stream=stream)
 
     with NetworkClient(provider="example", transport=httpx.MockTransport(handle)) as client:
+
         def generate():
             turn.trace.route = {"account": "a1", "attempt": 1}
             client.post("https://example.test/fail?key=query-secret", json={"messages": ["hi"]}, headers={"Authorization": "Bearer upstream-secret"})
@@ -131,6 +133,7 @@ def test_upstream_attempts_sse_compression_and_credentials() -> None:
             with client.stream("POST", "https://example.test/good", json={"model": "actual", "stream": True}) as response:
                 assert response.read() == sse
                 yield {"type": "text_delta", "text": "你好"}
+
         list(turn.wrap(generate()))
     trace = store.call_trace(1)["trace"]
     first, second = trace["upstream"]
@@ -155,15 +158,18 @@ def test_partial_stream_and_concurrent_calls_are_isolated() -> None:
         turn = store.turn(name)
         stream = Chunks([name.encode(), b"unread"])
         with NetworkClient(transport=httpx.MockTransport(lambda _: httpx.Response(200, stream=stream))) as client:
+
             def generate():
                 with client.stream("POST", "https://example.test/infer", json={"model": name}) as response:
                     for chunk in response.iter_bytes():
                         yield {"type": "text_delta", "text": chunk.decode()}
+
             chunks = turn.wrap(generate())
             assert next(chunks)["text"] == name
             assert current_trace.get() is None
             chunks.close()
         assert stream.closed
+
     with ThreadPoolExecutor(max_workers=2) as pool:
         list(pool.map(run, ["one", "two"]))
     rows, _ = store.calls()
@@ -237,9 +243,11 @@ def test_network_failure_retains_request_without_inventing_response() -> None:
         raise httpx.ConnectError("connection refused", request=request)
 
     with NetworkClient(transport=httpx.MockTransport(fail)) as client:
+
         def generate():
             client.post("https://example.test/infer", json={"model": "m"})
             yield {}
+
         with pytest.raises(httpx.RequestError):
             list(turn.wrap(generate()))
     attempt = store.call_trace(1)["trace"]["upstream"][0]
@@ -256,6 +264,7 @@ def test_bedrock_sdk_records_parameters_and_events(monkeypatch: pytest.MonkeyPat
     from hoshimi.core.providers.base import Account
 
     events = [{"contentBlockDelta": {"contentBlockIndex": 0, "delta": {"text": "hello"}}}, {"messageStop": {"stopReason": "end_turn"}}]
+
     class EventStream:
         closed = False
 
@@ -266,6 +275,7 @@ def test_bedrock_sdk_records_parameters_and_events(monkeypatch: pytest.MonkeyPat
             self.closed = True
 
     stream = EventStream()
+
     class SDK:
         def __enter__(self):
             return self
@@ -310,15 +320,16 @@ def test_repeated_bodies_are_stored_once_and_images_by_content(client: Any, serv
     assert client.post("/v1/chat/completions", json=body, headers={"Authorization": "Bearer private-client-key"}).status_code == 200
     rows = client.get("/api/v1/stats/calls").json()["calls"]
     assert len(rows) == 2
-    first = client.get(f'/api/v1/stats/calls/{rows[1]["seq"]}').json()["trace"]
-    second = client.get(f'/api/v1/stats/calls/{rows[0]["seq"]}').json()["trace"]
+    first = client.get(f"/api/v1/stats/calls/{rows[1]['seq']}").json()["trace"]
+    second = client.get(f"/api/v1/stats/calls/{rows[0]['seq']}").json()["trace"]
     # The raw client body is the copy that is kept; the parsed input refers to it, and so does
     # the upstream body when it is the same text.
     assert image not in json.dumps(first)
     assert "$blob" in first["client_request"]["body"]
-    assert first["request"]["messages"][0]["content"][0]["image_url"]["url"]["$blob"] == json.loads(
-        re.search(r"\{[^{}]*\"\$blob\"[^{}]*\}", first["client_request"]["body"]).group(0)
-    )["$blob"]
+    assert (
+        first["request"]["messages"][0]["content"][0]["image_url"]["url"]["$blob"]
+        == json.loads(re.search(r"\{[^{}]*\"\$blob\"[^{}]*\}", first["client_request"]["body"]).group(0))["$blob"]
+    )
     # The fake lane has no HTTP transport, so there is no upstream copy here; the next test
     # covers an upstream body that repeats the client's.
     assert first["upstream"] == []
@@ -327,7 +338,7 @@ def test_repeated_bodies_are_stored_once_and_images_by_content(client: Any, serv
     # The same image in the second call reuses the first blob: two references, one row.
     assert services.stats.db.fetchone("SELECT COUNT(*) AS n FROM call_trace_blobs")["n"] == 2
     assert second["request"]["messages"][0]["content"][0]["image_url"]["url"]["$blob"] == stored[0]["id"]
-    assert client.get(f'/api/v1/stats/blobs/{stored[0]["id"]}').content == b"\x01" * (64 * 1024)
+    assert client.get(f"/api/v1/stats/blobs/{stored[0]['id']}").content == b"\x01" * (64 * 1024)
     assert client.get("/api/v1/stats/blobs/" + "0" * 32).status_code == 404
     # The blob goes with the last call that referenced it.
     client.delete("/api/v1/stats")
@@ -348,10 +359,12 @@ def test_upstream_body_identical_to_the_client_body_is_a_reference() -> None:
     exchange.request_body.complete = True
     turn.trace.exchange = exchange
     with NetworkClient(transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"ok": True}))) as client:
+
         def generate():
             turn.trace.route = {"account": "a1", "attempt": 1}
             client.post("https://example.test/infer", json=body)
             yield {"type": "text_delta", "text": "ok"}
+
         list(turn.wrap(generate()))
     trace = store.call_trace(1)["trace"]
     assert json.loads(trace["client_request"]["body"]) == body
@@ -372,7 +385,7 @@ def test_small_images_stay_inline(client: Any, services: Any) -> None:
     assert client.post("/v1/chat/completions", json=body).status_code == 200
     assert services.stats.db.fetchall("SELECT * FROM trace_blobs") == []
     row = client.get("/api/v1/stats/calls").json()["calls"][0]
-    assert "data:image/png;base64," in client.get(f'/api/v1/stats/calls/{row["seq"]}').json()["trace"]["client_request"]["body"]
+    assert "data:image/png;base64," in client.get(f"/api/v1/stats/calls/{row['seq']}").json()["trace"]["client_request"]["body"]
 
 
 def test_turn_finish_keeps_the_blobs_it_extracted(tmp_path: Any) -> None:
@@ -417,11 +430,21 @@ def test_retention_removes_the_blobs_nothing_references(tmp_path: Any) -> None:
     turn.finish()
     store.flush()
     count = lambda sql: db.fetchone(sql)["n"]
-    assert (count("SELECT COUNT(*) AS n FROM calls"), count("SELECT COUNT(*) AS n FROM call_traces"), count("SELECT COUNT(*) AS n FROM call_trace_blobs"), count("SELECT COUNT(*) AS n FROM trace_blobs")) == (1, 1, 1, 1)
+    assert (
+        count("SELECT COUNT(*) AS n FROM calls"),
+        count("SELECT COUNT(*) AS n FROM call_traces"),
+        count("SELECT COUNT(*) AS n FROM call_trace_blobs"),
+        count("SELECT COUNT(*) AS n FROM trace_blobs"),
+    ) == (1, 1, 1, 1)
     with db.transaction() as conn:
         conn.execute("UPDATE calls SET ts = ?", (time.time() - 100 * 86400,))
         store._prune(conn, time.time())
-    assert (count("SELECT COUNT(*) AS n FROM calls"), count("SELECT COUNT(*) AS n FROM call_traces"), count("SELECT COUNT(*) AS n FROM call_trace_blobs"), count("SELECT COUNT(*) AS n FROM trace_blobs")) == (0, 0, 0, 0)
+    assert (
+        count("SELECT COUNT(*) AS n FROM calls"),
+        count("SELECT COUNT(*) AS n FROM call_traces"),
+        count("SELECT COUNT(*) AS n FROM call_trace_blobs"),
+        count("SELECT COUNT(*) AS n FROM trace_blobs"),
+    ) == (0, 0, 0, 0)
     assert store.call_trace(1) is None
     assert store.blob("0" * 32) is None
     store.close()

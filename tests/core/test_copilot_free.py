@@ -23,10 +23,8 @@ from hoshimi.core.providers.copilot import (
     resolve_auto,
 )
 
-FREE_TOKEN = ("tid=abc;exp=1795703057;iat=1795616657;sku=free_limited_copilot;"
-              "proxy-ep=proxy.individual.githubcopilot.com;st=dotcom")
-PAID_TOKEN = ("tid=abc;exp=1795703057;iat=1795616657;sku=max_monthly_subscriber_quota;"
-              "proxy-ep=proxy.individual.githubcopilot.com;st=dotcom")
+FREE_TOKEN = "tid=abc;exp=1795703057;iat=1795616657;sku=free_limited_copilot;proxy-ep=proxy.individual.githubcopilot.com;st=dotcom"
+PAID_TOKEN = "tid=abc;exp=1795703057;iat=1795616657;sku=max_monthly_subscriber_quota;proxy-ep=proxy.individual.githubcopilot.com;st=dotcom"
 
 
 # -- the allowance, as a real Copilot Free account answered it (2026-12-14) ---- #
@@ -42,7 +40,15 @@ COPILOT_USER_FREE = {
     "quota_snapshots": {
         "chat": {"quota_id": "chat", "percent_remaining": 84.7, "unlimited": False, "has_quota": True, "credits_used": 30, "remaining": 169, "entitlement": 200},
         "completions": {"quota_id": "completions", "percent_remaining": 100.0, "unlimited": False, "has_quota": True, "credits_used": 0, "remaining": 2000, "entitlement": 2000},
-        "premium_interactions": {"quota_id": "premium_interactions", "percent_remaining": 0.0, "unlimited": False, "has_quota": False, "credits_used": 0, "remaining": 0, "entitlement": 0},
+        "premium_interactions": {
+            "quota_id": "premium_interactions",
+            "percent_remaining": 0.0,
+            "unlimited": False,
+            "has_quota": False,
+            "credits_used": 0,
+            "remaining": 0,
+            "entitlement": 0,
+        },
     },
 }
 
@@ -75,9 +81,11 @@ def test_copilot_balance_asks_github_with_the_github_token_and_reads_every_bucke
 
 
 def test_copilot_balance_shows_premium_requests_when_the_plan_has_them() -> None:
-    paid = COPILOT_USER_FREE | {"access_type_sku": "pro_monthly_subscriber_quota"} | {
-        "quota_snapshots": COPILOT_USER_FREE["quota_snapshots"] | {"premium_interactions": {"has_quota": True, "remaining": 42, "entitlement": 300, "unlimited": False}}
-    }
+    paid = (
+        COPILOT_USER_FREE
+        | {"access_type_sku": "pro_monthly_subscriber_quota"}
+        | {"quota_snapshots": COPILOT_USER_FREE["quota_snapshots"] | {"premium_interactions": {"has_quota": True, "remaining": 42, "entitlement": 300, "unlimited": False}}}
+    )
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json=paid)
@@ -98,17 +106,20 @@ def test_copilot_balance_needs_the_github_token_and_says_so() -> None:
     assert outcome is not None and outcome.available is None and "github token" in outcome.message.lower()
 
 
-def _row(model_id: str, *, input_price: float, output_price: float, restricted: list[str] | None = None,
-         kind: str = "chat", policy: str | None = None) -> dict:
+def _row(model_id: str, *, input_price: float, output_price: float, restricted: list[str] | None = None, kind: str = "chat", policy: str | None = None) -> dict:
     """One catalogue row, in the shape Copilot answers with."""
-    billing: dict = {"token_prices": {"batch_size": 1000000,
-                                      "default": {"cache_price": 0, "cache_write_price": 0,
-                                                  "input_price": input_price, "output_price": output_price}}}
+    billing: dict = {"token_prices": {"batch_size": 1000000, "default": {"cache_price": 0, "cache_write_price": 0, "input_price": input_price, "output_price": output_price}}}
     if restricted is not None:
         billing["restricted_to"] = restricted
-    row: dict = {"id": model_id, "name": model_id, "vendor": "OpenAI", "model_picker_enabled": False,
-                 "supported_endpoints": ["/chat/completions"], "billing": billing,
-                 "capabilities": {"type": kind, "limits": {"max_context_window_tokens": 128000}}}
+    row: dict = {
+        "id": model_id,
+        "name": model_id,
+        "vendor": "OpenAI",
+        "model_picker_enabled": False,
+        "supported_endpoints": ["/chat/completions"],
+        "billing": billing,
+        "capabilities": {"type": kind, "limits": {"max_context_window_tokens": 128000}},
+    }
     if policy is not None:
         row["policy"] = {"state": policy, "terms": ""}
     return row
@@ -123,38 +134,30 @@ REAL_LISTING = [
     _row("gpt-4.1", input_price=0, output_price=0, policy="enabled"),
     _row("gpt-4o-2024-11-20", input_price=0, output_price=0),
     _row("gpt-3.5-turbo-0613", input_price=0, output_price=0),
-    _row("gpt-5.4-nano", input_price=0, output_price=0,
-         restricted=["free", "edu", "pro", "pro_plus", "business", "enterprise", "max"]),
-    _row("copilot-search-a", input_price=0, output_price=0,
-         restricted=["free", "edu", "pro", "pro_plus", "individual_trial", "max"]),
-    _row("claude-opus-5", input_price=500, output_price=2500,
-         restricted=["pro_plus", "business", "enterprise", "max"], policy="disabled"),
+    _row("gpt-5.4-nano", input_price=0, output_price=0, restricted=["free", "edu", "pro", "pro_plus", "business", "enterprise", "max"]),
+    _row("copilot-search-a", input_price=0, output_price=0, restricted=["free", "edu", "pro", "pro_plus", "individual_trial", "max"]),
+    _row("claude-opus-5", input_price=500, output_price=2500, restricted=["pro_plus", "business", "enterprise", "max"], policy="disabled"),
     _row("claude-haiku-4.5", input_price=100, output_price=500, policy="enabled"),
-    _row("gpt-5.6-luna", input_price=20, output_price=120,
-         restricted=["free", "edu", "pro", "pro_plus", "business", "enterprise", "max"], policy="enabled"),
-    _row("mai-code-2-flash", input_price=10, output_price=50,
-         restricted=["free", "edu", "pro", "pro_plus", "max", "business", "enterprise"], policy="enabled"),
-    _row("kimi-k3-copilot", input_price=300, output_price=1500,
-         restricted=["free", "pro", "pro_plus", "max"], policy="enabled"),
-    _row("gemini-4-argon", input_price=200, output_price=1000,
-         restricted=["pro_plus", "business", "enterprise", "max"], policy="disabled"),
+    _row("gpt-5.6-luna", input_price=20, output_price=120, restricted=["free", "edu", "pro", "pro_plus", "business", "enterprise", "max"], policy="enabled"),
+    _row("mai-code-2-flash", input_price=10, output_price=50, restricted=["free", "edu", "pro", "pro_plus", "max", "business", "enterprise"], policy="enabled"),
+    _row("kimi-k3-copilot", input_price=300, output_price=1500, restricted=["free", "pro", "pro_plus", "max"], policy="enabled"),
+    _row("gemini-4-argon", input_price=200, output_price=1000, restricted=["pro_plus", "business", "enterprise", "max"], policy="disabled"),
     _row("text-embedding-3-small", input_price=0, output_price=0, kind="embeddings"),
     _row("gpt-6-luna-decisions", input_price=0, output_price=0, kind="decisions"),
 ]
 
-WORKING = {"gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4o-2024-11-20", "gpt-3.5-turbo-0613",
-           "gpt-5.4-nano", "copilot-search-a"}
+WORKING = {"gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4o-2024-11-20", "gpt-3.5-turbo-0613", "gpt-5.4-nano", "copilot-search-a"}
 
 
 def _free_account() -> Account:
-    return Account({"id": "copilot-free", "access_token": FREE_TOKEN,
-                    "base_url": "https://api.example.githubcopilot.com"}, provider_id="github-copilot")
+    return Account({"id": "copilot-free", "access_token": FREE_TOKEN, "base_url": "https://api.example.githubcopilot.com"}, provider_id="github-copilot")
 
 
 def _listing_client(rows: list[dict]) -> httpx.Client:
     def handle(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/models"
         return httpx.Response(200, json={"data": rows})
+
     return httpx.Client(transport=httpx.MockTransport(handle))
 
 
@@ -177,11 +180,9 @@ def test_the_free_rule_keeps_exactly_the_models_that_answer():
     kept = {row["id"] for row in REAL_LISTING if free_usable(row)}
     assert kept == WORKING
     # A zero-priced row the plan excludes is still refused.
-    assert not free_usable(_row("gpt-3.5-turbo", input_price=0, output_price=0,
-                                 restricted=["pro", "pro_plus", "max", "business", "enterprise"]))
+    assert not free_usable(_row("gpt-3.5-turbo", input_price=0, output_price=0, restricted=["pro", "pro_plus", "max", "business", "enterprise"]))
     # A row priced for the account's tier is usable however the plan reads.
-    assert free_usable(_row("gpt-4o", input_price=0, output_price=0,
-                             restricted=["free", "pro", "business"]))
+    assert free_usable(_row("gpt-4o", input_price=0, output_price=0, restricted=["free", "pro", "business"]))
     # An embedding model is not a chat model.
     assert not free_usable(_row("text-embedding-3-small", input_price=0, output_price=0, kind="embeddings"))
 
@@ -200,8 +201,7 @@ def test_a_free_account_is_offered_only_what_it_can_run():
 
 def test_a_paid_account_keeps_the_models_it_is_billed_for():
     """A paid plan may run what it pays for, so the free gate does not apply."""
-    paid = Account({"id": "copilot-paid", "access_token": PAID_TOKEN,
-                    "base_url": "https://api.example.githubcopilot.com"}, provider_id="github-copilot")
+    paid = Account({"id": "copilot-paid", "access_token": PAID_TOKEN, "base_url": "https://api.example.githubcopilot.com"}, provider_id="github-copilot")
     with _listing_client(REAL_LISTING) as client:
         lane = CopilotProvider(client, [paid])
         models = lane.models()
@@ -223,8 +223,7 @@ def test_the_auto_route_is_offered_to_a_free_account():
 
 def test_a_free_account_does_not_hide_a_paid_accounts_models():
     """The gate is per account: one account's plan is not another's."""
-    paid = Account({"id": "copilot-paid", "access_token": PAID_TOKEN,
-                    "base_url": "https://api.example.githubcopilot.com"}, provider_id="github-copilot")
+    paid = Account({"id": "copilot-paid", "access_token": PAID_TOKEN, "base_url": "https://api.example.githubcopilot.com"}, provider_id="github-copilot")
     free = _free_account()
     with _listing_client(REAL_LISTING) as client:
         lane = CopilotProvider(client, [free, paid])
@@ -239,8 +238,7 @@ def test_a_free_account_does_not_hide_a_paid_accounts_models():
 def test_the_auto_route_is_routable_to_a_free_account():
     """The route is not a catalogue row, so the pool must still offer it."""
     free = _free_account()
-    paid = Account({"id": "copilot-paid", "access_token": PAID_TOKEN,
-                    "base_url": "https://api.example.githubcopilot.com"}, provider_id="github-copilot")
+    paid = Account({"id": "copilot-paid", "access_token": PAID_TOKEN, "base_url": "https://api.example.githubcopilot.com"}, provider_id="github-copilot")
     with _listing_client(REAL_LISTING) as client:
         lane = CopilotProvider(client, [free, paid])
         lane.models()
@@ -257,22 +255,18 @@ def test_the_auto_route_asks_copilot_and_keeps_the_session_token():
         seen.append(request)
         if request.url.path == "/auto":
             assert request.headers["Copilot-Integration-Id"] == "copilot-developer-cli"
-            return httpx.Response(200, json={"session_token": "session-token",
-                                             "selected_model": {"id": "mai-code-2-flash"},
-                                             "expires_at": 1795704648})
+            return httpx.Response(200, json={"session_token": "session-token", "selected_model": {"id": "mai-code-2-flash"}, "expires_at": 1795704648})
         if request.url.path == "/responses":
             assert request.headers["Copilot-Session-Token"] == "session-token"
             body = request.read().decode()
             assert '"model":"mai-code-2-flash"' in body.replace(" ", "")
-            return httpx.Response(200, text='data: {"type":"response.output_text.delta","delta":"hi"}\n\n'
-                                          'data: {"type":"response.completed","response":{"status":"completed"}}\n\n')
+            return httpx.Response(200, text='data: {"type":"response.output_text.delta","delta":"hi"}\n\ndata: {"type":"response.completed","response":{"status":"completed"}}\n\n')
         return httpx.Response(200, json={"data": REAL_LISTING})
 
     account = _free_account()
     with httpx.Client(transport=httpx.MockTransport(handle)) as client:
         lane = CopilotProvider(client, [account])
-        chunks = list(lane.stream_raw(account, AUTO_MODEL_ID,
-                                      {"messages": [{"role": "user", "content": "hello"}]}))
+        chunks = list(lane.stream_raw(account, AUTO_MODEL_ID, {"messages": [{"role": "user", "content": "hello"}]}))
     assert "".join(str(chunk.get("text") or "") for chunk in chunks) == "hi"
     assert [request.url.path for request in seen] == ["/auto", "/responses"]
 
@@ -284,8 +278,7 @@ def test_the_auto_route_is_reused_within_a_conversation():
     def handle(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/auto":
             auto_calls.append(request)
-            return httpx.Response(200, json={"session_token": "session-token",
-                                             "selected_model": {"id": "mai-code-2-flash"}})
+            return httpx.Response(200, json={"session_token": "session-token", "selected_model": {"id": "mai-code-2-flash"}})
         if request.url.path == "/responses":
             return httpx.Response(200, text='data: {"type":"response.output_text.delta","delta":"ok"}\n\n')
         return httpx.Response(200, json={"data": REAL_LISTING})
@@ -318,6 +311,7 @@ def test_a_refused_auto_route_says_so_instead_of_failing_obscurely():
 def test_resolve_auto_reports_a_missing_model_rather_than_guessing():
     def handle(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"session_token": "session-token"})
+
     account = _free_account()
     with httpx.Client(transport=httpx.MockTransport(handle)) as client, pytest.raises(Exception) as failure:
         resolve_auto(client, account, "https://api.example.githubcopilot.com", "hi", False)

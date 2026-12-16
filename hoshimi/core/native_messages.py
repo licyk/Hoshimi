@@ -79,16 +79,22 @@ def response_headers(headers: httpx.Headers) -> dict[str, str]:
 
 def usage_chunk(usage: dict[str, Any]) -> dict[str, Any]:
     """Observe native cache buckets using the shared statistics vocabulary."""
+
     def count(key: str) -> int:
         value = usage.get(key)
         return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
 
     cached, written = count("cache_read_input_tokens"), count("cache_creation_input_tokens")
     prompt, output = count("input_tokens") + cached + written, count("output_tokens")
-    return {"type": "usage", "usage": {
-        "prompt_tokens": prompt, "completion_tokens": output, "total_tokens": prompt + output,
-        "prompt_tokens_details": {"cached_tokens": cached, "cache_write_tokens": written},
-    }}
+    return {
+        "type": "usage",
+        "usage": {
+            "prompt_tokens": prompt,
+            "completion_tokens": output,
+            "total_tokens": prompt + output,
+            "prompt_tokens_details": {"cached_tokens": cached, "cache_write_tokens": written},
+        },
+    }
 
 
 class MessagesObserver:

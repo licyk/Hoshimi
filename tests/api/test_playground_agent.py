@@ -49,7 +49,10 @@ class AgentProvider(FakeProvider):
             self.reviews.append(json.loads(json.dumps(body)))
             action = body["messages"][1]["content"].split(ACTION_START)[1]
             if "rm -rf" in action:
-                yield {"type": "text_delta", "text": json.dumps({"risk_level": "high", "user_authorization": "unknown", "outcome": "deny", "rationale": "It deletes files nobody asked to delete."})}
+                yield {
+                    "type": "text_delta",
+                    "text": json.dumps({"risk_level": "high", "user_authorization": "unknown", "outcome": "deny", "rationale": "It deletes files nobody asked to delete."}),
+                }
             elif "nonsense" in action:
                 yield {"type": "text_delta", "text": "Looks fine to me!"}
             elif "explode" in action:
@@ -313,7 +316,9 @@ def test_always_inside_the_workspace_is_not_leave_outside_it(asking: Services, t
 def test_full_access_runs_everything_without_asking(asking: Services, tmp_path: Any) -> None:
     asking.settings.playground_tools = ["apply_patch", "shell", "read"]
     conversation = asking.conversations.create(model="agent", approval="full")
-    question = asking.conversations.add_message(conversation.id, None, "user", json.dumps([["shell", {"command": "echo free"}], _patch(str(tmp_path / "x.txt")), ["read", {"path": str(tmp_path / "x.txt")}]]))
+    question = asking.conversations.add_message(
+        conversation.id, None, "user", json.dumps([["shell", {"command": "echo free"}], _patch(str(tmp_path / "x.txt")), ["read", {"path": str(tmp_path / "x.txt")}]])
+    )
     assert question is not None
     events = list(PlaygroundRunner(asking).reply(conversation.id, question.id, model="agent", effort=""))
     assert not any(e["type"] == "tool" and e["step"]["status"] == "waiting" for e in events)
@@ -407,7 +412,15 @@ def test_the_reviewer_allows_a_call_and_it_runs_without_asking(reviewing: Servic
     read, shell = _calls(events)
     # A read inside the workspace needs no one's leave; the command was reviewed, by the conversation's own model.
     assert read["review"] is None and len(provider.reviews) == 1
-    assert shell["review"] == {"outcome": "allow", "risk_level": "low", "user_authorization": "unknown", "rationale": "", "model": "agent", "ms": shell["review"]["ms"], "failed": False}
+    assert shell["review"] == {
+        "outcome": "allow",
+        "risk_level": "low",
+        "user_authorization": "unknown",
+        "rationale": "",
+        "model": "agent",
+        "ms": shell["review"]["ms"],
+        "failed": False,
+    }
     assert "reviewed" in shell["output"] and shell["meta"]["shell"] == "sh"
     # The reviewer read the user's question, the call, and which shell it runs in.
     review = provider.reviews[0]
@@ -539,6 +552,7 @@ def test_the_tools_are_set_in_settings(client: Any, services: Services) -> None:
     for bad in ({"tools": ["rm"]}, {"approval": "never"}, {"search": {"searxng_url": "searx.local"}}, {"search": {"engines": ["nope"]}}, {"shell": "fish"}):
         assert client.patch("/api/v1/settings", json={"playground": bad}).status_code == 400, bad
 
+
 # -- steering ------------------------------------------------------------------------------ #
 def test_a_message_sent_mid_run_is_read_at_the_next_round(services: Services, provider: AgentProvider) -> None:
     cid, events = _reply(services, [["read", {"path": "a.txt"}]])
@@ -577,7 +591,11 @@ def test_a_message_sent_as_the_model_finishes_keeps_the_reply_going(services: Se
     assert follow is not None
     list(PlaygroundRunner(services).reply(conversation.id, follow.id, model="agent", effort=""))
     assert [(m["role"], m["content"]) for m in provider.seen[-1]["messages"]] == [
-        ("user", "hello"), ("assistant", "no tools needed"), ("user", "one more thing"), ("assistant", "no tools needed"), ("user", "thanks"),
+        ("user", "hello"),
+        ("assistant", "no tools needed"),
+        ("user", "one more thing"),
+        ("assistant", "no tools needed"),
+        ("user", "thanks"),
     ]
 
 

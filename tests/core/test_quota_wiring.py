@@ -51,9 +51,31 @@ def test_each_accounts_own_base_url_decides_its_station_not_the_lanes(tmp_path: 
     def handler(request: httpx.Request) -> httpx.Response:
         asked.append((request.url.host, request.url.path))
         if request.url.host == "open.bigmodel.cn":
-            return httpx.Response(200, json={"code": 200, "msg": "ok", "success": True, "data": {"level": "pro", "limits": [{"type": "TOKENS_LIMIT", "unit": 3, "number": 5, "percentage": 52, "nextResetTime": 1797233659748}]}})
+            return httpx.Response(
+                200,
+                json={
+                    "code": 200,
+                    "msg": "ok",
+                    "success": True,
+                    "data": {"level": "pro", "limits": [{"type": "TOKENS_LIMIT", "unit": 3, "number": 5, "percentage": 52, "nextResetTime": 1797233659748}]},
+                },
+            )
         if request.url.host == "api.minimax.cn":
-            return httpx.Response(200, json={"model_remains": [{"model_name": "general", "end_time": 1797250807042, "current_interval_remaining_percent": 100, "current_weekly_status": 3, "current_weekly_remaining_percent": 100}], "base_resp": {"status_code": 0}})
+            return httpx.Response(
+                200,
+                json={
+                    "model_remains": [
+                        {
+                            "model_name": "general",
+                            "end_time": 1797250807042,
+                            "current_interval_remaining_percent": 100,
+                            "current_weekly_status": 3,
+                            "current_weekly_remaining_percent": 100,
+                        }
+                    ],
+                    "base_resp": {"status_code": 0},
+                },
+            )
         return httpx.Response(404, json={})
 
     client = httpx.Client(transport=httpx.MockTransport(handler))
@@ -91,7 +113,21 @@ def test_a_lanes_own_endpoint_that_only_knows_sign_ins_falls_through_for_a_key(t
 
     def handler(request: httpx.Request) -> httpx.Response:
         if "coding_plan/remains" in request.url.path:
-            return httpx.Response(200, json={"model_remains": [{"model_name": "general", "end_time": 1797250807042, "current_interval_remaining_percent": 100, "current_weekly_status": 3, "current_weekly_remaining_percent": 100}], "base_resp": {"status_code": 0}})
+            return httpx.Response(
+                200,
+                json={
+                    "model_remains": [
+                        {
+                            "model_name": "general",
+                            "end_time": 1797250807042,
+                            "current_interval_remaining_percent": 100,
+                            "current_weekly_status": 3,
+                            "current_weekly_remaining_percent": 100,
+                        }
+                    ],
+                    "base_resp": {"status_code": 0},
+                },
+            )
         return httpx.Response(401, json={})
 
     lane = SignInLane(

@@ -218,12 +218,19 @@ def test_native_provider_preserves_configuration_and_uses_only_its_own_key(servi
             {"type": "message_stop"},
         ]
         if not sent.get("stream"):
-            return httpx.Response(200, json={
-                "id": "msg_native", "type": "message", "role": "assistant", "model": sent["model"],
-                "content": [{"type": "thinking", "thinking": "reason", "signature": "native-signature"}, {"type": "text", "text": "answer"}],
-                "stop_reason": "end_turn", "stop_sequence": None,
-                "usage": {"input_tokens": 2, "cache_read_input_tokens": 9, "output_tokens": 3},
-            })
+            return httpx.Response(
+                200,
+                json={
+                    "id": "msg_native",
+                    "type": "message",
+                    "role": "assistant",
+                    "model": sent["model"],
+                    "content": [{"type": "thinking", "thinking": "reason", "signature": "native-signature"}, {"type": "text", "text": "answer"}],
+                    "stop_reason": "end_turn",
+                    "stop_sequence": None,
+                    "usage": {"input_tokens": 2, "cache_read_input_tokens": 9, "output_tokens": 3},
+                },
+            )
         return httpx.Response(200, text="".join("data: " + json.dumps(frame) + "\n\n" for frame in native), headers={"content-type": "text/event-stream"})
 
     upstream = httpx.Client(transport=httpx.MockTransport(handle))

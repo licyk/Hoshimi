@@ -94,11 +94,11 @@ def chat_endpoint_candidates(endpoints: RegionEndpoints | None, fallback: str) -
         out.append(normalized)
 
     push(fallback)
-    for url in (endpoints.remote_agent_nodes if endpoints else ()):
+    for url in endpoints.remote_agent_nodes if endpoints else ():
         push(url)
-    for url in (endpoints.infer_nodes if endpoints else ()):
+    for url in endpoints.infer_nodes if endpoints else ():
         push(url)
-    for url in (endpoints.security_nodes if endpoints else ()):
+    for url in endpoints.security_nodes if endpoints else ():
         push(url)
     return out
 

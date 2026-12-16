@@ -21,14 +21,26 @@ def test_first_catalogue_reads_live_qoder_efforts(route):
     def upstream(request):
         if request.url.path.endswith("/model/list"):
             requests.append(request)
-            return httpx.Response(200, json={"chat": [{
-                "key": "dfmodel", "display_name": "DeepSeek-Flash", "enable": True,
-                "is_reasoning": False,
-                "thinking_config": {"disabled": {}, "enabled": {
-                    "efforts": {"high": {"is_default": True}, "max": {}, "low": {}},
-                    "is_default": True,
-                }},
-            }]})
+            return httpx.Response(
+                200,
+                json={
+                    "chat": [
+                        {
+                            "key": "dfmodel",
+                            "display_name": "DeepSeek-Flash",
+                            "enable": True,
+                            "is_reasoning": False,
+                            "thinking_config": {
+                                "disabled": {},
+                                "enabled": {
+                                    "efforts": {"high": {"is_default": True}, "max": {}, "low": {}},
+                                    "is_default": True,
+                                },
+                            },
+                        }
+                    ]
+                },
+            )
         return httpx.Response(404)
 
     http = httpx.Client(transport=httpx.MockTransport(upstream))

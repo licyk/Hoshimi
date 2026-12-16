@@ -26,9 +26,7 @@ def check(
     try:
         from hoshimi.core.providers import real_account_count
 
-        accounts = {
-            pid: real_account_count(provider) for pid, provider in services.registry.providers.items()
-        }
+        accounts = {pid: real_account_count(provider) for pid, provider in services.registry.providers.items()}
         total = sum(accounts.values())
         payload = {
             "config_path": str(services.config_path),

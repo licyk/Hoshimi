@@ -165,9 +165,14 @@ def with_shells(tool: Tool, setting: str = "auto") -> Tool:
 def spawn(argv: list[str], cwd: str, *, stdin: bool) -> subprocess.Popen[bytes]:
     try:
         return subprocess.Popen(
-            argv, cwd=cwd, stdin=subprocess.PIPE if stdin else subprocess.DEVNULL,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env={**os.environ, **_ENV},
-            start_new_session=os.name != "nt", creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+            argv,
+            cwd=cwd,
+            stdin=subprocess.PIPE if stdin else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            env={**os.environ, **_ENV},
+            start_new_session=os.name != "nt",
+            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
         )
     except OSError as exc:
         raise ToolError(f"Could not start the command: {exc.strerror or exc}") from None
@@ -305,7 +310,12 @@ class Session:
 
     def view(self) -> dict[str, Any]:
         return {
-            "id": self.id, "command": self.command, "cwd": self.cwd, "shell": self.shell, "started_at": self.started_at, "running": self.running,
+            "id": self.id,
+            "command": self.command,
+            "cwd": self.cwd,
+            "shell": self.shell,
+            "started_at": self.started_at,
+            "running": self.running,
             "exit_code": self.proc.returncode,
         }
 

@@ -29,18 +29,43 @@ from hoshimi.core.providers.base import Provider
 
 # `qoder-product.ts` `QODER_FALLBACK_MODELS` (17).
 QODER_INTL_UPSTREAM = [
-    "auto", "ultimate", "performance", "efficient", "smodel", "cmodel",
-    "qmodel_38max", "qfmodel", "qmodel_latest", "qmodel",
-    "kmodel_latest", "kmodel", "gmodel", "gfmodel", "dmodel", "dfmodel", "mmodel",
+    "auto",
+    "ultimate",
+    "performance",
+    "efficient",
+    "smodel",
+    "cmodel",
+    "qmodel_38max",
+    "qfmodel",
+    "qmodel_latest",
+    "qmodel",
+    "kmodel_latest",
+    "kmodel",
+    "gmodel",
+    "gfmodel",
+    "dmodel",
+    "dfmodel",
+    "mmodel",
 ]
 
 # `qoder-product.ts` `QODER_CN_FALLBACK_MODELS` (14). The upstream comment calls out that the
 # CN catalogue is its own capture (2026-09-27) and must not reuse the international table:
 # five of those ids are rejected here, and two are CN-only.
 QODER_CN_UPSTREAM = [
-    "auto", "qmodel_38max", "qfmodel", "qmodel_latest", "qmodel", "q37fmodel",
-    "dmodel", "dfmodel", "gmodel", "gfmodel", "gm51model",
-    "kmodel_latest", "kmodel", "mmodel",
+    "auto",
+    "qmodel_38max",
+    "qfmodel",
+    "qmodel_latest",
+    "qmodel",
+    "q37fmodel",
+    "dmodel",
+    "dfmodel",
+    "gmodel",
+    "gfmodel",
+    "gm51model",
+    "kmodel_latest",
+    "kmodel",
+    "mmodel",
 ]
 QODER_CN_REJECTED = ["ultimate", "performance", "efficient", "smodel", "cmodel"]
 
@@ -48,42 +73,83 @@ QODER_CN_REJECTED = ["ultimate", "performance", "efficient", "smodel", "cmodel"]
 # (`browser_use_subagent`, `explore_sub_agent_v13`, `explore_sub_agent_v2`, `summary`) and the
 # eleven `custom_model_*` placeholders — upstream's own `isTraeModelCallable` drops both kinds.
 TRAE_UPSTREAM = [
-    "DeepSeek-V4-Flash-Official", "Doubao-Seed-2.1-Pro", "seed-code-pro-0430",
-    "Doubao-Seed-2.1-Turbo", "Doubao-Seed-2.0-Code",
-    "glm-5.2", "glm-5-turbo", "glm-5",
-    "DeepSeek-V4-Pro", "DeepSeek-V4-Flash",
-    "kimi-k3", "kimi-k2.7-code", "kimi-k2.6",
-    "minimax-m3", "qwen-3.7-plus", "sagitta", "aquila",
+    "DeepSeek-V4-Flash-Official",
+    "Doubao-Seed-2.1-Pro",
+    "seed-code-pro-0430",
+    "Doubao-Seed-2.1-Turbo",
+    "Doubao-Seed-2.0-Code",
+    "glm-5.2",
+    "glm-5-turbo",
+    "glm-5",
+    "DeepSeek-V4-Pro",
+    "DeepSeek-V4-Flash",
+    "kimi-k3",
+    "kimi-k2.7-code",
+    "kimi-k2.6",
+    "minimax-m3",
+    "qwen-3.7-plus",
+    "sagitta",
+    "aquila",
 ]
 
 # `lobsterai-product.ts` `LOBSTERAI_FALLBACK_MODELS` (19).
 LOBSTERAI_UPSTREAM = [
-    "deepseek-v4-flash", "deepseek-v4-pro", "MiniMax-M3", "MiniMax-M2.7",
-    "qwen3.7-max", "qwen3.7-plus", "qwen3.6-plus", "qwen3.5-plus-2026-04-20",
-    "kimi-k2.7-code", "kimi-k2.7-code-highspeed", "kimi-k2.6", "kimi-k2.5",
-    "doubao-seed-2-1-pro-260628", "doubao-seed-2-1-turbo-260628",
+    "deepseek-v4-flash",
+    "deepseek-v4-pro",
+    "MiniMax-M3",
+    "MiniMax-M2.7",
+    "qwen3.7-max",
+    "qwen3.7-plus",
+    "qwen3.6-plus",
+    "qwen3.5-plus-2026-04-20",
+    "kimi-k2.7-code",
+    "kimi-k2.7-code-highspeed",
+    "kimi-k2.6",
+    "kimi-k2.5",
+    "doubao-seed-2-1-pro-260628",
+    "doubao-seed-2-1-turbo-260628",
     "doubao-seed-2-0-code-preview-260215",
-    "glm-5.2", "glm-5.1", "glm-5v-turbo", "glm-5",
+    "glm-5.2",
+    "glm-5.1",
+    "glm-5v-turbo",
+    "glm-5",
 ]
 
 # `loomy-product.ts` `LOOMY_FALLBACK_MODELS` (8).
 LOOMY_UPSTREAM = [
-    "deepseek-v4-flash-0731", "MiniMax-M3", "Kimi-k2.6", "qwen-3.8-max",
-    "GLM-5.3-Flash", "qwen3.8-flash", "spark-x", "mimo-v2.5",
+    "deepseek-v4-flash-0731",
+    "MiniMax-M3",
+    "Kimi-k2.6",
+    "qwen-3.8-max",
+    "GLM-5.3-Flash",
+    "qwen3.8-flash",
+    "spark-x",
+    "mimo-v2.5",
 ]
 
 # `opencode-product.ts` `OPENCODE_FALLBACK_MODELS` (16), split by `isFree` — upstream reads
 # that flag as "the anonymous lane (`Bearer public`) can use it", which is the only dimension
 # a keyless pool cares about.
 OPENCODE_UPSTREAM_FREE = [
-    "big-pickle", "space-bunny-free", "longcat-2.5-preview-free",
-    "mimo-v2.6-flash-free", "mimo-v2.5-free", "deepseek-v4.1-flash-free", "glm-5.3-flash-free",
-    "nemotron-3-ultra-free", "nemotron-3.5-lightning-free",
+    "big-pickle",
+    "space-bunny-free",
+    "longcat-2.5-preview-free",
+    "mimo-v2.6-flash-free",
+    "mimo-v2.5-free",
+    "deepseek-v4.1-flash-free",
+    "glm-5.3-flash-free",
+    "nemotron-3-ultra-free",
+    "nemotron-3.5-lightning-free",
 ]
 # `isFree: false` — these answer 401 without a paid key, so a keyless lane never lists them.
 OPENCODE_UPSTREAM_PAID = [
-    "deepseek-v4-flash", "deepseek-v4.1-flash", "glm-5.2", "kimi-k2.5",
-    "minimax-m2.7", "minimax-m3", "qwen3.8-max",
+    "deepseek-v4-flash",
+    "deepseek-v4.1-flash",
+    "glm-5.2",
+    "kimi-k2.5",
+    "minimax-m2.7",
+    "minimax-m3",
+    "qwen3.8-max",
 ]
 # Removed upstream with a note: `/v1/messages` 500s for both anonymous and paid keys while the
 # chat endpoint 404s, so it fails on every path and only clutters the picker.
@@ -95,6 +161,7 @@ def _fallback(provider: type[Provider]) -> list[str]:
 
 
 # -- qoder ------------------------------------------------------------------- #
+
 
 def test_qoder_intl_carries_every_upstream_id() -> None:
     missing = set(QODER_INTL_UPSTREAM) - set(qoder_mod.QODER_INTL_MODELS)
@@ -122,6 +189,7 @@ def test_the_two_catalogues_diverge_where_upstream_says_they_do() -> None:
 
 # -- trae -------------------------------------------------------------------- #
 
+
 def test_trae_carries_the_callable_upstream_ids() -> None:
     missing = set(TRAE_UPSTREAM) - set(trae_mod.TRAE_MODELS)
     assert not missing, f"trae lost upstream ids: {sorted(missing)}"
@@ -137,6 +205,7 @@ def test_trae_lists_no_internal_or_placeholder_id() -> None:
 
 
 # -- lobsterai / loomy ------------------------------------------------------- #
+
 
 def test_lobsterai_fallback_is_the_whole_upstream_table() -> None:
     have = set(lobsterai_mod.LobsteraiProvider.fallback_model_list)
@@ -154,6 +223,7 @@ def test_loomy_fallback_is_the_whole_upstream_table() -> None:
 
 
 # -- opencode ---------------------------------------------------------------- #
+
 
 def test_opencode_fallback_carries_the_free_upstream_ids() -> None:
     have = set(opencode_mod.OpencodeProvider.fallback_model_list)
@@ -175,6 +245,7 @@ def test_opencode_does_not_resurrect_the_id_upstream_removed() -> None:
 
 
 # -- the live lane still wins ------------------------------------------------ #
+
 
 def test_the_remote_catalogue_still_outranks_the_fallback() -> None:
     """Every station that can fetch a catalogue keeps `fetch_models` ahead of its fallback.

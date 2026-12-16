@@ -1,4 +1,4 @@
-﻿"""Availability probing: start a round and read the verdicts."""
+"""Availability probing: start a round and read the verdicts."""
 
 from __future__ import annotations
 

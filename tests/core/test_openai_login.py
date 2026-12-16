@@ -35,15 +35,17 @@ class Issuer:
             self.inference.append(request.url.path)
             assert request.headers["Authorization"] == "Bearer access"
             if request.method == "GET":
-                return httpx.Response(200, json={"models": [{"slug": "model", "display_name": "Model", "visibility": "list"},
-                                                            {"slug": "hidden", "display_name": "Hidden", "visibility": "hide"}]})
+                return httpx.Response(
+                    200, json={"models": [{"slug": "model", "display_name": "Model", "visibility": "list"}, {"slug": "hidden", "display_name": "Hidden", "visibility": "hide"}]}
+                )
             assert request.url.path == "/v1/responses"
             assert json.loads(request.content)["store"] is False
-            return httpx.Response(200, text='data: {"type":"response.output_text.delta","delta":"hello"}\n\ndata: {"type":"response.completed","response":{"status":"completed","usage":{}}}\n\n')
+            return httpx.Response(
+                200, text='data: {"type":"response.output_text.delta","delta":"hello"}\n\ndata: {"type":"response.completed","response":{"status":"completed","usage":{}}}\n\n'
+            )
         assert request.url.host == "auth.openai.com"
         if request.url.path.endswith("openid-configuration"):
-            return httpx.Response(200, json={"issuer": ISSUER, "authorization_endpoint": ISSUER + "/authorize",
-                                  "token_endpoint": ISSUER + "/token", "jwks_uri": ISSUER + "/keys"})
+            return httpx.Response(200, json={"issuer": ISSUER, "authorization_endpoint": ISSUER + "/authorize", "token_endpoint": ISSUER + "/token", "jwks_uri": ISSUER + "/keys"})
         if request.url.path == "/keys":
             if self.unavailable:
                 return httpx.Response(503)
@@ -220,7 +222,7 @@ def test_refresh_verdict_preserves_registration(gateway, failure, terminal):
     lane = services.registry.providers["openai"]
     lane.client = client
     issuer.token_error = failure
-    result, = services.refresher.run_once("openai", force=True)
+    (result,) = services.refresher.run_once("openai", force=True)
     assert result.terminal is terminal and not result.ok
     assert failure[1] in result.error and "req-test" in result.error and "private upstream text" not in result.error
     saved = load_settings().providers["openai"].accounts[0]

@@ -44,7 +44,7 @@ def test_encoding_round_trips_and_rotates_the_three_blocks() -> None:
     std = base64.b64encode(raw).decode()
     n = len(std)
     a = n // 3
-    rotated = std[n - a:] + std[a:n - a] + std[:a]
+    rotated = std[n - a :] + std[a : n - a] + std[:a]
     table = {ord(encoding.STANDARD_ALPHABET[i]): encoding.CUSTOM_ALPHABET[i] for i in range(len(encoding.STANDARD_ALPHABET))}
     table[ord("=")] = "$"
     assert encoded.decode() == rotated.translate(table)
@@ -76,7 +76,7 @@ def test_cosy_headers_sign_the_exact_body_and_strip_the_algo_prefix() -> None:
     scheme, token = headers["Authorization"].split(" ")
     assert scheme == "Bearer"
     assert token.startswith("COSY.")
-    payload_b64, sig = token[len("COSY."):].split(".")
+    payload_b64, sig = token[len("COSY.") :].split(".")
     expected = hashlib.md5(
         payload_b64.encode() + b"\n" + headers["Cosy-Key"].encode() + b"\n" + headers["Cosy-Date"].encode() + b"\n" + body + b"\n" + headers["Cosy-Sigpath"].encode()
     ).hexdigest()
@@ -318,7 +318,7 @@ def test_system_prompt_rides_as_a_leading_message_and_tools_are_mapped() -> None
         "messages": [
             {"role": "system", "content": "rules"},
             {"role": "user", "content": "hi"},
-            {"role": "assistant", "content": "", "tool_calls": [{"id": "call_a|item_b", "function": {"name": "read", "arguments": "{\"path\": \"x\"}"}}]},
+            {"role": "assistant", "content": "", "tool_calls": [{"id": "call_a|item_b", "function": {"name": "read", "arguments": '{"path": "x"}'}}]},
             {"role": "tool", "tool_call_id": "call_a|item_b", "content": "file body"},
         ],
         "tools": [{"type": "function", "function": {"name": "read", "description": "Read", "parameters": {"type": "object"}}}],
@@ -353,7 +353,11 @@ def test_tool_call_ids_are_stable_and_collision_free() -> None:
 
 def test_tool_result_images_ride_on_one_user_message_after_the_run() -> None:
     messages = [
-        {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "function": {"name": "read", "arguments": "{}"}}, {"id": "c2", "function": {"name": "read", "arguments": "{}"}}]},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [{"id": "c1", "function": {"name": "read", "arguments": "{}"}}, {"id": "c2", "function": {"name": "read", "arguments": "{}"}}],
+        },
         {"role": "tool", "tool_call_id": "c1", "content": [{"type": "text", "text": "one"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA"}}]},
         {"role": "tool", "tool_call_id": "c2", "content": "two"},
     ]
@@ -365,10 +369,14 @@ def test_tool_result_images_ride_on_one_user_message_after_the_run() -> None:
 
 
 def test_thinking_parameters_follow_the_menu_and_the_off_rung() -> None:
-    effort_model = catalog.parse_entry({
-        "key": "m", "display_name": "M", "enable": True,
-        "thinking_config": {"disabled": {}, "enabled": {"efforts": {"low": {}, "high": {}}}},
-    })
+    effort_model = catalog.parse_entry(
+        {
+            "key": "m",
+            "display_name": "M",
+            "enable": True,
+            "thinking_config": {"disabled": {}, "enabled": {"efforts": {"low": {}, "high": {}}}},
+        }
+    )
     parameters, on = protocol.thinking_parameters("high", effort_model, max_tokens=100)
     assert on and parameters == {"max_tokens": 100, "enable_thinking": True, "reasoning_effort": "high"}
     parameters, on = protocol.thinking_parameters("none", effort_model, max_tokens=100)
@@ -397,6 +405,7 @@ def test_record_id_is_stable_for_the_same_request() -> None:
     first = protocol.chat_record_id("lite", messages, None, 100)
     assert first == protocol.chat_record_id("lite", messages, None, 100)
     assert first != protocol.chat_record_id("lite", messages, None, 200)
+
 
 # -- the PAT login flow ------------------------------------------------------ #
 def pat_handler(request: httpx.Request) -> httpx.Response:
@@ -513,6 +522,7 @@ def test_the_manager_persists_the_pat_account(tmp_path: Path, monkeypatch: pytes
     assert account["access_token"] == "jt-1"
     assert account["uid"] == "uid-1"
     manager.close()
+
 
 # -- the browser device flow (international lane) ---------------------------- #
 def test_the_global_lane_reports_the_device_page_and_polls_until_approved(monkeypatch: pytest.MonkeyPatch) -> None:

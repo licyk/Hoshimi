@@ -447,8 +447,13 @@ class Provider(ABC):
         self.catalog_failed = True
         self.catalog_diagnostic = catalog_failure(exc, observed)
         self.catalog_error = self.catalog_diagnostic["kind"]
-        logger.warning("%s: model catalogue failed (%s; HTTP %s; host %s)", self.id, self.catalog_error,
-                       self.catalog_diagnostic["status"] or "unknown", self.catalog_diagnostic["host"] or "unknown")
+        logger.warning(
+            "%s: model catalogue failed (%s; HTTP %s; host %s)",
+            self.id,
+            self.catalog_error,
+            self.catalog_diagnostic["status"] or "unknown",
+            self.catalog_diagnostic["host"] or "unknown",
+        )
 
     def models(self) -> list[str]:
         now = time.time()
@@ -631,8 +636,7 @@ class Provider(ABC):
                 # another pass — but only one that has emitted nothing yet:
                 # once content has gone out, a second answer would arrive as
                 # a duplicate.
-                if (emitted or last_error is None or retries_left <= 0 or not _is_transient(last_error)
-                        or self._nothing_returns_soon(candidates, model)):
+                if emitted or last_error is None or retries_left <= 0 or not _is_transient(last_error) or self._nothing_returns_soon(candidates, model):
                     break
                 # Attempt 0 on the first retry, so the ceiling doubles
                 # upward rather than a later retry waiting out less than an
@@ -712,8 +716,7 @@ class Provider(ABC):
                         # on and holds it for this model alone — or, when the
                         # station named the whole account, for every id.
                         self.defer_failure(account, model, exc)
-                        self.cooler.hold(self.id, account.id, self._hold_seconds(exc), reason="rate_limited",
-                                         model=model if exc.scope == "account_model" else "")
+                        self.cooler.hold(self.id, account.id, self._hold_seconds(exc), reason="rate_limited", model=model if exc.scope == "account_model" else "")
                         continue
                     # Capacity pressure on the station itself: waiting is the
                     # answer, so the account is re-offered after a backoff
@@ -808,8 +811,7 @@ class Provider(ABC):
         """
         if last_error is not None and (last_error.capacity or not isinstance(last_error, (QuotaExceeded, RequestThrottled))):
             return None
-        held = [row for row in self.cooler.snapshot() if row["provider"] == self.id and row["reason"] == "rate_limited"
-                and row.get("model", model) == model]
+        held = [row for row in self.cooler.snapshot() if row["provider"] == self.id and row["reason"] == "rate_limited" and row.get("model", model) == model]
         pool = {account.id for account in candidates if not account.needs_login}
         mine = [row for row in held if row["account"] in pool]
         # Only when *every* account this turn could have asked is held for this
@@ -836,8 +838,9 @@ class Provider(ABC):
         """Share failure holds with transports that must forward original bytes."""
         if isinstance(exc, QuotaExceeded):
             held = exc.retry_after if exc.retry_after is not None else parse_reset_after(exc.body)
-            self.cooler.hold(self.id, account.id, self._capped(self.quota_hold_seconds if held is None else held),
-                             reason="rate_limited", model=model if exc.scope == "account_model" else "")
+            self.cooler.hold(
+                self.id, account.id, self._capped(self.quota_hold_seconds if held is None else held), reason="rate_limited", model=model if exc.scope == "account_model" else ""
+            )
         elif isinstance(exc, (RequestThrottled, ModelSaturated)):
             scope = "model" if isinstance(exc, ModelSaturated) else exc.scope
             key = {"provider": None, "account": (account.id, ""), "model": ("", model)}.get(scope, (account.id, model))
@@ -874,7 +877,7 @@ class Provider(ABC):
         start = next((index for index, account in enumerate(candidates) if account.id == cursor), None)
         if start is None:
             return list(candidates)
-        return candidates[start + 1:] + candidates[: start + 1]
+        return candidates[start + 1 :] + candidates[: start + 1]
 
     def _advance_rotation(self, account_id: str) -> None:
         """Remember where this turn ended, so the next one begins elsewhere."""
@@ -931,10 +934,7 @@ class Provider(ABC):
         short hold is not this: it is worth a second pass, and gets one.
         """
         ceiling = self.backoff_max_seconds
-        return all(
-            account.needs_login or self.cooler.remaining(self.id, account.id, model=model) > ceiling
-            for account in candidates
-        )
+        return all(account.needs_login or self.cooler.remaining(self.id, account.id, model=model) > ceiling for account in candidates)
 
     # -- refresh ---------------------------------------------------------- #
     def renew_account(self, account: Account, *, expected_revision: int) -> bool:

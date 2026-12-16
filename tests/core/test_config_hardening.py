@@ -54,6 +54,7 @@ def test_a_save_is_not_blocked_by_a_filesystem_with_no_file_modes(tmp_path: Path
     user's own directory either way, which is the whole of the guarantee a
     mode would have added.
     """
+
     def refuse(path: object, mode: object) -> None:
         raise OSError("no such thing here")
 
