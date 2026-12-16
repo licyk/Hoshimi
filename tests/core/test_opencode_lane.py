@@ -234,7 +234,7 @@ def test_session_seed_prefers_the_explicit_conversation() -> None:
     assert _session_seed({}) == "global"
     assert provider.endpoint_url("chat") == "https://opencode.ai/inference/openai/v1/chat/completions"
     assert provider.endpoint_url("responses") == "https://opencode.ai/inference/openai/v1/responses"
-    assert provider.endpoint_url("messages") == "https://opencode.ai/inference/anthropic/v1/messages"
+    assert provider.endpoint_url("messages") == "https://opencode.ai/inference/anthropic/v1/messages?beta=true"
 
 
 def test_endpoint_split_per_model() -> None:

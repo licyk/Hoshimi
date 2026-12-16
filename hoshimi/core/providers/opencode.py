@@ -47,7 +47,7 @@ from hoshimi.core.translate.responses import chat_to_responses, iter_responses_c
 
 OPENCODE_BASE_URL = "https://opencode.ai/inference"
 
-CLIENT_UA = "opencode/latest/2.2.1/cli"
+CLIENT_UA = "opencode/latest/2.2.3/cli"
 
 # Models served by /inference/openai/v1/responses instead of /chat/completions.
 RESPONSES_MODELS = frozenset({"muse-spark-1.2-contributor-free", "muse-spark-1.3-contributor-free"})
@@ -58,6 +58,7 @@ ALWAYS_FREE = frozenset({"union-alpha", "space-bunny-free", "big-pickle"})
 
 SESSION_RE = re.compile(r"^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$")
 SESSION_DESCENDING_RE = re.compile(r"^[0-9a-f]{9}f[c-f][0-9a-f]$")
+_PROJECT_ID_RE = re.compile(r"^[0-9a-f]{40}$")
 REQUEST_RE = re.compile(r"^msg_[0-9a-f]{12}[0-9A-Za-z]{14}$")
 _BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 _SESSION_LOCK = threading.Lock()
@@ -250,7 +251,7 @@ class OpencodeProvider(OpenAiCompatProvider):
         if wire == "responses":
             return f"{base}/openai/v1/responses"
         if wire == "messages":
-            return f"{base}/anthropic/v1/messages"
+            return f"{base}/anthropic/v1/messages?beta=true"
         return f"{base}/openai/v1/chat/completions"
 
     def build_headers(
@@ -261,13 +262,22 @@ class OpencodeProvider(OpenAiCompatProvider):
         session: str | None = None,
         accept: str = "*/*",
     ) -> dict[str, str]:
+        project = identity.get().project or str(account.get("project_id") or "global")
+        if project != "global" and not _PROJECT_ID_RE.fullmatch(project):
+            project = hashlib.sha256(f"opencode-project\0{project}".encode()).hexdigest()[:40]
+        entropy = os.urandom(32).hex()
+        trace = entropy[:32]
+        span = entropy[32:48]
+        parent = entropy[48:]
         headers = {
             "Content-Type": "application/json",
             "Accept": accept,
             "Authorization": f"Bearer {self._api_key(account)}",
             "User-Agent": identity.get().user_agent or self.user_agent or CLIENT_UA,
             "x-opencode-client": "cli",
-            "x-opencode-project": identity.get().project or str(account.get("project_id") or "global"),
+            "x-opencode-project": project,
+            "traceparent": f"00-{trace}-{span}-01",
+            "b3": f"{trace}-{span}-1-{parent}",
         }
         if self._api_key(account) == "public" and not headers["User-Agent"].startswith("opencode/"):
             headers["User-Agent"] = self.user_agent or CLIENT_UA
@@ -275,6 +285,7 @@ class OpencodeProvider(OpenAiCompatProvider):
             for name in ("x-opencode-session", "x-opencode-session-id", "x-session-affinity", "x-session-id"):
                 headers[name] = session
         return headers
+
 
     def build_body(self, body: dict[str, Any], model: str) -> dict[str, Any]:
         out = super().build_body(body, model)
