@@ -145,12 +145,7 @@ class StartupProgress:
             }
 
     def _console(self, task_id: str, **fields: Any) -> None:
-        """One line per move: the console is where an operator watches a long rebuild.
-
-        Written to stderr, not through the root handler: a command that prints
-        JSON on stdout (``hoshimi models --json``) must not have a progress line
-        land in the middle of its answer.
-        """
+        """One log line per move: the operator watches a long rebuild in the logs."""
         task = self._tasks.get(task_id)
         if task is None:
             return
@@ -163,7 +158,7 @@ class StartupProgress:
         fraction = task.fraction
         percent = "" if fraction is None else f" {fraction * 100:3.0f}%"
         detail = f" — {fields['detail']}" if fields.get("detail") else ""
-        print(f"[startup] {task.label}{percent}{detail}", file=sys.stderr, flush=True)
+        logger.info("[startup] %s%s%s", task.label, percent, detail)
 
 
 def _interactive() -> bool:

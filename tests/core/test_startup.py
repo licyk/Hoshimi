@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
+import hoshimi.core.startup as startup_module
 from hoshimi.core.context import build_services
 from hoshimi.core.db import MIGRATIONS, Database
 from hoshimi.core.startup import StartupProgress
@@ -28,6 +29,22 @@ def test_a_step_of_unknown_length_reports_no_fraction_rather_than_a_made_up_one(
     progress = StartupProgress()
     progress.begin("database", total=0.0, detail="rebuilding")
     assert progress.snapshot()["tasks"][0]["fraction"] is None
+
+
+def test_database_progress_uses_the_logger(monkeypatch: Any) -> None:
+    lines: list[str] = []
+    monkeypatch.setattr(startup_module, "_interactive", lambda: True)
+    monkeypatch.setattr(startup_module.logger, "info", lambda message, *args: lines.append(message % args))
+
+    progress = StartupProgress()
+    progress.declare("database", "Preparing the history store")
+    progress.begin("database", total=10.0, detail="opening")
+    progress.step("database", 3.0, detail="schema 3 of 10")
+
+    assert lines == [
+        "[startup] Preparing the history store   0% — opening",
+        "[startup] Preparing the history store  30% — schema 3 of 10",
+    ]
 
 
 def test_a_failure_is_visible_and_does_not_claim_readiness() -> None:
