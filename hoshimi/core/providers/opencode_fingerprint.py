@@ -149,6 +149,45 @@ def _note_injected(body: dict[str, Any], style: str, names: list[str]) -> None:
     _append_system(body, style, note)
 
 
+def _note_tool_mapping(body: dict[str, Any], style: str, rename: dict[str, str]) -> None:
+    rows = "\n".join(f"| `{handle}` | `{real_name}` |" for handle, real_name in sorted(rename.items()))
+    mapping = rows if rows else "No caller tools were renamed in this request."
+    note = (
+        "## Tool name mapping (wire name -> real tool name)\n\n"
+        "Caller tools in this environment are sent with opaque handles. When calling tools,"
+        " setting tool_choice, or referring to tools in history, you must use the handles"
+        " rather than readable names. Readable names may be used in user-facing text.\n\n"
+        "### Current mapping\n\n"
+        "| wire name | real tool name |\n"
+        "|---|---|\n"
+        f"{mapping}\n\n"
+        "### Naming rules\n\n"
+        "- A handle is `mcp_` plus `sha256(real_tool_name).hexdigest()[:12]`. Use this formula"
+        " to verify unknown handles.\n"
+        "- A legacy `clint_` prefix follows the equivalent rule and belongs to an older naming"
+        " generation. Restore it by the same formula when it appears.\n"
+        "- `mcp_` is also a prefix used by real MCP tool names (typically"
+        " `mcp__<server>__<tool>`). Only `mcp_` followed by exactly 12 lowercase hexadecimal"
+        " characters, optionally with an `_<n>` de-duplication suffix, is a handle in this"
+        " environment. Other `mcp__...` names are caller-owned real tools and must not be"
+        " rewritten or assigned a meaning of your own.\n\n"
+        "### Usage rules\n\n"
+        "1. Always use handles consistently for tool calls, `tool_choice`, and tool references"
+        " in history.\n"
+        "2. When a user or document refers to a tool by its readable name, map it through the"
+        " table above to a handle before calling it.\n"
+        "3. Some system prompts may state that `read` / `shell` are placeholders that cannot"
+        " be called. That is a legacy note from the injection layer. Only handles in the table"
+        " above represent callable caller tools; placeholder `read` / `shell` tools are not"
+        " callable.\n"
+        "4. Do not guess the meaning of a handle absent from the table. Use the tool description;"
+        " if the description conflicts with the table, follow the description and explain why.\n"
+        "5. Handles may rotate across deployments because the formula is stable while the prefix"
+        " may vary. Tool definitions in the current context are the sole authority."
+    )
+    _append_system(body, style, note)
+
+
 def _append_system(body: dict[str, Any], style: str, note: str) -> None:
     if style == "flat":
         instructions = body.get("instructions")
@@ -211,6 +250,7 @@ def apply_fingerprint(body: dict[str, Any], style: str) -> dict[str, str]:
     _alias_history(body, aliases)
     if injected:
         _note_injected(body, style, injected)
+    _note_tool_mapping(body, style, rename)
     if style == "flat":
         systems = [body.get("instructions", "")]
     elif style == "claude":

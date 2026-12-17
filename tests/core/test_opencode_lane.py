@@ -66,6 +66,9 @@ def test_fingerprint_renames_caller_tools_to_opaque_handles() -> None:
     assert rename == {handles[0]: "Bash", handles[1]: "bash"}
     assert _names(body["tools"]) == [*handles, "read", "shell"]
     assert all(name.startswith("mcp_") and len(name) == len("mcp_") + 12 for name in handles)
+    assert "Tool name mapping" in body["messages"][0]["content"]
+    assert f"| `{handles[0]}` | `Bash` |" in body["messages"][0]["content"]
+    assert f"| `{handles[1]}` | `bash` |" in body["messages"][0]["content"]
 
 
 def test_fingerprint_renames_pwsh_and_still_declares_the_gate() -> None:
@@ -173,7 +176,7 @@ def test_exact_tool_definitions_are_reused_and_duplicate_gate_names_dropped(styl
     assert apply_fingerprint(body, style) == {}
     assert _names(body["tools"]) == ["read", "shell"]
     assert "<env>" in str(body)
-    assert "placeholders" not in str(body)
+    assert "Do not call the" not in str(body)
 
 
 @pytest.mark.parametrize("style", ["chat", "flat", "claude"])
@@ -188,8 +191,15 @@ def test_existing_client_environment_is_preserved_without_gateway_context(style)
         body["system"] = [{"type": "text", "text": context, "cache_control": {"type": "ephemeral"}}]
     before = copy.deepcopy(body)
     apply_fingerprint(body, style)
-    for key in ("messages", "instructions", "system"):
-        assert body.get(key) == before.get(key)
+    if style == "chat":
+        assert body["messages"][0]["content"].startswith(context)
+        assert "Tool name mapping" in body["messages"][0]["content"]
+    elif style == "flat":
+        assert body["instructions"].startswith(context)
+        assert "Tool name mapping" in body["instructions"]
+    else:
+        assert body["system"][0] == before["system"][0]
+        assert "Tool name mapping" in body["system"][1]["text"]
     assert str(body).count("<env>") == 1
 
 
