@@ -81,7 +81,7 @@ def _read_permission(args: dict[str, Any], ctx: ToolContext) -> Permission | Non
 def _patch_permission(args: dict[str, Any], ctx: ToolContext) -> Permission:
     """A patch changes files; one that names a file outside the workspace (or moves one there) reaches outside it."""
     try:
-        hunks = parse_patch(str(args.get("input") or ""))
+        hunks = parse_patch(str(args.get("patch") or args.get("input") or ""))
     except PatchError:
         return Permission("edit")
     names = [h.path for h in hunks] + [h.move_path for h in hunks if isinstance(h, UpdateFile) and h.move_path]
@@ -104,7 +104,11 @@ def _patched(change: Change) -> dict[str, Any]:
 
 
 def _apply_patch(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
-    patch = string(args, "input")
+    patch = args.get("patch")
+    if patch is None:
+        patch = string(args, "input")
+    elif not isinstance(patch, str):
+        raise ToolError("apply_patch patch must be a string")
     ctx.workspace.mkdir(parents=True, exist_ok=True)
     try:
         changes = plan_patch(patch, ctx.resolve)
@@ -204,6 +208,9 @@ It is important to remember:
 
 - You must include a header with your intended action (Add/Delete/Update)
 - You must prefix new lines with `+` even when creating a new file
+- Operations are applied in patch order. The same path may be used by several operations:
+  for example Add, Update, Update, and then Delete. Later operations see the staged result
+  of earlier operations. One Update may contain multiple `@@` hunks for different locations.
 - File references should be relative to the workspace; changing files outside it needs the user's approval.
 """
 """Codex's description of its JSON apply_patch tool (codex-rs, Apache-2.0), with the last rule fitted to the workspace."""
@@ -214,8 +221,10 @@ APPLY_PATCH = Tool(
     description=APPLY_PATCH_DESCRIPTION,
     parameters={
         "type": "object",
-        "properties": {"input": {"type": "string", "description": "The entire contents of the apply_patch command"}},
-        "required": ["input"],
+        "properties": {
+            "patch": {"type": "string", "description": "The entire contents of the apply_patch command"},
+            "input": {"type": "string", "description": "Legacy alias for patch; use patch for new calls"},
+        },
         "additionalProperties": False,
     },
     run=_apply_patch,

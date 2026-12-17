@@ -36,6 +36,7 @@ DELETE_FILE_MARKER = "*** Delete File: "
 UPDATE_FILE_MARKER = "*** Update File: "
 MOVE_TO_MARKER = "*** Move to: "
 EOF_MARKER = "*** End of File"
+ENVIRONMENT_ID_MARKER = "*** Environment ID:"
 CHANGE_CONTEXT_MARKER = "@@ "
 EMPTY_CHANGE_CONTEXT_MARKER = "@@"
 
@@ -137,6 +138,7 @@ class _Parser:
         self.hunks: list[Hunk] = []
         self.line_number = 0
         self.hunk_line_number = 0
+        self.environment_id: str | None = None
 
     def finish(self) -> list[Hunk]:
         if self.mode != "ended":
@@ -187,6 +189,13 @@ class _Parser:
             if trimmed != BEGIN_PATCH_MARKER:
                 raise _invalid_patch("The first line of the patch must be '*** Begin Patch'")
             self.mode = "started"
+        elif self.mode == "started" and trimmed.startswith(ENVIRONMENT_ID_MARKER):
+            if self.environment_id is not None:
+                raise _invalid_hunk("expected one nonempty Environment ID", self.line_number)
+            environment_id = trimmed[len(ENVIRONMENT_ID_MARKER):].strip()
+            if not environment_id:
+                raise _invalid_hunk("expected one nonempty Environment ID", self.line_number)
+            self.environment_id = environment_id
         elif self.mode in ("started", "delete"):
             if not self._header(trimmed):
                 raise _invalid_hunk(f"'{trimmed}' is not a valid hunk header. {_HEADERS}", self.line_number)
@@ -445,41 +454,67 @@ def plan_patch(patch: str, resolve: Callable[[str], Path]) -> list[Change]:
     if not hunks:
         raise PatchError("No files were modified.")
     changes: list[Change] = []
-    seen: set[Path] = set()
+    # Patch operations are staged against virtual file state, not only the
+    # disk.  Later operations therefore see the result of earlier operations
+    # in the same patch, including Add -> Update -> Update sequences.
+    present: dict[Path, str] = {}
+    deleted: set[Path] = set()
 
-    def claim(path: Path, name: str) -> None:
-        if path in seen:
-            raise PatchError(f"multiple operations target {name}")
-        seen.add(path)
+    def staged_text(target: Path, name: str, action: str) -> str:
+        if target in deleted:
+            raise PatchError(f"Failed to {action} file {name}: no such file")
+        if target in present:
+            return present[target]
+        if not target.is_file():
+            if target.is_dir():
+                raise PatchError(f"Failed to {action} file {name}: it is a directory")
+            raise PatchError(f"Failed to {action} file {name}: no such file")
+        return _read(target, name, action)
 
     for hunk in hunks:
         target = resolve(hunk.path)
-        claim(target, hunk.path)
         if isinstance(hunk, AddFile):
             if target.is_dir():
                 raise PatchError(f"Failed to write file {hunk.path}: it is a directory")
-            changes.append(Change("add", hunk.path, target, contents=hunk.contents, added=len(hunk.contents.splitlines())))
+            old = present.get(target)
+            if target not in present and target not in deleted and target.is_file():
+                old = _read(target, hunk.path, "read")
+            present[target] = hunk.contents
+            deleted.discard(target)
+            changes.append(Change("add", hunk.path, target, contents=hunk.contents, old=old or "", added=len(hunk.contents.splitlines())))
         elif isinstance(hunk, DeleteFile):
             if target.is_dir():
                 raise PatchError(f"Failed to delete file {hunk.path}: it is a directory")
-            if not target.is_file():
-                raise PatchError(f"Failed to delete file {hunk.path}: no such file")
-            old = _read(target, hunk.path, "delete")
+            old = staged_text(target, hunk.path, "delete")
+            present.pop(target, None)
+            deleted.add(target)
             changes.append(Change("delete", hunk.path, target, old=old, removed=len(old.splitlines())))
         else:
-            if not target.is_file():
+            if target in deleted:
                 raise PatchError(f"Failed to read file to update {hunk.path}: no such file")
-            old = _read(target, hunk.path, "update")
+            if target in present:
+                old = present[target]
+            elif target.is_file():
+                old = _read(target, hunk.path, "update")
+            else:
+                raise PatchError(f"Failed to read file to update {hunk.path}: no such file")
             starts: list[int] = []
             added, removed = _counts(hunk.chunks)
             contents = updated_contents(old, hunk.path, hunk.chunks, starts)
             change = Change("update", hunk.path, target, contents=contents, old=old, added=added, removed=removed, hunks=hunk_lines(hunk.chunks, starts))
             if hunk.move_path:
                 change.move_to, change.move_target = hunk.move_path, resolve(hunk.move_path)
-                if change.move_target != target:
-                    claim(change.move_target, hunk.move_path)
+                if change.move_target == target:
+                    raise PatchError(f"cannot move {hunk.path} to itself")
                 if change.move_target.is_dir():
                     raise PatchError(f"Failed to write file {hunk.move_path}: it is a directory")
+                present.pop(target, None)
+                deleted.add(target)
+                present[change.move_target] = contents
+                deleted.discard(change.move_target)
+            else:
+                present[target] = contents
+                deleted.discard(target)
             changes.append(change)
     return changes
 

@@ -88,8 +88,66 @@ def test_a_missing_line_fails_and_writes_nothing(tmp_path: Path) -> None:
     assert not (tmp_path / "b.txt").exists()
 
 
-def test_two_operations_on_one_file_are_refused(tmp_path: Path) -> None:
-    (tmp_path / "a.txt").write_text("one\n")
-    patch = "*** Begin Patch\n*** Update File: a.txt\n@@\n-one\n+two\n*** Delete File: a.txt\n*** End Patch"
-    with pytest.raises(PatchError, match="multiple operations target a.txt"):
+def test_multiple_updates_on_one_file_are_applied_in_order(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("A\n")
+    patch = "*** Begin Patch\n*** Update File: a.txt\n@@\n-A\n+B\n*** Update File: a.txt\n@@\n-B\n+C\n*** End Patch"
+    apply_patch(patch, tmp_path)
+    assert (tmp_path / "a.txt").read_text() == "C\n"
+
+
+def test_delete_then_add_on_one_file(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("old\n")
+    patch = "*** Begin Patch\n*** Delete File: a.txt\n*** Add File: a.txt\n+new\n*** End Patch"
+    apply_patch(patch, tmp_path)
+    assert (tmp_path / "a.txt").read_text() == "new\n"
+
+
+def test_add_then_multiple_updates_on_one_file(tmp_path: Path) -> None:
+    patch = "*** Begin Patch\n*** Add File: a.txt\n+A\n*** Update File: a.txt\n@@\n-A\n+B\n*** Update File: a.txt\n@@\n-B\n+C\n*** End Patch"
+    apply_patch(patch, tmp_path)
+    assert (tmp_path / "a.txt").read_text() == "C\n"
+
+
+def test_move_then_update_destination(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("A\n")
+    patch = "*** Begin Patch\n*** Update File: a.txt\n*** Move to: b.txt\n@@\n-A\n+B\n*** Update File: b.txt\n@@\n-B\n+C\n*** End Patch"
+    apply_patch(patch, tmp_path)
+    assert not (tmp_path / "a.txt").exists()
+    assert (tmp_path / "b.txt").read_text() == "C\n"
+
+
+def test_update_then_delete_on_one_file(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("old\n")
+    patch = "*** Begin Patch\n*** Update File: a.txt\n@@\n-old\n+new\n*** Delete File: a.txt\n*** End Patch"
+    apply_patch(patch, tmp_path)
+    assert not (tmp_path / "a.txt").exists()
+
+
+def test_delete_then_update_on_one_file_is_rejected(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("old\n")
+    patch = "*** Begin Patch\n*** Delete File: a.txt\n*** Update File: a.txt\n@@\n-old\n+new\n*** End Patch"
+    with pytest.raises(PatchError, match="Failed to read file to update a.txt: no such file"):
         apply_patch(patch, tmp_path)
+    assert (tmp_path / "a.txt").read_text() == "old\n"
+
+
+def test_repeated_delete_on_one_file_is_rejected(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("old\n")
+    patch = "*** Begin Patch\n*** Delete File: a.txt\n*** Delete File: a.txt\n*** End Patch"
+    with pytest.raises(PatchError, match="no such file"):
+        apply_patch(patch, tmp_path)
+    assert (tmp_path / "a.txt").read_text() == "old\n"
+
+
+def test_multiple_hunks_in_one_update(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("first\nmiddle\nlast\n")
+    patch = "*** Begin Patch\n*** Update File: a.txt\n@@\n-first\n+FIRST\n@@\n-middle\n+MIDDLE\n@@\n-last\n+LAST\n*** End Patch"
+    apply_patch(patch, tmp_path)
+    assert (tmp_path / "a.txt").read_text() == "FIRST\nMIDDLE\nLAST\n"
+
+
+def test_environment_id_is_accepted(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("old\n")
+    patch = "*** Begin Patch\n*** Environment ID: test\n*** Update File: a.txt\n@@\n-old\n+new\n*** End Patch"
+    apply_patch(patch, tmp_path)
+    assert (tmp_path / "a.txt").read_text() == "new\n"

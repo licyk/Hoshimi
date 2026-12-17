@@ -89,6 +89,12 @@ def test_apply_patch_changes_files_in_the_workspace(ctx: ToolContext) -> None:
     assert (ctx.workspace / "src/new.py").read_text() == "print('hi')\n"
 
 
+def test_apply_patch_accepts_patch_argument(ctx: ToolContext) -> None:
+    result = call("apply_patch", ctx, patch="*** Begin Patch\n*** Add File: src/new.py\n+print('hi')\n*** End Patch")
+    assert result.ok
+    assert (ctx.workspace / "src/new.py").read_text() == "print('hi')\n"
+
+
 def test_apply_patch_says_where_each_hunk_landed_and_how_many_lines_changed(ctx: ToolContext) -> None:
     (ctx.workspace / "m.txt").write_text("".join(f"{n}\n" for n in range(1, 21)))
     (ctx.workspace / "old.txt").write_text("a\nb\n")
