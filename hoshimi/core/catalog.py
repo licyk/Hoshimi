@@ -33,6 +33,12 @@ class ModelSpec:
     tools: bool | None = None
     context_window: int = FALLBACK_CONTEXT_WINDOW
     max_output: int = FALLBACK_MAX_OUTPUT
+    # Whether ``context_window`` is a capacity somebody stated (a station's
+    # listing, a vetted table) rather than the fallback this gateway assumes
+    # when nobody said anything. The value alone cannot tell the two apart:
+    # a station that really publishes 131,072 looks exactly like an unknown
+    # model, and only the first may be reported as the catalogue's window.
+    window_declared: bool = False
     can_disable_thinking: bool = True
     region_sensitive: bool = False
     # Whether calling this id costs the account anything. Three-way on purpose:
@@ -185,9 +191,22 @@ def default_spec(model_id: str, provider: str, *, name: str | None = None, reaso
     )
 
 
-def opencode_spec(model_id: str, provider: str, *, wire: str = "chat") -> ModelSpec:
-    """The OpenCode lane's spec: local capability table + per-model endpoint."""
-    caps = {**capabilities_for(model_id), **_OPENCODE_OVERRIDES.get(base_id(model_id), {})}
+def opencode_spec(model_id: str, provider: str, *, wire: str = "chat", row: dict[str, Any] | None = None) -> ModelSpec:
+    """The OpenCode lane's spec: the listing's own limits, else the local table.
+
+    The listing states a model's capacities in ``limit.context`` and
+    ``limit.output``; a station that publishes them outranks a table
+    transcribed from a model card, which is why ``row`` wins where it speaks
+    and the table still answers where it does not (an output ceiling the
+    listing omits keeps the table's, never a zero).
+    """
+    base = base_id(model_id)
+    caps = {**capabilities_for(model_id), **_OPENCODE_OVERRIDES.get(base, {})}
+    limits = row.get("limit") if isinstance(row, dict) else None
+    limits = limits if isinstance(limits, dict) else {}
+    live_context = _positive_int(limits.get("context"))
+    live_output = _positive_int(limits.get("output"))
+    declared = live_context is not None or base in _OPENCODE_OVERRIDES or any(pattern.search(base) for pattern, _ in _CAPABILITIES)
     return ModelSpec(
         id=model_id,
         provider=provider,
@@ -195,8 +214,9 @@ def opencode_spec(model_id: str, provider: str, *, wire: str = "chat") -> ModelS
         wire=wire,
         vision=bool(caps.get("vision")),
         reasoning=bool(caps.get("reasoning")),
-        context_window=_positive_int(caps.get("context_window")) or FALLBACK_CONTEXT_WINDOW,
-        max_output=_positive_int(caps.get("max_output")) or FALLBACK_MAX_OUTPUT,
+        context_window=live_context or _positive_int(caps.get("context_window")) or FALLBACK_CONTEXT_WINDOW,
+        max_output=live_output or _positive_int(caps.get("max_output")) or FALLBACK_MAX_OUTPUT,
+        window_declared=declared,
         can_disable_thinking=caps.get("can_disable_thinking") is not False,
         region_sensitive=is_region_sensitive(model_id),
         efforts=tuple(caps.get("efforts") or ()),
@@ -250,7 +270,8 @@ def kilo_spec(model_id: str, row: dict[str, Any] | None, provider: str) -> Model
 
     top = row.get("top_provider")
     top = top if isinstance(top, dict) else {}
-    context = _positive_int(row.get("context_length")) or _positive_int(top.get("context_length")) or FALLBACK_CONTEXT_WINDOW
+    stated = _positive_int(row.get("context_length")) or _positive_int(top.get("context_length"))
+    context = stated or FALLBACK_CONTEXT_WINDOW
     output = _positive_int(top.get("max_completion_tokens")) or FALLBACK_MAX_OUTPUT
     architecture = row.get("architecture")
     architecture = architecture if isinstance(architecture, dict) else {}
@@ -276,6 +297,7 @@ def kilo_spec(model_id: str, row: dict[str, Any] | None, provider: str) -> Model
         reasoning=True,
         context_window=context,
         max_output=output,
+        window_declared=stated is not None,
         can_disable_thinking=can_disable,
         region_sensitive=False,
         efforts=efforts,

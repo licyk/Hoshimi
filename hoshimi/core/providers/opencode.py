@@ -262,15 +262,25 @@ class OpencodeProvider(OpenAiCompatProvider):
     def parse_models_response(self, data: Any) -> list[str]:
         aliases = {"chat-completions": "chat", "chat": "chat", "responses": "responses", "messages": "messages"}
         wires = {}
+        rows = {}
         for row in model_rows(data):
             api = row.get("api")
             raw = row.get("wire") or row.get("protocol") or api
             if isinstance(raw, dict):
                 raw = next((key for key in raw if key in aliases), None)
-            if isinstance(row.get("id"), str) and isinstance(raw, str) and raw in aliases:
-                wires[row["id"]] = aliases[raw]
+            if isinstance(row.get("id"), str) and row["id"]:
+                rows[row["id"]] = row
+                if isinstance(raw, str) and raw in aliases:
+                    wires[row["id"]] = aliases[raw]
         self._model_wires = wires
-        return super().parse_models_response(data)
+        ids = super().parse_models_response(data)
+        # The listing states each model's capacities in ``limit``; keep the rows
+        # so the specs report the station's own numbers instead of a table.
+        # Only a listing that parses replaces the last good one — an answer
+        # that is not a catalogue at all must not leave the lane without the
+        # limits its cached ids are still served under.
+        self._catalog_rows = rows
+        return ids
 
     def endpoint_url(self, wire: str) -> str:
         base = self.base_url.rstrip("/")
@@ -461,5 +471,10 @@ class OpencodeProvider(OpenAiCompatProvider):
         return ids or list(self._models_cache or [])
 
     def specs(self) -> dict[str, ModelSpec]:
-        """The local capability table plus this model's endpoint."""
-        return {model_id: opencode_spec(model_id, self.id, wire=self.model_wire(model_id)) for model_id in self.models()}
+        """The listing's own limits plus the local capability table and endpoint."""
+        models = self.models()  # discovery is what fills ``_catalog_rows``
+        rows = getattr(self, "_catalog_rows", {})
+        return {
+            model_id: opencode_spec(model_id, self.id, wire=self.model_wire(model_id), row=rows.get(model_id) or rows.get(base_model_id(model_id)))
+            for model_id in models
+        }

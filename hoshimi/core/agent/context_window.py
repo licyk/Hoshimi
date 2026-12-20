@@ -87,7 +87,9 @@ def budget(spec: ModelSpec | None, *, learned: int | None = None, threshold: flo
     and ``window − headroom``.
     """
     window = spec.context_window if spec is not None and spec.context_window > 0 else FALLBACK_CONTEXT_WINDOW
-    source: WindowSource = "catalog" if spec is not None and spec.context_window not in (0, FALLBACK_CONTEXT_WINDOW) else "default"
+    # A station that really publishes 131,072 is not an unknown model, so the
+    # declaration — not the number — is what says where the window came from.
+    source: WindowSource = "catalog" if spec is not None and (spec.window_declared or spec.context_window not in (0, FALLBACK_CONTEXT_WINDOW)) else "default"
     if learned and learned < window:
         window, source = learned, "learned"
     output = spec.max_output if spec is not None and spec.max_output > 0 else FALLBACK_MAX_OUTPUT

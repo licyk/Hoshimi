@@ -248,3 +248,32 @@ def test_the_catalogue_url_is_the_lane_address_not_the_account_one():
         lane = Lane(client, [Account({"id": "a", "api_key": "k", "base_url": "https://account.test/v1"})])
         lane.fetch_models()
     assert seen == ["https://lane.test/v1/models"]
+
+
+# -- capacities a station states under another name ------------------------- #
+
+
+def test_copilot_rows_state_their_capacities_inside_capabilities_limits():
+    """Copilot nests them; a row that says nothing keeps the gateway's default."""
+    row = {
+        "id": "copilot-search-a",
+        "capabilities": {"type": "chat", "limits": {"max_context_window_tokens": 260000, "max_output_tokens": 16000, "max_prompt_tokens": 244000}},
+    }
+    spec = spec_from_row("copilot-search-a", "github-copilot", row)
+    assert (spec.context_window, spec.max_output) == (260000, 16000)
+    assert spec.window_declared is True
+    # The prompt ceiling bounds a request, not what the model holds: it is no window.
+    assert spec_from_row("m", "github-copilot", {"id": "m", "capabilities": {"limits": {"max_prompt_tokens": 244000}}}).window_declared is False
+
+
+def test_openai_shaped_input_and_output_ceilings_are_read():
+    """``max_input_tokens``/``max_tokens`` are a window and an output ceiling."""
+    spec = spec_from_row("deepseek-v4.1-flash-1214", "openai", {"id": "deepseek-v4.1-flash-1214", "capabilities": None, "max_input_tokens": 1000000, "max_tokens": 384000})
+    assert (spec.context_window, spec.max_output) == (1000000, 384000)
+    assert spec.window_declared is True
+    # A row that states only the window keeps the default output ceiling.
+    only = spec_from_row("lingsante-3.1-flash", "openai", {"id": "lingsante-3.1-flash", "max_input_tokens": 1024000})
+    assert (only.context_window, only.max_output) == (1024000, 32768)
+    # A station that publishes no capacities at all is still not a guess.
+    silent = spec_from_row("MiniMax-M4", "openai", {"id": "MiniMax-M4", "object": "model"})
+    assert (silent.context_window, silent.max_output, silent.window_declared) == (131072, 32768, False)

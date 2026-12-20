@@ -327,6 +327,38 @@ def test_keyed_discovery_lists_the_whole_roster() -> None:
     assert provider.build_headers(provider.accounts[0], "x")["User-Agent"] == CLIENT_UA
 
 
+def test_the_listing_s_own_limits_outrank_the_local_table() -> None:
+    """The station publishes ``limit.context``/``limit.output``; the table is the fallback."""
+    provider = _provider(
+        {
+            "data": [
+                # The table says 262144/131072 for this one; the station says otherwise.
+                {"id": "big-pickle", "limit": {"context": 200000, "input": 160000, "output": 32000}},
+                {"id": "mimo-v2.6-flash-free", "limit": {"context": 200000, "output": 32000}},
+                # No output ceiling stated: the table's ceiling stands, never a zero.
+                {"id": "jev-1.13-free", "limit": {"context": 64000}},
+                # An id the table has never seen is known the moment the listing states it.
+                {"id": "subq-savant-1.4-free", "limit": {"context": 4194304, "output": 4194304}},
+                # The table's own thinking menu is not a capacity: the listing leaves it alone.
+                {"id": "deepseek-v4.1-flash-free", "limit": {"context": 200000, "output": 32000}},
+                # And a row that states nothing at all is still the table's answer.
+                {"id": "iceman-free"},
+            ]
+        }
+    )
+    specs = provider.specs()
+    assert (specs["big-pickle"].context_window, specs["big-pickle"].max_output) == (200000, 32000)
+    assert (specs["mimo-v2.6-flash-free"].context_window, specs["mimo-v2.6-flash-free"].max_output) == (200000, 32000)
+    assert (specs["jev-1.13-free"].context_window, specs["jev-1.13-free"].max_output) == (64000, 4096)
+    assert (specs["subq-savant-1.4-free"].context_window, specs["subq-savant-1.4-free"].max_output) == (4194304, 4194304)
+    assert specs["subq-savant-1.4-free"].window_declared is True
+    assert (specs["iceman-free"].context_window, specs["iceman-free"].max_output) == (131072, 32768)
+    # The table's own capabilities survive: the listing only moves the capacities.
+    assert specs["big-pickle"].vision is True
+    assert (specs["deepseek-v4.1-flash-free"].context_window, specs["deepseek-v4.1-flash-free"].max_output) == (200000, 32000)
+    assert specs["deepseek-v4.1-flash-free"].efforts == ("disabled", "low", "high", "max")
+
+
 def test_fallback_roster_is_all_free_lane() -> None:
     provider = _provider({"data": []})
     assert provider.models()

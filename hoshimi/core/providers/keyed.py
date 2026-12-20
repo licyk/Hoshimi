@@ -58,22 +58,52 @@ def chat_row(row: dict[str, Any]) -> bool:
     return not modalities or "text" in modalities
 
 
+def _declared_limit(sources: tuple[tuple[dict[str, Any], str], ...]) -> int | None:
+    """The first positive integer one of ``sources`` states, or None."""
+    for mapping, key in sources:
+        value = mapping.get(key)
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            return value
+    return None
+
+
 def spec_from_row(model: str, provider: str, row: dict[str, Any], *, wire: str = "chat") -> ModelSpec:
     """Read only declared capabilities; limits are never borrowed across stations."""
     spec = default_spec(model, provider)
     values: dict[str, Any] = {"wire": wire}
     if isinstance(row.get("name"), str):
         values["name"] = row["name"]
-    for target, keys in {
-        "context_window": ("context_length", "context_window", "contextWindow"),
-        "max_output": ("max_output_tokens", "max_completion_tokens", "maxTokens"),
-    }.items():
-        value = next((row[k] for k in keys if isinstance(row.get(k), int) and not isinstance(row[k], bool) and row[k] > 0), None)
-        if value is not None:
-            values[target] = value
     capabilities = row.get("capabilities") or {}
     if not isinstance(capabilities, dict):
         capabilities = {}
+    limits = capabilities.get("limits")
+    limits = limits if isinstance(limits, dict) else {}
+    # Every spelling a station publishes its capacities under, most explicit
+    # first: a flat field, the OpenAI-shaped ``max_input_tokens``/``max_tokens``
+    # pair, and Copilot's nested ``capabilities.limits``. A prompt ceiling
+    # (``max_prompt_tokens``) is deliberately not a window — it bounds the
+    # request, not what the model can hold.
+    for target, sources in {
+        "context_window": (
+            (row, "context_length"),
+            (row, "context_window"),
+            (row, "contextWindow"),
+            (row, "max_input_tokens"),
+            (limits, "max_context_window_tokens"),
+        ),
+        "max_output": (
+            (row, "max_output_tokens"),
+            (row, "max_completion_tokens"),
+            (row, "maxTokens"),
+            (row, "max_tokens"),
+            (limits, "max_output_tokens"),
+        ),
+    }.items():
+        value = _declared_limit(sources)
+        if value is not None:
+            values[target] = value
+    if "context_window" in values:
+        values["window_declared"] = True
     for key in ("reasoning", "vision", "tools"):
         value = row.get(key, capabilities.get(key))
         if isinstance(value, bool):

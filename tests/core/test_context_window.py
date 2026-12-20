@@ -55,6 +55,14 @@ def test_a_learned_window_lowers_the_catalogue_s_and_none_known_is_the_default()
     assert windows.get("m") == 90_000
 
 
+def test_a_window_a_station_really_published_is_not_reported_as_a_guess() -> None:
+    """A stated 131,072 is the catalogue's answer, not the gateway's fallback."""
+    stated = replace(default_spec("m", "p"), window_declared=True)
+    assert (stated.context_window, budget(stated).source) == (FALLBACK_CONTEXT_WINDOW, "catalog")
+    # Nobody said anything: the same number is the fallback and says so.
+    assert budget(default_spec("m", "p")).source == "default"
+
+
 @pytest.mark.parametrize(
     "text",
     [
