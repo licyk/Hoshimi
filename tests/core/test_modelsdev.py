@@ -1,11 +1,12 @@
-"""models.dev: what a model is, and the limits this module refuses to borrow.
+"""models.dev: what a model is, and which station's limits may be borrowed.
 
 The upstream record is pi-free's `lib/model-metadata.ts`, in a clone that is
 gitignored. pi-free enriches context window, output ceiling, reasoning, vision
-and the thinking menu from the catalogue. This module takes two of those five,
-and the tests below are mostly about the three it leaves behind — because the
-interesting fact about porting this feature is that half of it is unsafe to
-port, and a test that only proved the happy path would never say so.
+and the thinking menu from the catalogue. This module takes two of those five
+for any id, and the two limits only from the entry whose `api` names the
+station's own host — so the tests below are mostly about what stays behind:
+a limit describing somebody else's endpoint, and the thinking menu, which
+only a station's own wire can vouch for.
 """
 
 from __future__ import annotations
@@ -22,9 +23,10 @@ from hoshimi.core.catalog import (
     default_spec,
 )
 from hoshimi.core.effort import apply_effort
-from hoshimi.core.modelsdev import ModelsDevStore, _index_of, enrich_spec
+from hoshimi.core.modelsdev import ModelsDevStore, _index_of, _limits_of, enrich_spec
 from hoshimi.core.providers.agg import AggProvider
 from hoshimi.core.providers.base import Account
+from hoshimi.core.providers.keyed import spec_from_row
 from hoshimi.core.providers.lobsterai import LobsteraiProvider
 
 # The ids Lobsterai advertises (its own `fallback_model_list`), and how the
@@ -65,6 +67,150 @@ def _provider_with(ids: list[str], *, name: str = "Test") -> Any:
             return list(self._ids)
 
     return Lane()
+
+
+# -- the station-scoped limits ---------------------------------------------- #
+#
+# models.dev's own shape for the ids MiniMax's `/v1/models` names and says
+# nothing else about: the station publishes ids alone, so this is the only
+# place its capacities are stated.
+MINIMAX_CATALOGUE = {
+    "minimax-cn": {
+        "api": "https://api.minimax.cn/anthropic/v1",
+        "models": {
+            "MiniMax-M4": {"limit": {"context": 1000000, "output": 262144}},
+            "MiniMax-M2.7": {"limit": {"context": 204800, "output": 131072}},
+        },
+    },
+    # A different station's number for an id both serve: never this one's.
+    "someone-else": {
+        "api": "https://api.someone-else.example/v1",
+        "models": {"MiniMax-M4": {"limit": {"context": 8000, "output": 512}}},
+    },
+    # No `api` at all, so it names no station and cannot be scoped to one.
+    "nameless": {"models": {"MiniMax-M4": {"limit": {"context": 4096, "output": 64}}}},
+}
+
+
+def test_limits_are_indexed_by_the_station_host_they_name() -> None:
+    index = _limits_of(MINIMAX_CATALOGUE)
+    assert set(index) == {"api.minimax.cn", "api.someone-else.example"}
+    assert index["api.minimax.cn"]["minimax-m4"] == (1000000, 262144)
+    # A station's own entry is the only one under its host.
+    assert index["api.someone-else.example"]["minimax-m4"] == (8000, 512)
+
+
+def test_a_limit_is_read_only_from_the_entry_of_the_station_asking() -> None:
+    """The property the whole feature rests on: a host names its own numbers."""
+    store = ModelsDevStore()
+    store.preload_limits(_limits_of(MINIMAX_CATALOGUE))
+    try:
+        assert store.limits("MiniMax-M4", "api.minimax.cn") == (1000000, 262144)
+        # Another station's entry is never this station's answer.
+        assert store.limits("MiniMax-M4", "api.someone-else.example") == (8000, 512)
+        # A host the catalogue does not name answers nothing.
+        assert store.limits("MiniMax-M4", "api.third.example") is None
+        # Nor does an id it never heard of at this host.
+        assert store.limits("never-heard-of-it", "api.minimax.cn") is None
+    finally:
+        store.reset()
+
+
+def test_the_smaller_limit_wins_where_two_entries_at_one_host_answer() -> None:
+    """One set too small only compacts early; one set too large overflows."""
+    index = _limits_of(
+        {
+            "a": {"api": "https://station.example/v1", "models": {"m": {"limit": {"context": 200000, "output": 64000}}}},
+            "b": {"api": "https://station.example/v2", "models": {"m": {"limit": {"context": 100000, "output": 128000}}}},
+        }
+    )
+    assert index["station.example"]["m"] == (100000, 64000)
+
+
+def test_an_implausible_or_missing_limit_reads_as_unstated() -> None:
+    index = _limits_of(
+        {
+            "a": {
+                "api": "https://station.example/v1",
+                "models": {
+                    "zero": {"limit": {"context": 0, "output": 0}},
+                    "absurd": {"limit": {"context": 10**12, "output": 4096}},
+                    "no-limit": {"reasoning": True},
+                    "not-a-number": {"limit": {"context": "large", "output": None}},
+                },
+            }
+        }
+    )
+    assert index["station.example"] == {
+        "zero": (None, None),
+        "absurd": (None, 4096),
+        "no-limit": (None, None),
+        "not-a-number": (None, None),
+    }
+
+
+def test_ids_are_matched_the_way_the_catalogue_spells_them() -> None:
+    index = _limits_of(
+        {
+            "a": {
+                "api": "https://station.example/v1",
+                "models": {
+                    "Vendor/Model-A": {"limit": {"context": 100000, "output": 100}},
+                    "Model-B-latest": {"limit": {"context": 200000, "output": 200}},
+                    "Model-C-20260101": {"limit": {"context": 300000, "output": 300}},
+                    "Model-D-1214": {"limit": {"context": 400000, "output": 400}},
+                },
+            }
+        }
+    )["station.example"]
+    assert index["model-a"] == (100000, 100)
+    assert index["model-b"] == (200000, 200)
+    assert index["model-c"] == (300000, 300)
+    # A four-digit suffix is part of the name, not a date.
+    assert index["model-d-1214"] == (400000, 400)
+
+
+def test_a_malformed_catalogue_indexes_no_limits_rather_than_raising() -> None:
+    for payload in (None, [], "x", 7, {"p": None}, {"p": {"api": 7}}, {"p": {"api": "https://h.example", "models": None}}, {"p": {"api": "https://h.example", "models": {"m": "x"}}}):
+        assert _limits_of(payload) == {}
+
+
+def test_a_row_that_states_nothing_is_answered_for_its_own_station() -> None:
+    """MiniMax's `/v1/models` rows: an id and nothing else, at a known host."""
+    store = ModelsDevStore()
+    store.preload_limits(_limits_of(MINIMAX_CATALOGUE))
+    try:
+        with _patched(store):
+            spec = spec_from_row("MiniMax-M4", "openai", {"id": "MiniMax-M4", "object": "model"}, base_url="https://api.minimax.cn/v1")
+        assert (spec.context_window, spec.max_output) == (1000000, 262144)
+        assert spec.window_declared is True
+    finally:
+        store.reset()
+
+
+def test_a_station_s_own_limits_outrank_the_catalogue() -> None:
+    """A listing that states a capacity is the station speaking for itself."""
+    store = ModelsDevStore()
+    store.preload_limits(_limits_of(MINIMAX_CATALOGUE))
+    try:
+        row = {"id": "MiniMax-M4", "max_input_tokens": 500000, "max_tokens": 8000}
+        with _patched(store):
+            spec = spec_from_row("MiniMax-M4", "openai", row, base_url="https://api.minimax.cn/v1")
+        assert (spec.context_window, spec.max_output) == (500000, 8000)
+    finally:
+        store.reset()
+
+
+def test_no_station_address_means_no_borrowed_limit() -> None:
+    """`base_url` is what scopes the lookup; without it nothing is borrowed."""
+    store = ModelsDevStore()
+    store.preload_limits(_limits_of(MINIMAX_CATALOGUE))
+    try:
+        with _patched(store):
+            spec = spec_from_row("MiniMax-M4", "openai", {"id": "MiniMax-M4"})
+        assert (spec.context_window, spec.max_output, spec.window_declared) == (FALLBACK_CONTEXT_WINDOW, FALLBACK_MAX_OUTPUT, False)
+    finally:
+        store.reset()
 
 
 # -- the snapshot ------------------------------------------------------------ #
@@ -164,7 +310,8 @@ def test_the_limits_are_never_borrowed_from_another_endpoint() -> None:
 
     The catalogue will cheerfully hand over a 1M context window for an id a
     reseller publishes; that number describes someone else's endpoint, and
-    `max_output` would reach the wire through the token budget.
+    `max_output` would reach the wire through the token budget. Without a
+    station host to scope the lookup there is no answer at all.
     """
     store = ModelsDevStore()
     store.preload({"glm-5.2": (True, False)})
@@ -175,6 +322,8 @@ def test_the_limits_are_never_borrowed_from_another_endpoint() -> None:
         assert spec.max_output == FALLBACK_MAX_OUTPUT
         assert spec.efforts == ()
         assert spec.effort_patch is None
+        assert store.limits("glm-5.2", None) is None
+        assert store.limits("glm-5.2", "someone-else.example") is None
     finally:
         store.reset()
 

@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from dataclasses import replace
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
 from hoshimi.core.catalog import ModelSpec, default_spec
 from hoshimi.core.errors import ValidationError
-from hoshimi.core.modelsdev import enrich_spec
+from hoshimi.core.modelsdev import enrich_spec, station_limits
 from hoshimi.core.providers.base import Account, ProviderError
 from hoshimi.core.providers.catalog_profiles import CATALOG_PROFILES, CatalogProfile, discover_catalog
 from hoshimi.core.providers.openai_compat import OpenAiCompatProvider
@@ -67,8 +68,26 @@ def _declared_limit(sources: tuple[tuple[dict[str, Any], str], ...]) -> int | No
     return None
 
 
-def spec_from_row(model: str, provider: str, row: dict[str, Any], *, wire: str = "chat") -> ModelSpec:
-    """Read only declared capabilities; limits are never borrowed across stations."""
+def _host_of(base_url: str | None) -> str | None:
+    """The station's own host, which is what scopes a borrowed limit."""
+    if not isinstance(base_url, str) or not base_url.strip():
+        return None
+    try:
+        return urlsplit(base_url.strip()).hostname
+    except ValueError:
+        return None
+
+
+def spec_from_row(model: str, provider: str, row: dict[str, Any], *, wire: str = "chat", base_url: str | None = None) -> ModelSpec:
+    """Read only declared capabilities; limits are never borrowed across stations.
+
+    A station's own capacities are the authority. Where it states none,
+    ``base_url``'s host may still be answered by models.dev's entry *for that
+    same host* — a station the catalogue describes by name, never a flat id
+    picked up from whichever reseller published one first. A host the
+    catalogue does not carry answers nothing, and the spec keeps the gateway's
+    own defaults.
+    """
     spec = default_spec(model, provider)
     values: dict[str, Any] = {"wire": wire}
     if isinstance(row.get("name"), str):
@@ -102,6 +121,15 @@ def spec_from_row(model: str, provider: str, row: dict[str, Any], *, wire: str =
         value = _declared_limit(sources)
         if value is not None:
             values[target] = value
+    # What the station left unsaid, the catalogue may state for this very host.
+    if base_url is not None and ("context_window" not in values or "max_output" not in values):
+        stated = station_limits(model, _host_of(base_url))
+        if stated is not None:
+            context, output = stated
+            if "context_window" not in values and context is not None:
+                values["context_window"] = context
+            if "max_output" not in values and output is not None:
+                values["max_output"] = output
     if "context_window" in values:
         values["window_declared"] = True
     for key in ("reasoning", "vision", "tools"):
@@ -211,12 +239,29 @@ class KeyedProvider(OpenAiCompatProvider):
     def catalog_url(self, account: Account) -> str:
         return f"{self.base_url}{self.models_path}"
 
+    def endpoint_base(self, account: Account | None) -> str:
+        """The address this lane lists ``account`` at; a subclass narrows it."""
+        return str((account.get("base_url") if account is not None else None) or self.base_url).rstrip("/")
+
     def fallback_models(self) -> list[str]:
         return list(self.listing_rows)
+
+    def row_base_url(self, model: str) -> str | None:
+        """The station address the row for ``model`` was listed at.
+
+        A lane whose accounts sit on different stations has one row per model,
+        taken from the first account that offered it — so the address that
+        scopes a limit this station did not state is that same account's, not
+        whichever address the lane happens to default to.
+        """
+        owner = next((account for account in self.inference_accounts() if model in self._account_rows.get(account.id, {})), None)
+        return self.endpoint_base(owner) if owner is not None else self.base_url
 
     def specs(self) -> dict[str, ModelSpec]:
         models = self.models()
         return {
-            model: self._restored_specs[model] if self.catalog_failed and model in self._restored_specs else spec_from_row(model, self.id, self.listing_rows.get(model, {}))
+            model: self._restored_specs[model]
+            if self.catalog_failed and model in self._restored_specs
+            else spec_from_row(model, self.id, self.listing_rows.get(model, {}), base_url=self.row_base_url(model))
             for model in models
         }

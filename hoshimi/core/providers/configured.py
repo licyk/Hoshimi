@@ -178,7 +178,7 @@ class ConfiguredProvider(KeyedProvider):
     def specs(self) -> dict[str, ModelSpec]:
         rows = {
             model: replace(
-                spec_from_row(model, self.id, self.listing_rows.get(model, {})),
+                spec_from_row(model, self.id, self.listing_rows.get(model, {}), base_url=self.row_base_url(model)),
                 wire=self.wire_for(model, next((a for a in self.accounts if model in self._account_rows.get(a.id, {})), None)),
             )
             for model in self.models()

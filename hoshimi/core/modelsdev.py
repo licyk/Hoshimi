@@ -1,4 +1,4 @@
-"""What a model *is*, according to models.dev — never what a station will allow.
+"""What a model *is*, according to models.dev — and, per station, what it will hold.
 
 A station's own listing names ids and nothing else, so a lane with no vetted
 capability table reports every model as inert: not vision, not reasoning. This
@@ -9,19 +9,24 @@ module fills that in from models.dev, which pi-free also does
 Those are properties of the *model*. `glm-5v-turbo` takes an image whether
 LobsterAI proxies it or SambaNova does.
 
-**What is deliberately not taken:** the context window, the output ceiling, and
-the thinking menu. Those are properties of an *endpoint*, and models.dev indexes
-by a flat id across 226 providers, so the same id answers with whatever limits
-one particular reseller publishes. Probing the catalogue for the ids Hoshimi
-actually serves shows the shape of the problem plainly: `deepseek-v4-flash`
-comes back as a 1M-context model because that is Sensenova's number,
-`qwen3.7-max` as 1M because that is Alibaba's token plan, and `kimi-k2.7-code`
-returns an output ceiling equal to its context, which is a plan artifact rather
-than a model. Reporting any one of those as *this station's* limit would be a
-number nobody measured, presented as fact — and `max_output` is worse than a
-label here, because it reaches the wire through the token budget.
+**What is taken, per station:** the context window and the output ceiling —
+but only from the catalogue entry whose ``api`` names *this station's own
+host*. That host match is the whole safety property, and it is what separates
+this from the flat-id lookup the two facts above use. models.dev indexes by a
+flat id across hundreds of providers, so the same id answers with whatever
+limits one particular reseller publishes: `deepseek-v4-flash` comes back as a
+1M-context model because that is Sensenova's number and `qwen3.7-max` as 1M
+because that is Alibaba's token plan. A station whose host the catalogue does
+not name therefore still gets no limit at all, rather than somebody else's
+number presented as fact.
 
-The thinking menu is left out for a second reason: a menu is a claim about what
+Where a station does publish its own limits, those outrank this: a listing
+that states a capacity is the station speaking for itself, and models.dev is
+not a better source than that. Where several catalogue entries at one host
+answer for one id, the smaller limit wins — one set too small only compacts
+early, one set too large overflows at the wire.
+
+**What is still not taken:** the thinking menu. A menu is a claim about what
 the wire accepts, and every menu Hoshimi ships was verified against that
 station's own behaviour (C17–C19). models.dev cannot verify anything about the
 station in front of us.
@@ -38,6 +43,8 @@ import logging
 import threading
 import time
 from dataclasses import dataclass, replace
+from typing import Any
+from urllib.parse import urlsplit
 
 from hoshimi.core.catalog import ModelSpec
 from hoshimi.core.net.client import NetworkClient, operation
@@ -51,6 +58,10 @@ MODELS_DEV_URL = "https://models.dev/api.json"
 FETCH_TIMEOUT = 8.0
 CACHE_TTL = 300.0
 """pi-free refreshes on the same five-minute window."""
+
+PLAUSIBLE_CONTEXT_WINDOW = range(1_024, 20_000_001)
+"""A context window outside this range is not one: a catalogue's stray `0` or
+its `10**12` is read as unstated rather than believed."""
 
 SNAPSHOT: dict[str, tuple[bool, bool]] = {
     # Bundled so an install with no egress still gets real facts. Generated from
@@ -89,6 +100,81 @@ class ModelFacts:
     source: str
 
 
+def _positive_int(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = int(value)
+    return number if number > 0 else None
+
+
+def _normalized_model_id(model: str) -> str:
+    """``model`` as models.dev's own ids are compared.
+
+    Lowercase, after its last ``/``, without a trailing ``-latest`` and
+    without a trailing ``-YYYYMMDD`` date — so `MiniMax-M4` and `minimax-m4`
+    are one id, while a four-digit suffix (`-1214`) is part of the name.
+    """
+    text = str(model or "").strip().lower().rsplit("/", 1)[-1]
+    text = text.removesuffix("-latest")
+    head, dash, tail = text.rpartition("-")
+    if dash and head and len(tail) == 8 and tail.isdigit():
+        return head
+    return text
+
+
+def _smaller(left: int | None, right: int | None) -> int | None:
+    """The smaller of two limits, and an unstated one never hides a stated one."""
+    if left is None:
+        return right
+    if right is None:
+        return left
+    return min(left, right)
+
+
+def _limits_of(payload: object) -> dict[str, dict[str, tuple[int | None, int | None]]]:
+    """`host -> id -> (context, output)`, for the entries that name that host.
+
+    A provider entry counts for a station only when its ``api`` names that
+    station's own host; every other entry is somebody else's endpoint and is
+    not indexed at all.
+    """
+    index: dict[str, dict[str, tuple[int | None, int | None]]] = {}
+    if not isinstance(payload, dict):
+        return index
+    for provider in payload.values():
+        if not isinstance(provider, dict):
+            continue
+        api = provider.get("api")
+        models = provider.get("models")
+        if not isinstance(api, str) or not isinstance(models, dict):
+            continue
+        try:
+            host = urlsplit(api).hostname
+        except ValueError:
+            continue
+        if not host:
+            continue
+        station = index.setdefault(host.lower(), {})
+        for model_id, model in models.items():
+            if not isinstance(model, dict):
+                continue
+            limits = model.get("limit")
+            limits = limits if isinstance(limits, dict) else {}
+            context = _positive_int(limits.get("context"))
+            if context is not None and context not in PLAUSIBLE_CONTEXT_WINDOW:
+                context = None
+            output = _positive_int(limits.get("output"))
+            key = _normalized_model_id(str(model_id))
+            if not key:
+                continue
+            known = station.get(key)
+            station[key] = (context, output) if known is None else (_smaller(known[0], context), _smaller(known[1], output))
+        if not station:
+            # An entry that names a host and no model answers nothing for it.
+            del index[host.lower()]
+    return index
+
+
 class ModelsDevStore:
     """The live catalogue, plus the snapshot that answers when it cannot be had."""
 
@@ -98,11 +184,21 @@ class ModelsDevStore:
         self.ttl = float(ttl)
         self._lock = threading.Lock()
         self._index: dict[str, tuple[bool, bool]] = {}
+        self._limits: dict[str, dict[str, tuple[int | None, int | None]]] = {}
+        self._pending_limits: dict[str, dict[str, tuple[int | None, int | None]]] = {}
         self._fetched_at = 0.0
         self._refreshing = False
         self.network = NetworkPolicy()
 
     # -- the live half ----------------------------------------------------- #
+    def _refresh_if_stale(self) -> None:
+        """Start one background fetch when the copy in hand is old or absent."""
+        with self._lock:
+            stale = not (self._fetched_at > 0.0 and time.time() - self._fetched_at < self.ttl)
+            in_flight = self._refreshing
+        if stale and not in_flight:
+            self._start_refresh()
+
     def facts(self, model_id: str) -> ModelFacts | None:
         """The facts for one id, never blocking on the network.
 
@@ -118,18 +214,29 @@ class ModelsDevStore:
         snapshot = SNAPSHOT.get(key)
         with self._lock:
             live = self._index.get(key)
-            fresh = self._fetched_at > 0.0 and time.time() - self._fetched_at < self.ttl
-            stale = not fresh
-            in_flight = self._refreshing
-
-        if stale and not in_flight:
-            self._start_refresh()
+        self._refresh_if_stale()
 
         if live is not None:
             return ModelFacts(reasoning=live[0], vision=live[1], source="live")
         if snapshot is not None:
             return ModelFacts(reasoning=snapshot[0], vision=snapshot[1], source="snapshot")
         return None
+
+    def limits(self, model_id: str, host: str | None) -> tuple[int | None, int | None] | None:
+        """What models.dev states this id holds *at the station `host` names*.
+
+        ``None`` when the catalogue says nothing about this id at this host —
+        which is the answer for every station it does not carry, and the reason
+        a limit never crosses from one station to another. Never blocks: the
+        same background fetch that answers :meth:`facts` answers this.
+        """
+        key = _normalized_model_id(model_id)
+        station = str(host or "").strip().lower()
+        if not key or not station:
+            return None
+        self._refresh_if_stale()
+        with self._lock:
+            return self._limits.get(station, {}).get(key)
 
     def _start_refresh(self) -> None:
         """Fetch the catalogue on a daemon thread; a failure is simply next time."""
@@ -148,6 +255,7 @@ class ModelsDevStore:
                     self._refreshing = False
             with self._lock:
                 self._index = index
+                self._limits = self._pending_limits
             logger.debug("models.dev: %d ids", len(index))
 
         threading.Thread(target=work, name="hoshimi-models-dev", daemon=True).start()
@@ -157,6 +265,9 @@ class ModelsDevStore:
             response = client.get(self.url, headers={"User-Agent": "hoshimi/1.0"}, follow_redirects=True)
             response.raise_for_status()
             payload = response.json()
+        # The station-scoped limits ride along with the same document, so one
+        # request answers both halves.
+        self._pending_limits = _limits_of(payload)
         return _index_of(payload)
 
     # -- testing seams ----------------------------------------------------- #
@@ -166,9 +277,17 @@ class ModelsDevStore:
             self._index = dict(index)
             self._fetched_at = time.time() if now is None else now
 
+    def preload_limits(self, index: dict[str, dict[str, tuple[int | None, int | None]]], *, now: float | None = None) -> None:
+        """Install the station-scoped limits as though a fetch had landed."""
+        with self._lock:
+            self._limits = {str(host).lower(): dict(models) for host, models in index.items()}
+            self._fetched_at = time.time() if now is None else now
+
     def reset(self) -> None:
         with self._lock:
             self._index = {}
+            self._limits = {}
+            self._pending_limits = {}
             self._fetched_at = 0.0
             self._refreshing = False
 
@@ -199,6 +318,15 @@ def _index_of(payload: object) -> dict[str, tuple[bool, bool]]:
 
 MODELSDEV = ModelsDevStore()
 """The process-wide catalogue the spec layer reads."""
+
+
+def station_limits(model_id: str, host: str | None) -> tuple[int | None, int | None] | None:
+    """The capacities models.dev states for ``model_id`` at the station ``host``.
+
+    The lookup goes through the module's store at call time, so a test that
+    swaps the store swaps this too.
+    """
+    return MODELSDEV.limits(model_id, host)
 
 
 def enrich_spec(spec: ModelSpec, *, declared: bool = False) -> ModelSpec:
