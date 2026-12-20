@@ -239,9 +239,9 @@ class KeyedProvider(OpenAiCompatProvider):
     def catalog_url(self, account: Account) -> str:
         return f"{self.base_url}{self.models_path}"
 
-    def endpoint_base(self, account: Account | None) -> str:
+    def endpoint_base(self, account: Account) -> str:
         """The address this lane lists ``account`` at; a subclass narrows it."""
-        return str((account.get("base_url") if account is not None else None) or self.base_url).rstrip("/")
+        return str(account.get("base_url") or self.base_url).rstrip("/")
 
     def fallback_models(self) -> list[str]:
         return list(self.listing_rows)
