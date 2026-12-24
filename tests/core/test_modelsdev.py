@@ -171,7 +171,16 @@ def test_ids_are_matched_the_way_the_catalogue_spells_them() -> None:
 
 
 def test_a_malformed_catalogue_indexes_no_limits_rather_than_raising() -> None:
-    for payload in (None, [], "x", 7, {"p": None}, {"p": {"api": 7}}, {"p": {"api": "https://h.example", "models": None}}, {"p": {"api": "https://h.example", "models": {"m": "x"}}}):
+    for payload in (
+        None,
+        [],
+        "x",
+        7,
+        {"p": None},
+        {"p": {"api": 7}},
+        {"p": {"api": "https://h.example", "models": None}},
+        {"p": {"api": "https://h.example", "models": {"m": "x"}}},
+    ):
         assert _limits_of(payload) == {}
 
 

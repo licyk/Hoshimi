@@ -474,7 +474,4 @@ class OpencodeProvider(OpenAiCompatProvider):
         """The listing's own limits plus the local capability table and endpoint."""
         models = self.models()  # discovery is what fills ``_catalog_rows``
         rows = getattr(self, "_catalog_rows", {})
-        return {
-            model_id: opencode_spec(model_id, self.id, wire=self.model_wire(model_id), row=rows.get(model_id) or rows.get(base_model_id(model_id)))
-            for model_id in models
-        }
+        return {model_id: opencode_spec(model_id, self.id, wire=self.model_wire(model_id), row=rows.get(model_id) or rows.get(base_model_id(model_id))) for model_id in models}

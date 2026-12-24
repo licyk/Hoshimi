@@ -192,7 +192,7 @@ class _Parser:
         elif self.mode == "started" and trimmed.startswith(ENVIRONMENT_ID_MARKER):
             if self.environment_id is not None:
                 raise _invalid_hunk("expected one nonempty Environment ID", self.line_number)
-            environment_id = trimmed[len(ENVIRONMENT_ID_MARKER):].strip()
+            environment_id = trimmed[len(ENVIRONMENT_ID_MARKER) :].strip()
             if not environment_id:
                 raise _invalid_hunk("expected one nonempty Environment ID", self.line_number)
             self.environment_id = environment_id
