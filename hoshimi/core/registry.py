@@ -291,6 +291,22 @@ class Registry:
             return None
         return provider.specs().get(upstream_model)
 
+    def served_model(self, model: str) -> str:
+        """The ``model`` a reply should name for a request for ``model``.
+
+        The request as asked when the lane has no better name for it (most
+        stations echo the id). Qoder's listing names each model and its own
+        client answers with that display name, so its lane does too.
+        """
+        try:
+            provider, upstream_model = self.resolve(model)
+        except ModelNotFoundError:
+            return model
+        try:
+            return provider.served_model(upstream_model)
+        except Exception:  # noqa: BLE001 - naming never fails a turn
+            return model
+
     # -- catalogue -------------------------------------------------------- #
     @staticmethod
     def _advertised(pairs: Iterable[tuple[str, str]]) -> Iterator[tuple[str, str, str]]:

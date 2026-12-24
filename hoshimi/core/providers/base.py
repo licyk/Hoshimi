@@ -576,6 +576,16 @@ class Provider(ABC):
         """Supply upstream credentials for a supported native Messages endpoint."""
         return {}
 
+    def served_model(self, model: str) -> str:
+        """The ``model`` a reply names for a request for ``model``.
+
+        Most stations echo the id the caller asked for. A station whose
+        listing names each model (Qoder: ``GLM-5.3`` for the key ``gmodel``)
+        says that display name instead, as its own client does; the id is
+        the fallback when the listing names none or names the same thing.
+        """
+        return model
+
     def request_extensions(self, account: Account) -> dict[str, Any]:
         """Per-request transport hints, by the account the request will use.
 

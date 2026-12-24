@@ -21,6 +21,8 @@ import pytest
 
 from hoshimi.core.login.common import LoginError, LoginReporter
 from hoshimi.core.login.qodercli import start_qodercli_login
+from hoshimi.core.providers.base import Account
+from hoshimi.core.providers.qodercli import QoderCliProvider
 from hoshimi.core.qoder import auth, catalog, cosy, encoding, protocol, usage
 from hoshimi.core.qoder.region import CN, GLOBAL, SITES, site_of
 
@@ -314,6 +316,23 @@ def test_catalogue_refresh_signs_with_the_desktop_identity_and_caches(tmp_path: 
     assert cat.ids() == ["dfmodel"]
     again = catalog.ModelCatalog(GLOBAL, path=tmp_path / "m.json")
     assert again.ids() == ["dfmodel"]
+
+
+def test_served_model_is_the_display_name_else_the_key(tmp_path: Path) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"app": [{"key": "gmodel", "display_name": "GLM-5.3", "enable": True}, {"key": "xmodel", "display_name": "xmodel", "enable": True}]},
+        )
+
+    creds = cosy.CosyCredentials(user_id="u", auth_token="jt", machine_id="m")
+    account = Account({"access_token": "jt", "uid": "u", "machine_id": "m", "expires_at": str(9_999_999_999_999)}, provider_id="qodercli")
+    provider = QoderCliProvider(mock_client(handler), [account])
+    provider.catalog = catalog.ModelCatalog(GLOBAL, path=tmp_path / "m.json")
+    assert provider.catalog.refresh(mock_client(handler), creds) is True
+    assert provider.served_model("gmodel") == "GLM-5.3"
+    assert provider.served_model("xmodel") == "xmodel"
+    assert provider.served_model("unknown") == "unknown"
 
 
 # -- protocol ------------------------------------------------------------------ #

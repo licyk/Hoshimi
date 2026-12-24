@@ -184,12 +184,13 @@ def create_message(
         exc.message = f"{provider.id}: {exc.message}"
         raise
     model, chat = prepare_request(services, chat)
+    served = services.registry.served_model(model)
     upstream = tracked_chunks(services, model, chat, origin="messages", stream=bool(body.get("stream", False)), identity=InferenceIdentity.from_headers(request.headers))
     message_id = new_message_id()
     headers = {"request-id": message_id}
     if not body.get("stream", False):
         try:
-            message = aggregate_messages(emit_messages_events(upstream, model=model, message_id=message_id))
+            message = aggregate_messages(emit_messages_events(upstream, model=served, message_id=message_id))
         except UpstreamStreamFailure as exc:
             raise UpstreamError(str(exc)) from None
         finally:
@@ -204,7 +205,7 @@ def create_message(
     if first.get("type") == "error":
         _close(upstream)
         raise UpstreamError(str(first.get("error") or "Upstream stream failed."))
-    events = emit_messages_events(chain([first], upstream), model=model, message_id=message_id)
+    events = emit_messages_events(chain([first], upstream), model=served, message_id=message_id)
     return StreamingResponse(with_heartbeats(_sse(events, upstream)), media_type="text/event-stream", headers={**headers, "Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 

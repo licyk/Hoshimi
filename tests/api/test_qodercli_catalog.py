@@ -63,3 +63,33 @@ def test_first_catalogue_reads_live_qoder_efforts(route):
             assert row["effort_default"] == "high"
             assert [effort["id"] for effort in row["efforts"] if effort["is_default"]] == ["high"]
         assert len(requests) == 1
+
+
+def test_a_qoder_reply_names_the_listing_display_name():
+    """The reply's model is the display name from the listing, as magpie's
+    plugin answers, while the requested key stays the id."""
+    frames = [
+        "data:" + json.dumps({"headers": {}, "body": json.dumps({"choices": [{"index": 0, "delta": {"content": "pong"}}]}), "statusCodeValue": 200}),
+        "data:" + json.dumps({"headers": {}, "body": "[DONE]", "statusCodeValue": 200}),
+    ]
+
+    def upstream(request):
+        if request.url.path.endswith("/model/list"):
+            return httpx.Response(200, json={"app": [{"key": "gmodel", "display_name": "GLM-5.3", "enable": True}]})
+        if request.url.path.endswith("/agent_chat_generation"):
+            return httpx.Response(200, content="\n".join(frames).encode(), headers={"Content-Type": "text/event-stream"})
+        return httpx.Response(404)
+
+    http = httpx.Client(transport=httpx.MockTransport(upstream))
+    account = Account({"access_token": "jt-1", "uid": "user", "machine_id": "machine", "expires_at": str(9_999_999_999_999)})
+    provider = QoderCliCnProvider(http, [account])
+    services = Services(settings=Settings(check_updates=False), registry=Registry({provider.id: provider}, client=http))
+    with TestClient(create_app(services, serve_ui=False), base_url="http://localhost") as client:
+        listed = client.get("/v1/models").json()["data"]
+        row = next(row for row in listed if row["id"] == "gmodel")
+        assert row["display_name"] == "GLM-5.3"
+        reply = client.post("/v1/chat/completions", json={"model": "gmodel", "messages": [{"role": "user", "content": "hi"}], "stream": False})
+        assert reply.status_code == 200 and reply.json()["model"] == "GLM-5.3"
+        stream = client.post("/v1/chat/completions", json={"model": "qodercli-cn/gmodel", "messages": [{"role": "user", "content": "hi"}], "stream": True})
+        first = next(line for line in stream.text.splitlines() if line.startswith("data: "))
+        assert json.loads(first[len("data: ") :])["model"] == "GLM-5.3"

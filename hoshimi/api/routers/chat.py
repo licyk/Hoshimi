@@ -73,13 +73,14 @@ def create_chat_completion(
 def chat_completion(services: Services, body: dict[str, Any], *, origin: str, identity: InferenceIdentity | None = None) -> Any:
     """One Chat Completions turn; ``origin`` is what the usage stats file it under."""
     model, body = prepare_request(services, body)
+    served = services.registry.served_model(model)
     stream = bool(body.get("stream", True))
 
     completion_id = new_completion_id()
     created = int(time.time())
     chunks = emit_chat_chunks(
         tracked_chunks(services, model, body, origin=origin, stream=stream, identity=identity),
-        model=model,
+        model=served,
         completion_id=completion_id,
         created=created,
     )
@@ -93,7 +94,7 @@ def chat_completion(services: Services, body: dict[str, Any], *, origin: str, id
             "id": completion_id,
             "object": "chat.completion",
             "created": created,
-            "model": model,
+            "model": served,
             "choices": [
                 {
                     "index": 0,
@@ -121,6 +122,7 @@ def create_response(
     except ResponsesRequestError as exc:
         raise ValidationError(str(exc)) from None
     model, chat_body = prepare_request(services, chat_body)
+    served = services.registry.served_model(model)
     stream = bool(body.get("stream", True))
 
     response_id = new_response_id()
@@ -130,11 +132,11 @@ def create_response(
 
     if not stream:
         try:
-            payload = aggregate_responses(chunks, model=model, response_id=response_id, created=created, custom_tools=custom_tools)
+            payload = aggregate_responses(chunks, model=served, response_id=response_id, created=created, custom_tools=custom_tools)
         except UpstreamStreamFailure as exc:
             raise UpstreamError(str(exc)) from None
         return _finish_non_stream(restore_response_tool_names(payload, tool_names))
 
-    events = emit_responses_events(chunks, model=model, response_id=response_id, created=created, custom_tools=custom_tools)
+    events = emit_responses_events(chunks, model=served, response_id=response_id, created=created, custom_tools=custom_tools)
     restored = (restore_response_tool_names(event, tool_names) for event in events)
     return StreamingResponse(_sse(restored, kind="responses"), media_type=SSE_MEDIA_TYPE)

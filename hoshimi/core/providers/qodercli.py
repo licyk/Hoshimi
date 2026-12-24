@@ -340,6 +340,21 @@ class QoderCliProvider(Provider):
             raise ModelGone(404, f"{self.id}: the catalogue does not list '{model}'")
         return entry
 
+    def served_model(self, model: str) -> str:
+        """The model's display name from the listing (magpie's ``servedName``),
+        when it has one that is not just the key."""
+        entry = self.catalog.entry_for(model)
+        if entry is None:
+            try:
+                self.models()
+            except Exception:  # noqa: BLE001 - a name is never worth failing a turn for
+                return model
+            entry = self.catalog.entry_for(model)
+        if entry is None:
+            return model
+        name = (entry.name or "").strip()
+        return name if name and name != entry.key else model
+
     # -- inference --------------------------------------------------------- #
     def stream_raw(self, account: Account, model: str, body: dict[str, Any]) -> Iterator[dict[str, Any]]:
         """One turn as the plugin's ``ask``."""
