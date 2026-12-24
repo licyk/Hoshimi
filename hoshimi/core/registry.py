@@ -11,6 +11,7 @@ from typing import Any
 
 import httpx
 
+from hoshimi.core import model_names
 from hoshimi.core.catalog import ModelSpec
 from hoshimi.core.discovery import CatalogDiscovery
 from hoshimi.core.effort import apply_effort
@@ -61,18 +62,14 @@ class Registry:
 
         head, sep, tail = requested.partition("/")
         if sep and head in self.providers and tail:
-            return self.providers[head], tail
+            provider = self.providers[head]
+            return provider, model_names.upstream_key(provider, tail)
 
         # Bare model name: prefer the provider order, then any provider that
         # advertises it, then a single-provider deployment (blind passthrough).
-        for provider_id in self._order():
-            provider = self.providers[provider_id]
-            if requested in provider.models():
-                return provider, requested
-
-        hits = [pid for pid in self._order() if requested in self.providers[pid].models()]
-        if len(hits) == 1:
-            return self.providers[hits[0]], requested
+        owned = model_names.claim((self.providers[pid] for pid in self._order()), requested)
+        if owned is not None:
+            return owned
 
         # No catalogue match: if exactly one provider is enabled, pass through.
         ordered = self._order()
@@ -119,9 +116,10 @@ class Registry:
             # A caller that named the lane has already chosen; answering from
             # another station would be answering a request it did not make.
             provider = self.providers[head]
-            prepared = self._prepare(provider, tail, body)
-            self._refuse_dead(provider, tail)
-            return self._guarded(provider, tail, prepared, on_route)
+            key = model_names.upstream_key(provider, tail)
+            prepared = self._prepare(provider, key, body)
+            self._refuse_dead(provider, key)
+            return self._guarded(provider, key, prepared, on_route)
         first, upstream_model = self.resolve(requested)
         chain = self._fallback_chain(first, upstream_model)
         # A lane that already said it does not know this id is passed over
@@ -160,7 +158,7 @@ class Registry:
         """
         with self._preferred_lock:
             preferred = self._preferred.get(model)
-        carrying = [(provider_id, provider) for provider_id, provider in self.ordered_providers() if provider is first or model in provider.models()]
+        carrying = [(provider_id, provider) for provider_id, provider in self.ordered_providers() if provider is first or model_names.find_key(provider, model) is not None]
         if not carrying:
             return [first]
         start = next((index for index, (provider_id, _provider) in enumerate(carrying) if provider_id == preferred), None)
@@ -181,23 +179,24 @@ class Registry:
         def run() -> Iterator[dict[str, Any]]:
             last_error: Exception | None = None
             for provider in chain:
+                key = model_names.upstream_key(provider, model)
                 try:
-                    prepared = self._prepare(provider, model, body)
-                    self._refuse_dead(provider, model)
+                    prepared = self._prepare(provider, key, body)
+                    self._refuse_dead(provider, key)
                 except ModelUnavailableError as exc:
                     last_error = exc
                     continue
                 answered = False
                 try:
-                    for chunk in provider.stream(model, prepared, on_route=on_route):
+                    for chunk in provider.stream(key, prepared, on_route=on_route):
                         if not answered:
                             answered = True
-                            self._remember(provider, model)
-                            self.dead_models.clear(provider.id, model)
+                            self._remember(provider, key)
+                            self.dead_models.clear(provider.id, key)
                         yield chunk
                     return
                 except ModelGone as exc:
-                    self.dead_models.strike(provider.id, model, reason=f"HTTP {exc.status}")
+                    self.dead_models.strike(provider.id, key, reason=f"HTTP {exc.status}")
                     if answered:
                         raise
                     last_error = exc
@@ -205,7 +204,7 @@ class Registry:
                 except ProviderError as exc:
                     if answered or not self._worth_another_lane(exc):
                         raise
-                    logger.warning("%s/%s failed on every account (%s); trying the next lane", provider.id, model, exc.code)
+                    logger.warning("%s/%s failed on every account (%s); trying the next lane", provider.id, key, exc.code)
                     last_error = exc
                     continue
             if last_error is not None:
@@ -291,25 +290,23 @@ class Registry:
             return None
         return provider.specs().get(upstream_model)
 
-    def served_model(self, model: str) -> str:
-        """The ``model`` a reply should name for a request for ``model``.
+    def public_id(self, provider_id: str, key: str) -> str:
+        """The id the catalogue advertises for a lane's model ``key``."""
+        provider = self.providers.get(provider_id)
+        return model_names.public_id(provider, key) if provider is not None else key
 
-        The request as asked when the lane has no better name for it (most
-        stations echo the id). Qoder's listing names each model and its own
-        client answers with that display name, so its lane does too.
-        """
+    def served_model(self, model: str) -> str:
+        """The ``model`` a reply should name for a request for ``model``:
+        the id the catalogue advertises (a lane's display name when it has
+        one, the key otherwise), or the request as asked when unroutable."""
         try:
             provider, upstream_model = self.resolve(model)
         except ModelNotFoundError:
             return model
-        try:
-            return provider.served_model(upstream_model)
-        except Exception:  # noqa: BLE001 - naming never fails a turn
-            return model
+        return model_names.public_id(provider, upstream_model)
 
     # -- catalogue -------------------------------------------------------- #
-    @staticmethod
-    def _advertised(pairs: Iterable[tuple[str, str]]) -> Iterator[tuple[str, str, str]]:
+    def _advertised(self, pairs: Iterable[tuple[str, str]]) -> Iterator[tuple[str, str, str]]:
         """(advertised id, provider, upstream name), bare names first.
 
         A bare model name belongs to the first lane that lists it — the rule
@@ -325,25 +322,18 @@ class Registry:
         the bare id still goes to the same lane, and every added entry is
         additive. Bare names are collected first, so an alias is never handed
         out for a name some lane really does publish in that form.
+
+        ``pairs`` are (provider id, name) where the name is the lane's key;
+        the public-name layer (:mod:`hoshimi.core.model_names`) translates
+        each to what the lane advertises, with a translated name that
+        collides with a real id published as ``provider/name``.
         """
-        pairs = list(pairs)
-        owner: dict[str, str] = {}
-        for provider_id, name in pairs:
-            owner.setdefault(name, provider_id)
-
-        # Bare ids, in the order this has always emitted them.
-        for name, provider_id in owner.items():
-            yield name, provider_id, name
-
-        emitted = set(owner)
-        for provider_id, name in pairs:
-            if owner[name] == provider_id:
-                continue
-            alias = f"{provider_id}/{name}"
-            if alias in emitted:
-                continue
-            emitted.add(alias)
-            yield alias, provider_id, name
+        entries = []
+        for provider_id, key in pairs:
+            provider = self.providers.get(provider_id)
+            public = model_names.public_id(provider, key) if provider is not None else key
+            entries.append((provider_id, public, key, public == key))
+        yield from model_names.listed(entries)
 
     def _listing(self) -> Iterator[tuple[str, str, str]]:
         """(advertised id, provider, upstream name) for the whole catalogue."""

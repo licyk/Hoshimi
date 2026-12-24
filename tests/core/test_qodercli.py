@@ -318,7 +318,7 @@ def test_catalogue_refresh_signs_with_the_desktop_identity_and_caches(tmp_path: 
     assert again.ids() == ["dfmodel"]
 
 
-def test_served_model_is_the_display_name_else_the_key(tmp_path: Path) -> None:
+def test_public_model_id_is_the_display_name_else_the_key(tmp_path: Path) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200,
@@ -330,9 +330,11 @@ def test_served_model_is_the_display_name_else_the_key(tmp_path: Path) -> None:
     provider = QoderCliProvider(mock_client(handler), [account])
     provider.catalog = catalog.ModelCatalog(GLOBAL, path=tmp_path / "m.json")
     assert provider.catalog.refresh(mock_client(handler), creds) is True
-    assert provider.served_model("gmodel") == "GLM-5.3"
-    assert provider.served_model("xmodel") == "xmodel"
-    assert provider.served_model("unknown") == "unknown"
+    assert provider.public_model_id("gmodel") == "GLM-5.3"
+    assert provider.public_model_id("xmodel") == "xmodel"
+    assert provider.public_model_id("unknown") == "unknown"
+    assert provider.upstream_model_key("GLM-5.3") == "gmodel"
+    assert provider.upstream_model_key("gmodel") == "gmodel"
 
 
 # -- protocol ------------------------------------------------------------------ #

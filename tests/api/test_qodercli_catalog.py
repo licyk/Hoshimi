@@ -57,7 +57,7 @@ def test_first_catalogue_reads_live_qoder_efforts(route):
                 rows = next(event["provider"]["data"] for event in events if event["type"] == "provider")
             else:
                 rows = response.json()["data"]
-            row = next(row for row in rows if row["id"] == "dfmodel")
+            row = next(row for row in rows if row["id"] == "DeepSeek-Flash")
             assert row["reasoning"] is True
             assert [effort["id"] for effort in row["efforts"]] == ["low", "high", "max", "none"]
             assert row["effort_default"] == "high"
@@ -86,10 +86,12 @@ def test_a_qoder_reply_names_the_listing_display_name():
     services = Services(settings=Settings(check_updates=False), registry=Registry({provider.id: provider}, client=http))
     with TestClient(create_app(services, serve_ui=False), base_url="http://localhost") as client:
         listed = client.get("/v1/models").json()["data"]
-        row = next(row for row in listed if row["id"] == "gmodel")
-        assert row["display_name"] == "GLM-5.3"
-        reply = client.post("/v1/chat/completions", json={"model": "gmodel", "messages": [{"role": "user", "content": "hi"}], "stream": False})
-        assert reply.status_code == 200 and reply.json()["model"] == "GLM-5.3"
+        # the public id is the listing's display name; the raw key still routes
+        row = next(row for row in listed if row["id"] == "GLM-5.3")
+        assert row["display_name"] == "GLM-5.3" and row["owned_by"] == "qodercli-cn"
+        for requested in ("GLM-5.3", "gmodel", "qodercli-cn/gmodel"):
+            reply = client.post("/v1/chat/completions", json={"model": requested, "messages": [{"role": "user", "content": "hi"}], "stream": False})
+            assert reply.status_code == 200 and reply.json()["model"] == "GLM-5.3", requested
         stream = client.post("/v1/chat/completions", json={"model": "qodercli-cn/gmodel", "messages": [{"role": "user", "content": "hi"}], "stream": True})
         first = next(line for line in stream.text.splitlines() if line.startswith("data: "))
         assert json.loads(first[len("data: ") :])["model"] == "GLM-5.3"

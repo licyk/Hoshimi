@@ -95,11 +95,15 @@ def _levels() -> list[EffortOption]:
 def _model_objects(services, specs: Iterable[ModelSpec]) -> list[ModelSpecObject]:
     data: list[ModelSpecObject] = []
     for spec in specs:
+        # The row is named by the id the catalogue advertises (a Qoder
+        # display name); probe verdicts and dead models are kept by the
+        # lane's own key, which is what ``spec.id`` carries here.
+        public = services.registry.public_id(spec.provider, spec.id)
         data.append(
             ModelSpecObject(
-                id=spec.id,
+                id=public,
                 provider=spec.provider,
-                name=spec.name,
+                name=spec.name or public,
                 **model_capabilities(spec).model_dump(),
                 probe=_probe_state(services, spec.id),
                 unavailable=services.registry.dead_models.is_dead(spec.provider, spec.id),

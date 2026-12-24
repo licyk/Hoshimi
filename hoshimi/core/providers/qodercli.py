@@ -340,20 +340,26 @@ class QoderCliProvider(Provider):
             raise ModelGone(404, f"{self.id}: the catalogue does not list '{model}'")
         return entry
 
-    def served_model(self, model: str) -> str:
-        """The model's display name from the listing (magpie's ``servedName``),
-        when it has one that is not just the key."""
-        entry = self.catalog.entry_for(model)
+    def public_model_id(self, key: str) -> str:
+        """The id this lane advertises for ``key``: the listing's display name
+        (``DeepSeek-Flash`` for ``dfmodel``), the key when it has none."""
+        entry = self.catalog.entry_for(key)
         if entry is None:
+            return key
+        name = (entry.name or "").strip()
+        return name if name and name != entry.key else key
+
+    def upstream_model_key(self, requested: str) -> str:
+        """The lane's key for a requested id: a public display name or a raw key."""
+        entry = self.catalog.entry_for(requested)
+        if entry is None and self.catalog.stale():
+            # a display name asked for before any catalogue read: read it once
             try:
                 self.models()
-            except Exception:  # noqa: BLE001 - a name is never worth failing a turn for
-                return model
-            entry = self.catalog.entry_for(model)
-        if entry is None:
-            return model
-        name = (entry.name or "").strip()
-        return name if name and name != entry.key else model
+            except Exception:  # noqa: BLE001 - an unroutable id is answered later
+                return requested
+            entry = self.catalog.entry_for(requested)
+        return entry.key if entry is not None else requested
 
     # -- inference --------------------------------------------------------- #
     def stream_raw(self, account: Account, model: str, body: dict[str, Any]) -> Iterator[dict[str, Any]]:

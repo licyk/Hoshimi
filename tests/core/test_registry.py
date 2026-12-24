@@ -207,3 +207,64 @@ def test_the_bounded_listing_agrees_with_the_full_one() -> None:
     bounded = [(name, owner) for name, owner, _spec in registry.quick_models(timeout=0.01)]
     assert bounded == registry.model_ids()
     assert dict(bounded)["trae/shared"] == "trae"
+
+
+# -- the public-name layer ---------------------------------------------------- #
+
+
+class NamedProvider(FakeProvider):
+    """A lane that publishes a display name for a key (as Qoder does)."""
+
+    def __init__(self, provider_id: str, models: list[str], names: dict[str, str]) -> None:
+        super().__init__(provider_id, models)
+        self._names = names
+
+    def public_model_id(self, key: str) -> str:
+        return self._names.get(key, key)
+
+    def upstream_model_key(self, requested: str) -> str:
+        for key, name in self._names.items():
+            if name == requested:
+                return key
+        return requested
+
+
+def test_a_lane_may_publish_a_display_name_as_its_public_id() -> None:
+    provider = NamedProvider("qodercli-cn", ["dfmodel", "gmodel"], {"dfmodel": "DeepSeek-Flash", "gmodel": "GLM-5.3"})
+    registry = Registry({"qodercli-cn": provider})
+    assert dict(registry.model_ids()) == {"DeepSeek-Flash": "qodercli-cn", "GLM-5.3": "qodercli-cn"}
+    # Both the public name and the raw key route to the same model
+    assert registry.resolve("DeepSeek-Flash") == (provider, "dfmodel")
+    assert registry.resolve("dfmodel") == (provider, "dfmodel")
+    assert registry.resolve("GLM-5.3") == (provider, "gmodel")
+    assert registry.resolve("qodercli-cn/GLM-5.3") == (provider, "gmodel")
+    assert registry.resolve("qodercli-cn/gmodel") == (provider, "gmodel")
+    specs = {row.id: row for row in registry.catalog()}
+    assert "DeepSeek-Flash" in specs and "GLM-5.3" in specs
+    # Streaming a public name sends the lane's key
+    chunks = list(registry.stream("DeepSeek-Flash", {"messages": []}))
+    assert chunks[0]["text"] == "qodercli-cn:dfmodel"
+
+
+def test_a_real_id_keeps_its_bare_name_over_a_translated_one() -> None:
+    # The openai lane really sells DeepSeek-Flash; a translated name must not
+    # take that bare id away from it.
+    real = FakeProvider("openai", ["DeepSeek-Flash"])
+    qoder = NamedProvider("qodercli-cn", ["dfmodel"], {"dfmodel": "DeepSeek-Flash"})
+    registry = Registry({"qodercli-cn": qoder, "openai": real})
+    ids = dict(registry.model_ids())
+    assert ids["DeepSeek-Flash"] == "openai"
+    assert ids["qodercli-cn/DeepSeek-Flash"] == "qodercli-cn"
+    assert registry.resolve("DeepSeek-Flash")[0].id == "openai"
+    assert registry.resolve("qodercli-cn/DeepSeek-Flash") == (qoder, "dfmodel")
+    # the raw key still routes to the Qoder lane
+    assert registry.resolve("dfmodel") == (qoder, "dfmodel")
+
+
+def test_a_fallback_chain_reaches_the_translated_name_on_every_lane() -> None:
+    a = NamedProvider("qodercli-cn", ["m1"], {"m1": "Shared"})
+    b = NamedProvider("qodercli", ["m1"], {"m1": "Shared"})
+    registry = Registry({"qodercli-cn": a, "qodercli": b})
+    ids = dict(registry.model_ids())
+    assert ids["Shared"] == "qodercli"  # qodercli precedes qodercli-cn in PROVIDER_ORDER
+    assert ids["qodercli-cn/Shared"] == "qodercli-cn"
