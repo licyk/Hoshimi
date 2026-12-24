@@ -50,6 +50,12 @@ def credential_forms() -> dict[str, tuple[CredentialForm, ...]]:
             # adapter exchanges it for a job token on first use and on renewal.
             "qodercli": (CredentialForm("token", (NAME, CredentialField("personal_token", "secret", True))),),
             "qodercli-cn": (CredentialForm("token", (NAME, CredentialField("personal_token", "secret", True))),),
+            "qoder-team": (CredentialForm("token", (NAME, CredentialField("personal_token", "secret", True))),),
+            # QwenWork signs in through a device flow only: its credential is the
+            # device token the flow leaves on the account.
+            "qwenwork": (CredentialForm("token", (NAME, CredentialField("access_token", "secret", True))),),
+            "qwenwork-intl": (CredentialForm("token", (NAME, CredentialField("access_token", "secret", True))),),
+            "qwenwork-enterprise": (CredentialForm("token", (NAME, CredentialField("access_token", "secret", True))),),
             "azure": (
                 CredentialForm("api_key", (KEY, CredentialField("resource", required=True), CredentialField("models", "list", True), CredentialField("deployments", "json"))),
             ),

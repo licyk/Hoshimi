@@ -1,10 +1,8 @@
-"""The ported Qoder CLI protocol: signing, encoding, catalogue, wire and recovery.
+"""The magpie-aligned Qoder CLI protocol: identity, codec, catalogue, wire, flows.
 
-Every assertion here pins a behaviour the plugin settled against the live
-service: the COSY signature's byte order, the custom Base64 block rotation, the
-PAT exchange shape, the node rotation on code 110, the bounded busy recovery on
-10605, and the thinking/DSML cleanup. MockTransport answers the station, so the
-tests never touch an account.
+Every assertion pins a behaviour taken from magpie's
+``@magpie-community/opencode-qoder-auth`` plugin (``packages/qoder/index.mjs``).
+MockTransport answers the station, so the tests never touch an account.
 """
 
 from __future__ import annotations
@@ -23,12 +21,8 @@ import pytest
 
 from hoshimi.core.login.common import LoginError, LoginReporter
 from hoshimi.core.login.qodercli import start_qodercli_login
-from hoshimi.core.providers.base import Account, RefreshTokenRejected
-from hoshimi.core.providers.qodercli import QoderCliProvider
-from hoshimi.core.qoder import catalog, cosy, encoding, endpoints, protocol
-from hoshimi.core.qoder.auth import credential_from_pat, exchange_job_token, fetch_user_info
-from hoshimi.core.qoder.cosy_version import BUNDLED_GATEWAY_COSY_VERSION, CosyVersion, compare_cli_versions
-from hoshimi.core.qoder.region import CN, GLOBAL
+from hoshimi.core.qoder import auth, catalog, cosy, encoding, protocol, usage
+from hoshimi.core.qoder.region import CN, GLOBAL, SITES, site_of
 
 
 def mock_client(handler: Any) -> httpx.Client:
@@ -40,7 +34,6 @@ def test_encoding_round_trips_and_rotates_the_three_blocks() -> None:
     raw = json.dumps({"messages": [{"role": "user", "content": "hello"}]}, separators=(",", ":")).encode()
     encoded = encoding.encode_body(raw)
     assert encoding.decode_body(encoded) == raw.decode()
-    # The rotation is observable: tail + middle + head, then the alphabet swap.
     std = base64.b64encode(raw).decode()
     n = len(std)
     a = n // 3
@@ -57,32 +50,56 @@ def test_encoding_handles_empty_and_short_bodies() -> None:
         assert encoding.decode_body(encoding.encode_body(raw)) == raw.decode()
 
 
-# -- COSY signing ------------------------------------------------------------ #
-def test_cosy_headers_sign_the_exact_body_and_strip_the_algo_prefix() -> None:
+# -- COSY signing (desktop app identity) --------------------------------------- #
+def test_cosy_headers_carry_the_desktop_identity_and_sign_the_exact_body() -> None:
     creds = cosy.CosyCredentials(user_id="uid-1", auth_token="jt-token", name="Neo", email="neo@example.com", machine_id="machine-1")
     body = encoding.encode_body(b'{"a":1}')
     url = "https://api3.qoder.sh/algo/api/v2/service/pro/sse/agent_chat_generation?Encode=1"
-    headers = cosy.build_auth_headers(body, url, creds, cosy_version="1.1.72")
+    headers = cosy.cosy_headers(url, creds, body, GLOBAL)
 
-    assert headers["Cosy-Sigpath"] == "/api/v2/service/pro/sse/agent_chat_generation"
-    assert headers["Cosy-Bodyhash"] == hashlib.md5(body).hexdigest()
-    assert headers["Cosy-Bodylength"] == str(len(body))
+    assert headers["Cosy-ClientType"] == "10"
+    assert headers["Cosy-Version"] == "1.1.107-hotfix.5"
     assert headers["Cosy-User"] == "uid-1"
-    assert headers["Cosy-Machineid"] == headers["Cosy-Machinetoken"] == "machine-1"
-    assert headers["Cosy-Clienttype"] == "5"
+    assert headers["Cosy-MachineId"] == headers["Cosy-MachineToken"] == "machine-1"
+    assert headers["Cosy-MachineType"] == "5"
+    assert headers["Cosy-ClientIp"] == "machine-1"
+    assert headers["Cosy-Business-Product"] == "app"
+    assert headers["Cosy-Business-Type"] == "agent"
+    assert headers["Cosy-Scene"] == "app"
     assert headers["Cosy-Data-Policy"] == "disagree"
     assert headers["Login-Version"] == "v2"
+    assert headers["Cosy-MachineOS"] == cosy.machine_os()
+    # No CLI-only body hash headers on the plugin's envelope
+    assert "Cosy-Bodyhash" not in headers and "Cosy-Sigpath" not in headers
 
     scheme, token = headers["Authorization"].split(" ")
-    assert scheme == "Bearer"
-    assert token.startswith("COSY.")
+    assert scheme == "Bearer" and token.startswith("COSY.")
     payload_b64, sig = token[len("COSY.") :].split(".")
     expected = hashlib.md5(
-        payload_b64.encode() + b"\n" + headers["Cosy-Key"].encode() + b"\n" + headers["Cosy-Date"].encode() + b"\n" + body + b"\n" + headers["Cosy-Sigpath"].encode()
+        payload_b64.encode()
+        + b"\n"
+        + headers["Cosy-Key"].encode()
+        + b"\n"
+        + headers["Cosy-Date"].encode()
+        + b"\n"
+        + body
+        + b"\n"
+        + b"/api/v2/service/pro/sse/agent_chat_generation"
     ).hexdigest()
     assert sig == expected
     payload = json.loads(base64.b64decode(payload_b64))
-    assert payload["version"] == "v1" and payload["cosyVersion"] == "1.1.72" and payload["ideVersion"] == ""
+    assert payload["version"] == "v1" and payload["cosyVersion"] == "1.1.107-hotfix.5" and payload["ideVersion"] == ""
+
+
+def test_chat_headers_use_the_machine_identity_and_model_headers() -> None:
+    creds = cosy.CosyCredentials(user_id="uid-1", auth_token="jt-token", machine_id="machine-1")
+    h = cosy.chat_headers(GLOBAL.chat_url, creds, b"body", GLOBAL, "dfmodel", "system", {"Cosy-MachineToken": "tok", "Cosy-MachineType": "7", "Cosy-MachineCode": "code"})
+    assert h["Accept"] == "text/event-stream"
+    assert h["X-Model-Key"] == "dfmodel" and h["X-Model-Source"] == "system"
+    assert "Cosy-ClientIp" not in h
+    assert h["Cosy-MachineToken"] == "tok" and h["Cosy-MachineType"] == "7" and h["Cosy-MachineCode"] == "code"
+    assert h["Cosy-MachineId"] == "machine-1"
+    assert "Cosy-MachineHostname" in h
 
 
 def test_cosy_info_is_aes_cbc_under_an_rsa_encrypted_key(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -94,11 +111,10 @@ def test_cosy_info_is_aes_cbc_under_an_rsa_encrypted_key(monkeypatch: pytest.Mon
         return original(key)
 
     monkeypatch.setattr(cosy, "rsa_encrypt_base64", spy)
-    creds = cosy.CosyCredentials(user_id="uid-1", auth_token="jt-token", name="Neo", email="neo@example.com")
-    headers = cosy.build_auth_headers(None, "https://api3.qoder.sh/algo/api/v2/model/list", creds, cosy_version="1.1.72")
+    creds = cosy.CosyCredentials(user_id="uid-1", auth_token="jt-token", name="Neo", email="neo@example.com", machine_id="m")
+    headers = cosy.cosy_headers("https://api3.qoder.sh/algo/api/v2/model/list", creds, None, GLOBAL)
     assert len(captured["key"]) == 16
     assert len(base64.b64decode(headers["Cosy-Key"])) == 128  # 1024-bit RSA
-
     payload = json.loads(base64.b64decode(headers["Authorization"].split("COSY.")[1].split(".")[0]))
     from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
@@ -107,496 +123,538 @@ def test_cosy_info_is_aes_cbc_under_an_rsa_encrypted_key(monkeypatch: pytest.Mon
     plain = decryptor.update(base64.b64decode(payload["info"])) + decryptor.finalize()
     plain = plain[: -plain[-1]]
     info = json.loads(plain)
-    assert info == {"uid": "uid-1", "security_oauth_token": "jt-token", "name": "Neo", "aid": "", "email": "neo@example.com"}
+    assert info == {"uid": "uid-1", "sid": "", "name": "Neo", "email": "neo@example.com", "security_oauth_token": "jt-token"}
 
 
-def test_cosy_refuses_an_empty_identity() -> None:
+def test_cosy_refuses_an_empty_identity_or_machine() -> None:
     with pytest.raises(ValueError):
-        cosy.build_auth_headers(None, "https://api3.qoder.sh/algo/x", cosy.CosyCredentials(user_id="", auth_token="t"), cosy_version="1.1.72")
+        cosy.cosy_headers("https://api3.qoder.sh/algo/x", cosy.CosyCredentials(user_id="", auth_token="t", machine_id="m"), None, GLOBAL)
     with pytest.raises(ValueError):
-        cosy.build_auth_headers(None, "https://api3.qoder.sh/algo/x", cosy.CosyCredentials(user_id="u", auth_token=""), cosy_version="1.1.72")
+        cosy.cosy_headers("https://api3.qoder.sh/algo/x", cosy.CosyCredentials(user_id="u", auth_token="", machine_id="m"), None, GLOBAL)
+    with pytest.raises(ValueError):
+        cosy.cosy_headers("https://api3.qoder.sh/algo/x", cosy.CosyCredentials(user_id="u", auth_token="t"), None, GLOBAL)
 
 
-def test_cosy_version_never_downgrades_and_throttles(tmp_path: Path) -> None:
-    version = CosyVersion(path=tmp_path / "v.json")
-    assert version.get() == BUNDLED_GATEWAY_COSY_VERSION
-    calls: list[str] = []
+def test_machine_hostname_is_ascii_safe_and_bounded() -> None:
+    assert cosy.machine_hostname("my-host") == "my-host"
+    assert cosy.machine_hostname("") == ""
+    long = cosy.machine_hostname("a" * 200)
+    assert len(long) <= 96 and "sha" not in long
+    assert cosy.machine_hostname("主机").startswith("xn--") or len(cosy.machine_hostname("主机")) > 0
+
+
+# -- sites --------------------------------------------------------------------- #
+def test_site_table_matches_the_plugin() -> None:
+    assert set(SITES) == {"qodercli", "qodercli-cn", "qoder-team", "qwenwork", "qwenwork-intl", "qwenwork-enterprise"}
+    assert GLOBAL.id == "qodercli" and GLOBAL.api == "https://api3.qoder.sh" and GLOBAL.openapi == "https://openapi.qoder.sh"
+    assert CN.api == "https://gateway.qoder.com.cn" and CN.openapi == "https://openapi.qoder.com.cn"
+    assert GLOBAL.enterprise_models and not CN.enterprise_models
+    assert CN.device_chat and not GLOBAL.device_chat
+    qw = SITES["qwenwork"]
+    assert (qw.client_type, qw.cosy_version, qw.business_product, qw.session_type, qw.model_scene) == ("6", "1.1.59", "qoder_work", "qoder_work", "qwork")
+    assert qw.device_only and not qw.pat and not qw.checkin
+    assert SITES["qwenwork-intl"].device_client_id == "cc65e5fc-05bd-4f5d-a4e8-0df19aa3d75a"
+    assert SITES["qwenwork-intl"].device_redirect == "qwenwork://"
+    assert SITES["qoder-team"].org_label and SITES["qoder-team"].client_id == CN.client_id
+
+
+def test_vpc_and_dedicated_sites_are_derived_from_the_account() -> None:
+    assert site_of(CN, {"vpc": "acme"}).api == "https://acme-gateway.vpc.qoder.com.cn"
+    assert site_of(CN, {"vpc": "acme.vpc.qoder.com.cn"}).api == "https://acme-gateway.vpc.qoder.com.cn"
+    assert site_of(CN, {"vpc": "acme-openapi.vpc.qoder.com.cn"}).vpc == "acme"
+    assert site_of(CN, {"dedicated": "corp.rdc.aliyuncs.com"}).openapi == "https://corp-openapi.rdc.aliyuncs.com"
+    assert site_of(CN, {"dedicated": "corp.rdc.aliyuncs.com", "dedicated_api": "https://corp.rdc.aliyuncs.com"}).api == "https://corp.rdc.aliyuncs.com"
+    lingma = site_of(CN, {"dedicated": "corp.example.com", "lingma": True})
+    assert lingma.lingma and lingma.client_type == "0" and lingma.cosy_version == "2.5.18" and lingma.model_scene == "assistant"
+    with pytest.raises(ValueError):
+        site_of(CN, {"vpc": "not a vpc!"})
+
+
+# -- auth --------------------------------------------------------------------- #
+def test_expires_at_reads_absolute_then_expires_in_ms_then_a_day() -> None:
+    now = 1_000_000_000_000
+    assert auth.expires_at({"expire_time": (now + 5000) // 1000}, now) == now + 5000
+    assert auth.expires_at({"expires_at": "2026-01-01T00:00:00Z"}, now) > now
+    assert auth.expires_at({"expires_in": 3600_000}, now) == now + 3600_000
+    assert auth.expires_at({}, now) == now + 86_400_000
+    assert auth.device_expiry({"expires_in": 60}, now) == now + 60_000
+
+
+def test_pat_exchange_refresh_and_device_refresh_shapes() -> None:
+    seen: list[tuple[str, str, Any]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        calls.append(str(request.url))
-        return httpx.Response(200, json=[{"tag_name": "9.9.9", "draft": False, "prerelease": False}])
+        body = json.loads(request.content) if request.content else None
+        seen.append((request.method, str(request.url), body))
+        if request.url.path == "/api/v1/jobToken/exchange":
+            return httpx.Response(200, json={"token": "jt-1", "refresh_token": "jrt-1", "expires_in": 3600_000})
+        if request.url.path == "/api/v1/jobToken/refresh":
+            return httpx.Response(200, json={"token": "jt-2", "refresh_token": "jrt-2", "expires_at": "2099-01-01T00:00:00Z"})
+        if request.url.path == "/api/v1/deviceToken/refresh":
+            return httpx.Response(200, json={"token": "dt-2", "refresh_token": "drt-2", "expires_in": 3600})
+        if request.url.path == "/api/v1/userinfo":
+            return httpx.Response(200, json={"id": "u1", "email": "a@b.c", "name": "N", "organization_id": "org1"})
+        return httpx.Response(404)
 
     with mock_client(handler) as client:
-        assert version.refresh(client) == "9.9.9"
-        assert version.refresh(client) == "9.9.9"  # throttled: no second request
-    assert len(calls) == 1
-    assert compare_cli_versions("1.1.86", "1.1.72") > 0
+        pair = auth.exchange_job_token(client, CN, "pt-abc")
+        assert pair.token == "jt-1" and pair.refresh == "jrt-1" and pair.refresh_token == "jrt-1"
+        assert seen[0] == ("POST", "https://openapi.qoder.com.cn/api/v1/jobToken/exchange", {"personal_token": "pt-abc"})
+        pair2 = auth.refresh_job_token(client, CN, "jrt-1")
+        assert pair2.token == "jt-2" and pair2.refresh == "jrt-2"
+        dev = auth.refresh_device_token(client, SITES["qwenwork"], "drt-1", account={"identity": "biz", "team_id": "t9"})
+        assert dev.token == "dt-2" and dev.refresh == "drt-2"
+        qw_body = seen[-1][2]
+        assert qw_body == {"refresh_token": "drt-1", "target": "biz", "team_id": "t9", "client_id": "e883ade2-e6e3-4d6d-adf7-f92ceff5fdcb", "redirect_uri": "qwenwork-cn://"}
+        info = auth.fetch_user_info(client, GLOBAL, "jt-1")
+        assert (info.user_id, info.email, info.name, info.org_id) == ("u1", "a@b.c", "N", "org1")
 
-    def older(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json=[{"tag_name": "0.0.1"}])
 
-    with mock_client(older) as client:
-        assert version.refresh(client, force=True) == "9.9.9"
+def test_a_refused_pat_exchange_is_reported_and_a_refused_job_refresh_is_lapsed() -> None:
+    with mock_client(lambda r: httpx.Response(401, json={"code": "105"})) as client:
+        with pytest.raises(auth.PatExchangeError, match="refused the PAT"):
+            auth.exchange_job_token(client, GLOBAL, "pt-bad")
+        with pytest.raises(auth.SignInGone) as gone:
+            auth.refresh_job_token(client, GLOBAL, "jrt-bad")
+        assert gone.value.expired is True
 
 
-# -- PAT auth ---------------------------------------------------------------- #
-def test_pat_exchange_posts_the_personal_token_without_a_signature() -> None:
-    seen: dict[str, Any] = {}
-
+def test_credential_from_pat_keeps_the_pat_and_reads_identity() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
-        seen["path"] = request.url.path
-        seen["body"] = json.loads(request.content)
-        seen["headers"] = dict(request.headers)
-        return httpx.Response(200, json={"token": "jt-1", "refresh_token": "jrt-1", "expires_in": 86400000})
+        if request.url.path == "/api/v1/jobToken/exchange":
+            return httpx.Response(200, json={"token": "jt-1", "refresh_token": "jrt-1", "expires_in": 86400000})
+        if request.url.path == "/api/v1/userinfo":
+            return httpx.Response(200, json={"id": "u1", "email": "a@b.c", "name": "N", "security_mobile": "13800138000", "organization": {"id": "o1", "name": "Acme"}})
+        return httpx.Response(404)
 
     with mock_client(handler) as client:
-        job = exchange_job_token(client, CN, "pt-abc")
-    assert seen["path"] == "/api/v1/jobToken/exchange"
-    assert seen["body"] == {"personal_token": "pt-abc"}
-    assert seen["headers"]["cosy-clienttype"] == "5"
-    assert "authorization" not in seen["headers"]
-    assert job.token == "jt-1" and job.refresh_token == "jrt-1"
-    assert job.expires_at_ms > 0
+        credential = auth.credential_from_pat(client, GLOBAL, "pt-abc", machine_id="m-1")
+    assert credential["personal_token"] == "pt-abc" and credential["access_token"] == "jt-1"
+    assert credential["uid"] == "u1" and credential["machine_id"] == "m-1"
+    assert credential["phone_label"] == "138****8000" and credential["card_name"] == "a@b.c"
+    assert credential["org_id"] == "o1" and credential["org_name"] == "Acme" and credential["pat_auth"] is True
 
 
-def test_credential_from_pat_keeps_the_pat_and_resolves_identity() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/jobToken/exchange"):
-            return httpx.Response(200, json={"token": "jt-1", "refresh_token": "jrt-1", "expires_at": "2030-01-01T00:00:00Z"})
-        return httpx.Response(200, json={"id": "uid-9", "name": "Neo", "email": "neo@example.com"})
-
-    with mock_client(handler) as client:
-        credential = credential_from_pat(client, GLOBAL, "pt-abc", machine_id="m-1")
-        identity = fetch_user_info(client, GLOBAL, "jt-1")
-    assert credential["personal_token"] == "pt-abc"
-    assert credential["access_token"] == credential["security_oauth_token"] == "jt-1"
-    assert credential["refresh_token"] == "jrt-1"
-    assert credential["uid"] == credential["user_id"] == "uid-9"
-    assert credential["machine_id"] == "m-1"
-    assert identity.user_id == "uid-9"
+def test_phone_and_team_names() -> None:
+    user = {"security_mobile": "+86 138 0013 8000", "organization": {"id": "o1", "name": "Acme"}}
+    assert auth.mask_phone("+86 138 0013 8000") == "138****8000"
+    assert auth.phone_label_of(user, "", "") == "138****8000"
+    assert auth.card_name_of(SITES["qoder-team"], user, "a@b.c", "N") == "a@b.c · Acme"
+    assert auth.card_name_of(SITES["qodercli-cn"], {**user}, "a@b.c", "N") == "a@b.c"
+    assert auth.real_email_of("phone_abc@phone.local") == ""
 
 
-def test_pat_exchange_refusal_is_reported() -> None:
-    with mock_client(lambda request: httpx.Response(400, json={"errorCode": "BadRequest"})) as client:
-        from hoshimi.core.qoder.auth import PatExchangeError
-
-        with pytest.raises(PatExchangeError):
-            exchange_job_token(client, GLOBAL, "pt-bad")
-
-
-# -- region endpoints -------------------------------------------------------- #
-def test_region_endpoints_decode_and_prefer_the_remote_agent_node() -> None:
-    payload = {
-        "inferNodes": ["https://infer.example"],
-        "dataNodeMap": {"remote_agent": ["https://agent.example"]},
-        "security": ["https://security.example"],
-        "centerNodes": ["https://center.example"],
+# -- catalogue ----------------------------------------------------------------- #
+def test_catalogue_ids_are_keys_and_the_app_scene_leads() -> None:
+    listing = {
+        "app": [
+            {"key": "fast", "display_name": "Fast", "enable": True},
+            {
+                "key": "qmodel_latest",
+                "display_name": "Qwen4-Max",
+                "enable": True,
+                "is_vl": True,
+                "is_reasoning": True,
+                "thinking_config": {"disabled": {}, "enabled": {"efforts": {"low": {}, "high": {"is_default": True}, "max": {}}}},
+                "context_config": {"200K": {"token_count": 200000, "is_default": True}, "1M": {"token_count": 1000000}},
+                "price_factor": 0.5,
+            },
+        ],
+        "chat": [{"key": "performance", "display_name": "Performance", "enable": True}, {"key": "fast", "display_name": "Fast", "enable": True}],
+        "byok_enterprise": [{"key": "org-1", "display_name": "Org Model", "source": "organization", "enable": True}],
     }
-    encoded = encoding.encode_body(json.dumps(payload).encode()).decode()
+    entries, fv, _off, renew = catalog.entries_from_listing(listing, GLOBAL)
+    # chat-only models are inserted after the model they followed in chat
+    # (``performance`` led chat and is not in app; it lands before app's own)
+    assert [e.key for e in entries] == ["performance", "fast", "qmodel_latest", "org-1"]
+    assert [e.id for e in entries] == [e.key for e in entries]
+    qm = next(e for e in entries if e.key == "qmodel_latest")
+    assert qm.context == 1_000_000 and qm.windows == [200000, 1000000] and qm.default_window == 200000
+    assert qm.efforts == ["low", "high", "max"] and qm.default_effort == "high"
+    assert qm.thinks and not qm.always_thinks and qm.rate == 0.5
+    spec = catalog.spec_for(qm, "qodercli")
+    assert spec.id == "qmodel_latest" and spec.efforts == ("low", "high", "max", "none") and spec.effort_off_id == "none" and spec.effort_default == "high"
+    # an enterprise listing with organization models: a missing key no longer
+    # triggers a renewal (only a subscription key explicitly off does)
+    assert fv is False and renew is False
 
+
+def test_free_view_hides_a_stale_token_and_auto_is_dropped() -> None:
+    listing = {
+        "app": [
+            {"key": "auto", "display_name": "Auto", "enable": True},
+            {"key": "qfmodel", "display_name": "Qwen3.8-Flash", "enable": True, "price_factor": 0},
+            {"key": "dfmodel", "display_name": "DeepSeek-Flash", "enable": False, "price_factor": 1},
+        ]
+    }
+    entries, fv, off, _ = catalog.entries_from_listing(listing, CN)
+    assert [e.key for e in entries] == ["qfmodel"] and fv is True and off == {"dfmodel"}
+
+
+def test_always_thinks_when_disabled_branch_is_absent() -> None:
+    row = {"key": "cmodel", "display_name": "Cantus", "enable": True, "is_reasoning": True, "thinking_config": {"enabled": {"efforts": {"low": {}, "high": {}}}}}
+    entry = catalog.model_info(row, GLOBAL)
+    assert entry.thinks and entry.always_thinks
+    spec = catalog.spec_for(entry, "qodercli")
+    assert spec.effort_off_id is None and spec.can_disable_thinking is False
+    assert protocol.effort_for("none", entry, 32000) == (True, "low")
+    assert protocol.effort_for(None, entry, 32000) == (True, "")
+
+
+def test_catalogue_refresh_signs_with_the_desktop_identity_and_caches(tmp_path: Path) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/algo/api/v3/service/region/endpoints"
-        assert request.headers["authorization"].startswith("Bearer COSY.")
-        return httpx.Response(200, text=encoded)
+        assert request.headers["Cosy-ClientType"] == "10"
+        assert request.headers["Authorization"].startswith("Bearer COSY.")
+        return httpx.Response(200, json={"app": [{"key": "dfmodel", "display_name": "DeepSeek-Flash", "enable": True}]})
 
+    cat = catalog.ModelCatalog(GLOBAL, path=tmp_path / "m.json")
     creds = cosy.CosyCredentials(user_id="u", auth_token="jt", machine_id="m")
     with mock_client(handler) as client:
-        resolver = endpoints.EndpointResolver(CN, client, path=Path("/nonexistent-qoder-cache.json"))
-        resolved = resolver.refresh(creds)
-    assert resolved == "https://agent.example/"
-    assert resolver.chat_base_url() == "https://agent.example/"
-    candidates = endpoints.chat_endpoint_candidates(resolver.endpoints(creds), CN.base_url)
-    assert candidates[0] == CN.base_url
-    assert candidates[1] == "https://agent.example/"
-    assert "https://infer.example/" in candidates and "https://security.example/" in candidates
+        assert cat.refresh(client, creds) is True
+    assert cat.ids() == ["dfmodel"]
+    again = catalog.ModelCatalog(GLOBAL, path=tmp_path / "m.json")
+    assert again.ids() == ["dfmodel"]
 
 
-def test_rotation_walks_the_candidates_once(tmp_path: Path) -> None:
-    payload = {"inferNodes": ["https://infer.example"], "dataNodeMap": {"remote_agent": ["https://agent.example"]}, "security": ["https://security.example"]}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, text=encoding.encode_body(json.dumps(payload).encode()).decode())
-
-    creds = cosy.CosyCredentials(user_id="u", auth_token="jt", machine_id="m")
-    with mock_client(handler) as client:
-        resolver = endpoints.EndpointResolver(GLOBAL, client, path=tmp_path / "nodes.json")
-        resolver.refresh(creds)
-        attempted: set[str] = set()
-        first = resolver.rotate(attempted, creds)
-        second = resolver.rotate(attempted, creds)
-        third = resolver.rotate(attempted, creds)
-        fourth = resolver.rotate(attempted, creds)
-    # The configured base stays the first candidate, then infer, then security.
-    assert first == GLOBAL.base_url
-    assert second == "https://infer.example/"
-    assert third == "https://security.example/"
-    assert fourth is None
+# -- protocol ------------------------------------------------------------------ #
+def test_system_prompt_cleaning_matches_the_plugin() -> None:
+    assert protocol.clean_system("You are Claude Code, Anthropic's official CLI for Claude.") == "You are a Claude agent, built on Anthropic's Claude Agent SDK."
+    assert protocol.clean_system("You are an AI agent powered by DeepSeek Harness.") == "You are an AI agent, powered by DeepSeek Harness."
+    assert protocol.clean_system("You are ZCode, an interactive agent") == "You are ZCode. You are an interactive agent"
+    assert protocol.clean_system("You are Kimi Code, an interactive general AI agent") == "You are a coding agent, an interactive general AI agent"
+    assert protocol.clean_system("You are Qoder, a helpful agent") == "You are Qoder, a helpful agent"
 
 
-def test_the_served_node_is_persisted_and_reapplied(tmp_path: Path) -> None:
-    path = tmp_path / "nodes.json"
-    resolver = endpoints.EndpointResolver(CN, httpx.Client(), path=path)
-    resolver.remember("https://agent.example")
-    fresh = endpoints.EndpointResolver(CN, httpx.Client(), path=path)
-    assert fresh.cached_chat_base_url() == "https://agent.example/"
-    assert fresh.apply_cached() == "https://agent.example/"
-    assert fresh.chat_base_url() == "https://agent.example/"
+def test_tool_turns_pair_by_id_and_repair_lost_ids() -> None:
+    msgs = [
+        {"role": "user", "content": "go"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "", "function": {"name": "f", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "lost", "content": "result"},
+        {"role": "tool", "tool_call_id": "orphan", "content": "dangling"},
+    ]
+    wire = protocol.qoder_messages(msgs)
+    assistant = wire[1]
+    call_id = assistant["tool_calls"][0]["id"]
+    assert call_id.startswith("call_")
+    assert wire[2] == {"role": "tool", "tool_call_id": call_id, "content": "result"}
+    # a result with no call left to answer becomes text in a user's turn
+    assert wire[3]["role"] == "user" and "dangling" in protocol.text_of(wire[3]["content"])
 
 
-# -- catalogue --------------------------------------------------------------- #
-def test_catalogue_ids_are_display_names_and_context_is_the_largest_option() -> None:
-    row = {
-        "key": "qmodel_38max",
-        "display_name": "Qwen3.8 Max",
-        "enable": True,
+def test_reasoning_is_replayed_and_call_only_turns_get_a_placeholder() -> None:
+    msgs = [
+        {"role": "assistant", "content": "", "reasoning_content": "think", "tool_calls": [{"id": "c1", "function": {"name": "f", "arguments": "{}"}}]},
+    ]
+    wire = protocol.qoder_messages(msgs)
+    assert wire[0]["reasoning_content"] == "think" and wire[0]["content"] == ""
+    qwen = protocol.qoder_messages(msgs, call_text=" ")
+    assert qwen[0]["content"] == " "
+
+
+def test_window_for_picks_the_smallest_that_holds_the_request() -> None:
+    entry = catalog.model_info(
+        {"key": "q", "display_name": "Q", "enable": True, "context_config": {"200K": {"token_count": 200000, "is_default": True}, "1M": {"token_count": 1000000}}},
+        GLOBAL,
+    )
+    small = {"messages": [{"role": "user", "content": "hi"}], "tools": []}
+    assert protocol.window_for(small, entry, 1000) == 200000
+    big = {"messages": [{"role": "user", "content": "x" * 700_000}], "tools": []}
+    assert protocol.window_for(big, entry, 1000) == 1000000
+
+
+def test_cache_marked_marks_the_last_markable_block() -> None:
+    msgs = [
+        {"role": "user", "content": [{"type": "text", "text": "hi"}]},
+        {"role": "assistant", "content": [{"type": "text", "text": "yo"}]},
+        {"role": "user", "content": [{"type": "text", "text": "more"}, {"type": "image_url", "image_url": {"url": "data:x"}}]},
+    ]
+    out = protocol.cache_marked(msgs)
+    assert "contents" in out[0] and "contents" in out[2]
+    assert "cache_control" not in out[0]["content"][0]
+    assert out[2]["content"][-1]["cache_control"] == {"type": "ephemeral"}
+    assert out[2]["contents"][-1]["cache_control"] == {"type": "ephemeral"}
+    tool_last = [*msgs[:2], {"role": "tool", "tool_call_id": "x", "content": "r"}]
+    assert not any("cache_control" in json.dumps(m) for m in protocol.cache_marked(tool_last))
+
+
+def test_session_and_task_ids_follow_the_plugin() -> None:
+    chat = {"messages": [{"role": "system", "content": "s"}, {"role": "user", "content": "first"}]}
+    a = protocol.session_of(chat)
+    assert a == protocol.session_of({"messages": [{"role": "system", "content": "s"}, {"role": "user", "content": "first"}, {"role": "assistant", "content": "x"}]})
+    assert a != protocol.session_of({"messages": [{"role": "system", "content": "other"}, {"role": "user", "content": "first"}]})
+    assert protocol.session_of(chat, "named") != a
+    assert protocol.session_of({**chat, "prompt_cache_key": "k"}) == protocol.session_of({**chat, "prompt_cache_key": "k"})
+    assert protocol.session_of({**chat, "prompt_cache_key": "k1"}) != protocol.session_of({**chat, "prompt_cache_key": "k2"})
+    t1 = protocol.task_of(a, chat, now=1000)
+    t2 = protocol.task_of(a, {**chat, "messages": [*chat["messages"], {"role": "assistant", "content": "y"}, {"role": "tool", "tool_call_id": "c", "content": "r"}]}, now=2000)
+    assert t1.id == t2.id and t1 is t2
+    t3 = protocol.task_of(a, {"messages": [*chat["messages"], {"role": "user", "content": "next"}]}, now=3000)
+    assert t3.id != t1.id and t3.name == "next"
+
+
+def test_typed_unions_types_an_untyped_one_of_of_objects() -> None:
+    schema = {
+        "type": "object",
+        "properties": {"x": {"oneOf": [{"$ref": "#/$defs/A"}, {"type": "object"}]}, "y": {"oneOf": [{"type": "string"}, {"type": "object"}]}},
+        "$defs": {"A": {"type": "object"}},
+    }
+    out = protocol.typed_unions(schema)
+    assert out["properties"]["x"]["type"] == "object"
+    assert "type" not in out["properties"]["y"]
+
+
+def test_model_config_carries_only_the_client_fields() -> None:
+    entry = catalog.model_info(
+        {
+            "key": "dfmodel",
+            "display_name": "DeepSeek-Flash",
+            "enable": True,
+            "is_vl": True,
+            "is_reasoning": True,
+            "max_input_tokens": 180_000,
+            "minimal_version": "9",
+            "price_factor": 1,
+        },
+        GLOBAL,
+    )
+    cfg = protocol.model_config(entry, True, GLOBAL)
+    assert cfg == {
+        "key": "dfmodel",
+        "display_name": "DeepSeek-Flash",
+        "model": "",
+        "format": "openai",
         "is_vl": True,
         "is_reasoning": True,
-        "max_input_tokens": 180000,
-        "context_config": {"200K": {"token_count": 200000}, "1M": {"token_count": 1000000, "is_default": False}},
-        "thinking_config": {"disabled": {}, "enabled": {"efforts": {"low": {}, "medium": {"is_default": True}, "xhigh": {}}}},
+        "api_key": "",
+        "url": "",
         "source": "system",
+        "max_input_tokens": 180_000,
     }
-    entry = catalog.parse_entry(row)
-    assert entry is not None
-    assert entry.id == "Qwen3.8Max"
-    assert entry.context_window == 1000000
-    assert entry.efforts == ("low", "medium", "xhigh", "none")
-    assert entry.effort_default == "medium"
-    assert entry.can_disable is True
-    spec = catalog.spec_for(entry, "qodercli")
-    assert spec.vision and spec.reasoning and spec.max_output == 131072
-    assert spec.effort_off_id == "none" and spec.effort_patch == {"reasoning_effort": "$effort"}
-    assert entry.raw["context_config"]["1M"]["is_default"] is True
-
-
-def test_toggle_only_models_get_a_single_on_rung() -> None:
-    row = {"key": "auto", "display_name": "Auto", "enable": True, "thinking_config": {"enabled": {}}}
-    entry = catalog.parse_entry(row)
-    assert entry is not None and entry.toggle_only
-    assert entry.efforts == ("on",) and entry.can_disable is False
-    disabled = catalog.parse_entry({"key": "auto", "display_name": "Auto", "enable": True, "thinking_config": {"enabled": {}, "disabled": {}}})
-    assert disabled is not None and disabled.efforts == ("on", "none")
-
-
-def test_disabled_and_unnamed_rows_are_dropped() -> None:
-    assert catalog.parse_entry({"key": "x", "display_name": "X", "enable": False}) is None
-    assert catalog.parse_entry({"key": "x", "enable": True}) is None
-
-
-def test_the_two_static_catalogues_are_not_copies() -> None:
-    global_ids = {entry.id for entry in catalog.STATIC_GLOBAL}
-    cn_ids = {entry.id for entry in catalog.STATIC_CN}
-    assert "Ultimate" in global_ids and "Ultimate" not in cn_ids
-    assert "Qwen3.6-Flash" in cn_ids and "Qwen3.6-Flash" not in global_ids
-    assert catalog.static_entries(CN) == catalog.STATIC_CN
-
-
-def test_catalogue_refresh_signs_and_caches(tmp_path: Path) -> None:
-    rows = {"chat": [{"key": "lite", "display_name": "Lite", "enable": True, "is_vl": False, "source": "system"}]}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/algo/api/v2/model/list"
-        assert request.url.params["Encode"] == "1"
-        assert request.headers["authorization"].startswith("Bearer COSY.")
-        return httpx.Response(200, json=rows)
-
-    book = catalog.ModelCatalog(GLOBAL, path=tmp_path / "models.json")
-    creds = cosy.CosyCredentials(user_id="u", auth_token="jt", machine_id="m")
-    with mock_client(handler) as client:
-        assert book.refresh(client, creds, cosy_version="1.1.72") is True
-    assert book.ids() == ["Lite"]
-    assert book.stale() is False
-    reloaded = catalog.ModelCatalog(GLOBAL, path=tmp_path / "models.json")
-    assert reloaded.ids() == ["Lite"]
-    assert reloaded.config_for("Lite")["key"] == "lite"
-    assert reloaded.entry_for("lite") is not None  # a raw key still resolves
-
-
-# -- request envelope -------------------------------------------------------- #
-def test_system_prompt_rides_as_a_leading_message_and_tools_are_mapped() -> None:
-    body = {
-        "messages": [
-            {"role": "system", "content": "rules"},
-            {"role": "user", "content": "hi"},
-            {"role": "assistant", "content": "", "tool_calls": [{"id": "call_a|item_b", "function": {"name": "read", "arguments": '{"path": "x"}'}}]},
-            {"role": "tool", "tool_call_id": "call_a|item_b", "content": "file body"},
-        ],
-        "tools": [{"type": "function", "function": {"name": "read", "description": "Read", "parameters": {"type": "object"}}}],
-        "max_tokens": 4096,
-    }
-    entry = catalog.parse_entry({"key": "lite", "display_name": "Lite", "enable": True})
-    envelope = protocol.build_chat_body(body, model_key="lite", model_config={"key": "lite", "source": "system"}, entry=entry, user_id="uid-1")
-    assert envelope["system"] == ""
-    assert envelope["messages"][0] == {"role": "system", "content": "rules"}
-    assert envelope["session_type"] == "qodercli" and envelope["agent_id"] == "agent_common"
-    assert envelope["chat_task"] == "FREE_INPUT" and envelope["version"] == "3"
-    assert envelope["parameters"]["max_tokens"] == 4096
-    assistant = envelope["messages"][2]
-    assert assistant["content"] == " "  # placeholder keeps the turn alive
-    call_id = assistant["tool_calls"][0]["id"]
-    assert protocol.VALID_WIRE_ID.match(call_id) and call_id.startswith("qtc_")
-    assert envelope["messages"][3]["tool_call_id"] == call_id
-    assert envelope["tools"][0]["function"]["name"] == "read"
-    assert envelope["chat_context"]["text"] == "hi"
-    assert envelope["business"]["product"] == "cli"
-
-
-def test_tool_call_ids_are_stable_and_collision_free() -> None:
-    mapper = protocol.ToolCallIdMapper()
-    assert mapper("call_ok-1") == "call_ok-1"
-    first = mapper("call_a|item_b")
-    assert mapper("call_a|item_b") == first
-    assert mapper("call_a|item_c") != first
+    off = protocol.model_config(entry, False, GLOBAL)
+    assert off["is_reasoning"] is False
+    bad = catalog.model_info({"key": "auto", "display_name": "Auto", "enable": True}, GLOBAL)
     with pytest.raises(ValueError):
-        mapper("")
+        protocol.model_config(bad, False, GLOBAL)
 
 
-def test_tool_result_images_ride_on_one_user_message_after_the_run() -> None:
-    messages = [
+def test_formatted_turns_an_object_schema_into_the_structured_output_tool() -> None:
+    chat = {"response_format": {"type": "json_schema", "json_schema": {"name": "a", "schema": {"type": "object", "properties": {"a": {"type": "string"}}}}}, "messages": []}
+    out = protocol.formatted(chat)
+    assert out["tools"][0]["function"]["name"] == "StructuredOutput" and out["tool_choice"] == "required"
+    entry = catalog.model_info({"key": "dfmodel", "display_name": "D", "enable": True}, GLOBAL)
+    body = protocol.qoder_body(out, entry, GLOBAL)
+    assert body["tools"][0]["function"]["name"] == "StructuredOutput"
+    other = {
+        "response_format": {"type": "json_schema", "json_schema": {"schema": {"type": "object"}}},
+        "tools": [{"type": "function", "function": {"name": "mine"}}],
+        "messages": [],
+    }
+    assert protocol.formatted(other) is other
+    line = protocol.format_line({"response_format": {"type": "json_schema", "schema": {"type": "object"}}})
+    assert "Respond with a single JSON value and nothing else" in line
+
+
+def test_qoder_body_envelope_follows_the_site() -> None:
+    entry = catalog.model_info(
         {
-            "role": "assistant",
-            "content": "",
-            "tool_calls": [{"id": "c1", "function": {"name": "read", "arguments": "{}"}}, {"id": "c2", "function": {"name": "read", "arguments": "{}"}}],
-        },
-        {"role": "tool", "tool_call_id": "c1", "content": [{"type": "text", "text": "one"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA"}}]},
-        {"role": "tool", "tool_call_id": "c2", "content": "two"},
-    ]
-    out, system = protocol.transform_messages(messages)
-    assert system == ""
-    assert [row["role"] for row in out] == ["assistant", "tool", "tool", "user"]
-    assert out[-1]["content"][0]["text"] == "[1 image returned by the previous tool call]"
-    assert out[-1]["content"][1]["image_url"]["url"] == "data:image/png;base64,AA"
-
-
-def test_thinking_parameters_follow_the_menu_and_the_off_rung() -> None:
-    effort_model = catalog.parse_entry(
-        {
-            "key": "m",
-            "display_name": "M",
+            "key": "dfmodel",
+            "display_name": "DeepSeek-Flash",
             "enable": True,
-            "thinking_config": {"disabled": {}, "enabled": {"efforts": {"low": {}, "high": {}}}},
-        }
+            "is_reasoning": True,
+            "max_input_tokens": 180000,
+            "thinking_config": {"disabled": {}, "enabled": {"efforts": {"high": {}, "max": {"is_default": True}}}},
+        },
+        GLOBAL,
     )
-    parameters, on = protocol.thinking_parameters("high", effort_model, max_tokens=100)
-    assert on and parameters == {"max_tokens": 100, "enable_thinking": True, "reasoning_effort": "high"}
-    parameters, on = protocol.thinking_parameters("none", effort_model, max_tokens=100)
-    assert not on and parameters["enable_thinking"] is False and parameters["reasoning_effort"] == "none"
-    parameters, on = protocol.thinking_parameters(None, effort_model, max_tokens=100)
-    assert not on and parameters["enable_thinking"] is False
-
-    # No disabled branch: "none" is rejected upstream, so the switch alone is sent.
-    forced = catalog.parse_entry({"key": "m", "display_name": "M", "enable": True, "thinking_config": {"enabled": {"efforts": {"low": {}}}}})
-    parameters, on = protocol.thinking_parameters("none", forced, max_tokens=100)
-    assert not on and "reasoning_effort" not in parameters
-
-    toggle = catalog.parse_entry({"key": "auto", "display_name": "Auto", "enable": True, "thinking_config": {"enabled": {}}})
-    parameters, on = protocol.thinking_parameters("on", toggle, max_tokens=100)
-    assert on and parameters == {"max_tokens": 100, "enable_thinking": True}
-
-
-def test_output_ceiling_is_capped_at_the_upstream_maximum() -> None:
-    assert protocol.output_ceiling({}) == catalog.MAX_OUTPUT_TOKENS
-    assert protocol.output_ceiling({"max_tokens": 1024}) == 1024
-    assert protocol.output_ceiling({"max_completion_tokens": 999999}) == catalog.MAX_OUTPUT_TOKENS
+    chat = {
+        "messages": [{"role": "user", "content": "hello"}],
+        "tools": [{"type": "function", "function": {"name": "t", "description": "d", "parameters": {"oneOf": [{"type": "object"}]}}}],
+        "max_tokens": 2000,
+    }
+    body = protocol.qoder_body(chat, entry, GLOBAL)
+    assert body["session_type"] == "app" and body["business"]["product"] == "app" and body["business"]["version"] == "1.1.107-hotfix.5"
+    assert body["business"]["model_key"] == "dfmodel" and body["business"]["stage"] == "start"
+    assert body["chat_task"] == "FREE_INPUT" and body["version"] == "3"
+    assert body["parameters"]["enable_thinking"] is True and body["parameters"]["reasoning_effort"] == "max"
+    assert body["parameters"]["context_length"] == 180000
+    qw = protocol.qoder_body(chat, entry, SITES["qwenwork"])
+    assert "chat_task" not in qw and qw["session_type"] == "qoder_work" and qw["business"]["product"] == "qoder_work"
+    assert "model_key" not in qw["business"] and qw["business"]["version"] == "1.1.59"
+    assert protocol.kimi_model(catalog.model_info({"key": "kmodel_latest", "display_name": "Kimi-K3", "enable": True}, GLOBAL), "kmodel_latest")
+    assert protocol.reclamp({"maxTokens": 8192}, {"parameters": {"max_tokens": 16000}}, entry) is True
+    assert protocol.output_cap(catalog.model_info({"key": "lmodel", "display_name": "L", "enable": True}, CN)) == 131072
 
 
-def test_record_id_is_stable_for_the_same_request() -> None:
-    messages = [{"role": "user", "content": "hi"}]
-    first = protocol.chat_record_id("lite", messages, None, 100)
-    assert first == protocol.chat_record_id("lite", messages, None, 100)
-    assert first != protocol.chat_record_id("lite", messages, None, 200)
+# -- login --------------------------------------------------------------------- #
+def _reporter() -> tuple[LoginReporter, dict[str, Any]]:
+    state: dict[str, Any] = {}
 
+    def update(values: dict[str, Any]) -> None:
+        state.update(values)
 
-# -- the PAT login flow ------------------------------------------------------ #
-def pat_handler(request: httpx.Request) -> httpx.Response:
-    if request.url.path.endswith("/jobToken/exchange"):
-        assert json.loads(request.content) == {"personal_token": "pt-pasted"}
-        return httpx.Response(200, json={"token": "jt-1", "refresh_token": "jrt-1", "expires_at": "2030-01-01T00:00:00Z"})
-    if request.url.path.endswith("/userinfo"):
-        return httpx.Response(200, json={"id": "uid-1", "name": "Neo", "email": "neo@example.com"})
-    return httpx.Response(404, json={"code": "404"})
-
-
-def run_pat_flow(variant: str, token: str | None, handler: Any = pat_handler) -> dict[str, Any]:
-    """Drive the flow with a real LoginReporter, as the manager does."""
-    inputs: queue.Queue[str] = queue.Queue()
-    cancelled = threading.Event()
-    updates: list[dict[str, Any]] = []
-    reporter = LoginReporter(lambda values: updates.append(dict(values)), inputs=inputs, cancelled=cancelled)
-    if token is not None:
-        inputs.put(token)
-    result: dict[str, Any] = {}
-    error: list[BaseException] = []
-
-    def target() -> None:
-        try:
-            result.update(start_qodercli_login(httpx.Client(transport=httpx.MockTransport(handler)), reporter, variant))
-        except BaseException as exc:  # noqa: BLE001 - the test asserts on it
-            error.append(exc)
-
-    thread = threading.Thread(target=target, daemon=True)
-    thread.start()
-    thread.join(10)
-    assert not thread.is_alive(), "the login flow never finished"
-    result["_updates"] = updates
-    result["_error"] = error
-    return result
+    return LoginReporter(update, inputs=queue.Queue(), cancelled=threading.Event()), state
 
 
 def test_pat_login_reports_the_integrations_page_and_files_the_credential() -> None:
-    result = run_pat_flow("qodercli-cn", "pt-pasted")
-    assert not result["_error"], result["_error"]
-    assert result["personal_token"] == "pt-pasted"
-    assert result["access_token"] == "jt-1"
-    assert result["uid"] == "uid-1"
-    assert result["nickname"] == "Neo"
-    assert result["machine_id"]
-    urls = [u["login_url"] for u in result["_updates"] if "login_url" in u]
-    assert urls == ["https://qoder.com.cn/account/integrations"]
-    waiting = [u for u in result["_updates"] if u.get("waiting_for") == "personal_token"]
-    assert waiting and "pt-" in waiting[0]["instructions"]
-    assert result["_updates"][-1]["waiting_for"] == ""
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/jobToken/exchange":
+            return httpx.Response(200, json={"token": "jt-1", "refresh_token": "jrt-1", "expires_in": 100})
+        if request.url.path == "/api/v1/userinfo":
+            return httpx.Response(200, json={"id": "u1", "email": "a@b.c"})
+        return httpx.Response(404)
+
+    reporter, state = _reporter()
+    import os
+
+    os.environ["QODER_PAT"] = "pt-abc"
+    try:
+        with mock_client(handler) as client:
+            credential = start_qodercli_login(client, reporter, "qodercli")
+    finally:
+        os.environ.pop("QODER_PAT", None)
+    assert credential["access_token"] == "jt-1" and credential["uid"] == "u1"
+    assert state["login_url"] == "https://qoder.com/account/integrations"
 
 
 def test_pat_login_uses_the_cn_hosts() -> None:
-    seen: list[str] = []
-
     def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(request.url.host)
-        return pat_handler(request)
+        if request.url.path == "/api/v1/jobToken/exchange":
+            assert str(request.url).startswith("https://openapi.qoder.com.cn")
+            return httpx.Response(200, json={"token": "jt-1", "refresh_token": "jrt-1", "expires_in": 100})
+        if request.url.path == "/api/v1/userinfo":
+            return httpx.Response(200, json={"id": "u1"})
+        return httpx.Response(404)
 
-    result = run_pat_flow("qodercli-cn", "pt-pasted", handler)
-    assert not result["_error"], result["_error"]
-    assert seen == ["openapi.qoder.com.cn", "openapi.qoder.com.cn"]
-    urls = [u["login_url"] for u in result["_updates"] if "login_url" in u]
-    assert urls == ["https://qoder.com.cn/account/integrations"]
+    reporter, state = _reporter()
+    reporter.inputs.put("pt-cn")
+    with mock_client(handler) as client:
+        # the browser flow is not available in the CN lane's PAT wait; the
+        # pasted token answers at once
+        from hoshimi.core.login import qodercli as login
 
-
-def test_an_environment_pat_logs_in_without_asking(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("QODER_PERSONAL_ACCESS_TOKEN", "pt-pasted")
-    result = run_pat_flow("qodercli", None)
-    assert not result["_error"], result["_error"]
-    assert result["access_token"] == "jt-1"
-    assert not any(u.get("waiting_for") == "personal_token" for u in result["_updates"])
+        credential = login._wait_for_pat(client, reporter, CN, 5.0)
+    assert credential["access_token"] == "jt-1" and state["waiting_for"] == ""
 
 
 def test_a_token_that_is_not_a_pat_is_refused() -> None:
-    result = run_pat_flow("qodercli-cn", "sk-not-a-pat")
-    assert result["_error"] and isinstance(result["_error"][0], LoginError)
-    assert "pt-" in str(result["_error"][0])
+    reporter, _ = _reporter()
+    reporter.inputs.put("not-a-pat")
+    with mock_client(lambda r: httpx.Response(404)) as client:
+        from hoshimi.core.login import qodercli as login
+
+        with pytest.raises(LoginError, match="starts with 'pt-'"):
+            login._wait_for_pat(client, reporter, CN, 2.0)
 
 
-def test_a_refused_exchange_fails_the_login() -> None:
+def test_the_global_lane_runs_the_device_flow_when_no_pat_is_pasted() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(400, json={"errorCode": "BadRequest", "errorMessage": "Bad request"})
+        if request.url.path == "/api/v1/deviceToken/poll":
+            return httpx.Response(200, json={"token": "dt-1", "refresh_token": "drt-1", "expires_in": 3600, "user_id": "u1"})
+        if request.url.path == "/api/v1/me/jobToken":
+            return httpx.Response(200, json={"token": "jt-1", "refresh_token": "jrt-1", "expires_in": 86400000})
+        if request.url.path == "/api/v1/userinfo":
+            return httpx.Response(200, json={"id": "u1", "email": "a@b.c"})
+        return httpx.Response(404)
 
-    result = run_pat_flow("qodercli-cn", "pt-pasted", handler)
-    assert result["_error"] and isinstance(result["_error"][0], LoginError)
-    assert "PAT exchange failed" in str(result["_error"][0])
-
-
-def test_the_manager_persists_the_pat_account(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from hoshimi.core.config import Settings
-    from hoshimi.core.login import LoginManager
-
-    monkeypatch.setenv("HOSHIMI_DATA_DIR", str(tmp_path))
-    manager = LoginManager(Settings(), client=httpx.Client(transport=httpx.MockTransport(pat_handler)))
-    session = manager.start("qodercli-cn")
-    deadline = threading.Event()
-    for _ in range(100):
-        current = manager.poll(session.id)
-        if current is not None and current.waiting_for == "personal_token":
-            break
-        deadline.wait(0.05)
-    assert manager.poll(session.id).waiting_for == "personal_token"
-    manager.submit(session.id, "pt-pasted")
-    for _ in range(200):
-        current = manager.poll(session.id)
-        if current is not None and current.status != "pending":
-            break
-        deadline.wait(0.05)
-    current = manager.poll(session.id)
-    assert current is not None and current.status == "succeeded", current.message if current else "no session"
-    account = manager.settings.providers["qodercli-cn"].accounts[0]
-    assert account["personal_token"] == "pt-pasted"
-    assert account["access_token"] == "jt-1"
-    assert account["uid"] == "uid-1"
-    manager.close()
-
-
-# -- the browser device flow (international lane) ---------------------------- #
-def test_the_global_lane_reports_the_device_page_and_polls_until_approved(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("hoshimi.core.login.qodercli.poll_pause", lambda _seconds: None)
-    seen: dict[str, Any] = {"polls": 0}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/deviceToken/poll"):
-            seen["polls"] += 1
-            seen["poll_query"] = dict(request.url.params)
-            if seen["polls"] == 1:
-                return httpx.Response(404, json={"errorCode": "NotFound"})
-            return httpx.Response(200, json={"token": "qt-device", "user_id": "uid-device", "refresh_token": "qr-device", "expires_in": 3600})
-        if request.url.path.endswith("/userinfo"):
-            return httpx.Response(200, json={"id": "uid-device", "name": "Trinity", "email": "t@example.com"})
-        return httpx.Response(404, json={"code": "404"})
-
-    result = run_pat_flow("qodercli", None, handler)
-    assert not result["_error"], result["_error"]
-    urls = [u["login_url"] for u in result["_updates"] if "login_url" in u]
-    assert urls and urls[0].startswith("https://qoder.com/device/selectAccounts?")
-    query = parse_qs(urlsplit(urls[0]).query)
-    assert query["challenge_method"] == ["S256"] and query["machine_id"]
-    assert seen["poll_query"]["nonce"] == query["nonce"][0]
-    assert seen["poll_query"]["verifier"]
-    assert result["access_token"] == "qt-device"
-    assert result["refresh_token"] == "qr-device"
-    assert result["uid"] == "uid-device"
-    assert result["nickname"] == "Trinity"
-    assert "personal_token" not in result
-
-
-def test_a_pasted_pat_wins_over_the_browser_flow(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("hoshimi.core.login.qodercli.poll_pause", lambda _seconds: None)
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/deviceToken/poll"):
-            raise AssertionError("the device poll must not run once a token was pasted")
-        return pat_handler(request)
-
-    result = run_pat_flow("qodercli", "pt-pasted", handler)
-    assert not result["_error"], result["_error"]
-    assert result["personal_token"] == "pt-pasted"
-    assert result["access_token"] == "jt-1"
-
-
-def test_a_device_credential_renews_against_the_center_host() -> None:
-    seen: dict[str, Any] = {}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/user/refresh_token"):
-            seen["host"] = request.url.host
-            seen["body"] = json.loads(request.content)
-            seen["auth"] = request.headers.get("authorization")
-            return httpx.Response(200, json={"token": "qt-new", "refresh_token": "qr-new", "expires_in": 7200})
-        return httpx.Response(404, json={"code": "404", "message": "unexpected path"})
-
-    account = Account({"id": "a", "access_token": "qt-old", "refresh_token": "qr-old", "uid": "uid-1"}, provider_id="qodercli")
+    reporter, state = _reporter()
     with mock_client(handler) as client:
-        lane = QoderCliProvider(client, [account])
-        assert lane.refresh_account(account) is True
-    assert seen["host"] == "center.qoder.sh"
-    assert seen["body"] == {"refreshToken": "qr-old"}
-    assert seen["auth"] == "Bearer qt-old"
-    assert account.get("access_token") == "qt-new"
-    assert account.get("refresh_token") == "qr-new"
+        credential = start_qodercli_login(client, reporter, "qodercli")
+    assert credential["access_token"] == "jt-1" and credential["device_token"] == "dt-1"
+    assert credential["device_refresh"] == "drt-1" and credential["uid"] == "u1"
+    url = urlsplit(state["login_url"])
+    assert url.netloc == "qoder.com" and url.path == "/device/selectAccounts"
+    q = parse_qs(url.query)
+    assert q["client_id"] == ["732aef47-9cf2-46a2-95fe-4cebb5d0d1fa"] and "redirect_uri" not in q
+    assert q["challenge_method"] == ["S256"] and q["nonce"] and q["machine_id"] and q["challenge"]
 
 
-def test_a_refused_device_refresh_is_terminal() -> None:
+def test_qoder_cn_falls_back_to_device_token_chat_when_job_token_is_refused() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(403, json={"code": "105", "message": "Login expired"})
+        if request.url.path == "/api/v1/deviceToken/poll":
+            return httpx.Response(200, json={"token": "dt-1", "refresh_token": "drt-1", "expires_in": 3600, "user_id": "u1"})
+        if request.url.path == "/api/v1/me/jobToken":
+            return httpx.Response(400, json={"code": "400"})
+        if request.url.path == "/api/v1/userinfo":
+            return httpx.Response(200, json={"id": "u1"})
+        return httpx.Response(404)
 
-    account = Account({"id": "a", "access_token": "qt-old", "refresh_token": "qr-old", "uid": "uid-1"}, provider_id="qodercli")
+    reporter, _ = _reporter()
+    from hoshimi.core.login import qodercli as login
+
     with mock_client(handler) as client:
-        lane = QoderCliProvider(client, [account])
-        with pytest.raises(RefreshTokenRejected):
-            lane.refresh_account(account)
+        cred = login._device_flow(client, CN, reporter)
+    assert cred["access_token"] == "dt-1" and cred["device_chat"] is True and cred["device_token"] == "dt-1"
+
+
+def test_vpc_and_dedicated_login_derive_hosts() -> None:
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        if request.url.path == "/algo/api/v1/version":
+            return httpx.Response(404)
+        return httpx.Response(404)
+
+    reporter, _ = _reporter()
+    from hoshimi.core.login import qodercli as login
+
+    with mock_client(handler) as client, pytest.raises(LoginError, match="no Qoder CN IDE sign-in"):
+        login.start_qodercli_dedicated_login(client, reporter, "qodercli-cn", "corp.example.com")
+    from hoshimi.core.qoder.region import vpc_instance
+
+    assert vpc_instance("acme.vpc.qoder.com.cn", "vpc.qoder.com.cn") == "acme"
+    assert vpc_instance("https://acme-gateway.vpc.qoder.com.cn/", "vpc.qoder.com.cn") == "acme"
+    assert vpc_instance("http://acme.vpc.qoder.com.cn", "vpc.qoder.com.cn") == ""
+    assert vpc_instance("1.2.3.4", "vpc.qoder.com.cn") == ""
+
+
+# -- usage --------------------------------------------------------------------- #
+def test_parse_usage_reports_pools_totals_and_dedicated_packages() -> None:
+    env = {
+        "displayMode": "qoder",
+        "qoderUsage": {
+            "userType": "personal_pro",
+            "expiresAt": 1700000000,
+            "userQuota": {"name": "Credits", "total": 1000, "used": 200, "unit": "credits"},
+            "addOnQuota": {"name": "Add-on credits", "total": 500, "remaining": 100, "unit": "credits"},
+            "dedicatedResourcePackages": [
+                {
+                    "name": "act-1",
+                    "total": 10,
+                    "used": 3,
+                    "unit": "credits",
+                    "expiresAt": "2099-01-01T00:00:00Z",
+                    "displayLabels": [{"dimension": "title", "valueI18n": {"en_US": "SOTA"}}],
+                }
+            ],
+        },
+    }
+    parsed = usage.parse_usage(env)
+    assert parsed["plan"] == "personal_pro"
+    names = [w["name"] for w in parsed["windows"]]
+    assert names[0] == "Total credits" and "Credits" in names and "SOTA" in names
+    total = parsed["windows"][0]
+    assert total["amount"] == 600 and total["limit"] == 1500
+    sota = next(w for w in parsed["windows"] if w["name"] == "SOTA")
+    assert sota["aside"] is True and sota["runs_out"] == 7
+    assert usage.spent_of({"displayMode": "qoder", "qoderUsage": {"userQuota": {"total": 100, "used": 100}}}) == "100 / 100 credits"
+    assert usage.spent_of({"displayMode": "qoder", "qoderUsage": {"userQuota": {"total": 100, "used": 100}, "addOnQuota": {"total": 50, "remaining": 10}}}) == ""
+    assert usage.free_plan({"displayMode": "qoder", "qoderUsage": {"userType": "personal_standard"}})
+
+
+def test_parse_account_context_reports_qwenwork_credits_and_wallets() -> None:
+    ctx = {"data": {"plan": {"name": "Pro", "next_refresh_date": "2099-01-01T00:00:00Z"}, "quota": {"total": 100, "used": 25, "remaining": 75}}}
+    parsed = usage.parse_account_context(ctx, None)
+    assert parsed["plan"] == "Pro" and parsed["windows"][0]["display"] == "25 / 100 credits"
+    personal = {"data": {"quota": {"total": None, "remaining": 50}}}
+    wallets = {
+        "data": {
+            "daily_credits": {"total_balance": 10},
+            "monthly_credits": {"total_balance": 40},
+            "active_wallets": {"wallets": [{"balance": 30, "valid_to": "2099-01-01T00:00:00Z"}]},
+        }
+    }
+    out = usage.parse_account_context(personal, wallets, now_ms=1_000_000)
+    assert out["balance"] == "50 credits (daily 10 · monthly 40)"
+    assert out["windows"][0]["balance"] == 50 and out["windows"][0]["runs_out"] == 30
+    assert "error" in usage.parse_account_context({"data": {}})

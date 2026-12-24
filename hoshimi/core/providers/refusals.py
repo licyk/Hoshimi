@@ -150,7 +150,7 @@ def provider_refusal(provider: str, payload: Any, *, status: int | None = None, 
             kind = "concurrency_limited"
         elif codes.intersection({"1005", "1113"}):
             kind, quota, scope = "quota_exhausted", True, "account"
-    elif provider in ("qoder", "qoder-cn", "qodercli", "qodercli-cn"):
+    elif provider in ("qoder", "qoder-cn", "qodercli", "qodercli-cn", "qoder-team", "qwenwork", "qwenwork-intl", "qwenwork-enterprise"):
         if "105" in codes:
             return failure(AuthFailed, 401, "105")
         if "10605" in codes:

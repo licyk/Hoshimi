@@ -24,12 +24,13 @@ def test_first_catalogue_reads_live_qoder_efforts(route):
             return httpx.Response(
                 200,
                 json={
-                    "chat": [
+                    "app": [
                         {
                             "key": "dfmodel",
                             "display_name": "DeepSeek-Flash",
                             "enable": True,
-                            "is_reasoning": False,
+                            "is_reasoning": True,
+                            "is_vl": True,
                             "thinking_config": {
                                 "disabled": {},
                                 "enabled": {
@@ -56,7 +57,7 @@ def test_first_catalogue_reads_live_qoder_efforts(route):
                 rows = next(event["provider"]["data"] for event in events if event["type"] == "provider")
             else:
                 rows = response.json()["data"]
-            row = next(row for row in rows if row["id"] == "DeepSeek-Flash")
+            row = next(row for row in rows if row["id"] == "dfmodel")
             assert row["reasoning"] is True
             assert [effort["id"] for effort in row["efforts"]] == ["low", "high", "max", "none"]
             assert row["effort_default"] == "high"

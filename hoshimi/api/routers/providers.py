@@ -217,7 +217,7 @@ def update_provider_account(provider_id: str, account_id: str, submission: Accou
     data = {key: value for key, value in raw.items() if key not in allowed}
     data.update(submission.account)
     data.update(id=account_id, _hoshimi_login="config")
-    if provider_id in {"qodercli", "qodercli-cn"} and data.get("personal_token") != raw.get("personal_token"):
+    if provider_id in {"qodercli", "qodercli-cn", "qoder-team"} and data.get("personal_token") != raw.get("personal_token"):
         # A newly entered PAT must be exchanged, rather than continuing to use
         # the old identity's still-valid job token until its expiry.
         for key in ("access_token", "security_oauth_token", "job_token", "refresh_token", "expires_at", "uid", "user_id", "username", "email"):

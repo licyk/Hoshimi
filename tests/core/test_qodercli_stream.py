@@ -1,8 +1,4 @@
-"""The Qoder agent-chat response: envelopes, thinking artefacts, and recovery.
-
-The DSML markers are assembled from fragments so the test file itself carries no
-literal markup that a reader (or a tool) could mistake for its own instructions.
-"""
+"""The Qoder reply, its failure mapping, the provider's ask loop and the queue."""
 
 from __future__ import annotations
 
@@ -12,15 +8,11 @@ from typing import Any
 import httpx
 import pytest
 
-from hoshimi.core.chunks import aggregate_chat, aggregate_responses, emit_chat_chunks, emit_responses_events
-from hoshimi.core.providers.base import Account, ProviderError, RequestThrottled
-from hoshimi.core.providers.qodercli import QoderCliCnProvider
-from hoshimi.core.qoder import stream
-from hoshimi.core.qoder.region import CN
-
-CLOSE_INVOKE = "<" + "/invoke>"
-CLOSE_PARAMETER = "<" + "/parameter>"
-CLOSE_DSML = "<" + "/DSML:function_calls>"
+from hoshimi.core.providers.base import Account, AuthFailed, QuotaExceeded
+from hoshimi.core.providers.qodercli import QoderCliCnProvider, QoderCliProvider
+from hoshimi.core.qoder import queue, stream
+from hoshimi.core.qoder.encoding import decode_body
+from hoshimi.core.qoder.region import CN, GLOBAL, SITES
 
 
 def envelope(body: Any, status: int = 200) -> str:
@@ -29,7 +21,7 @@ def envelope(body: Any, status: int = 200) -> str:
 
 
 def chunk(delta: dict[str, Any], **extra: Any) -> str:
-    return envelope({"id": "chatcmpl-1", "model": "lite", "choices": [{"index": 0, "delta": delta, **extra}]})
+    return envelope({"id": "chatcmpl-1", "model": "dfmodel", "choices": [{"index": 0, "delta": delta, **extra}]})
 
 
 def lines(*frames: str) -> list[str]:
@@ -39,402 +31,383 @@ def lines(*frames: str) -> list[str]:
     return out
 
 
-def text_of(chunks: list[dict[str, Any]], kind: str = "text_delta") -> str:
-    return "".join(c["text"] for c in chunks if c["type"] == kind)
+def ok_stream(*frames: str):
+    return httpx.Response(200, content="\n".join(frames).encode(), headers={"Content-Type": "text/event-stream"})
 
 
-# -- the happy path ---------------------------------------------------------- #
-def test_envelopes_become_normalized_chunks_with_credits() -> None:
-    usage = {
-        "prompt_tokens": 19,
-        "completion_tokens": 2,
-        "total_tokens": 21,
-        "credits": 0.000613272,
-        "original_credits": 0.001,
-        "billable": True,
-        "prompt_tokens_details": {"cached_tokens": 4, "cache_write_tokens": 1},
-    }
+def chunk_event_text(chunks: list[dict[str, Any]]) -> list[str]:
+    return [c["text"] for c in chunks if c["type"] == "text_delta"]
+
+
+# -- stream.iter_events ---------------------------------------------------------- #
+def test_envelopes_become_events_with_usage_and_credit() -> None:
     frames = lines(
         chunk({"role": "assistant", "content": "Hello"}),
         chunk({"content": "!"}),
         chunk({"content": ""}, finish_reason="stop"),
-        envelope({"id": "chatcmpl-1", "choices": [], "usage": usage}),
+        envelope({"id": "chatcmpl-1", "choices": [], "usage": {"prompt_tokens": 19, "completion_tokens": 2, "credits": 0.0006, "prompt_tokens_details": {"cached_tokens": 4}}}),
         envelope("[DONE]"),
         "event:finish",
-        'data:{"firstTokenDuration":487}',
     )
-    chunks = list(stream.iter_agent_chunks(frames, provider="qodercli"))
-    assert [c["text"] for c in chunks if c["type"] == "text_delta"] == ["Hello", "!"]
-    reported = next(c for c in chunks if c["type"] == "usage")["usage"]
-    assert reported["prompt_tokens"] == 19
-    assert reported["prompt_tokens_details"] == {"cached_tokens": 4, "cache_write_tokens": 1}
-    assert reported["credits"] == 0.000613272 and reported["charged_credits"] == 0.000613272
-    assert chunks[-1] == {"type": "finish", "reason": "stop"}
+    events = list(stream.iter_events(frames, []))
+    assert [e["text"] for e in events if "text" in e] == ["Hello", "!"]
+    stop = events[-1]
+    assert stop["stop"] == "stop" and stop["usage"]["credit"] == 0.0006 and stop["usage"]["prompt_tokens_details"] == {"cached_tokens": 4}
 
 
-def test_non_billable_requests_charge_zero() -> None:
-    frames = lines(
-        chunk({"content": "hi"}), envelope({"choices": [], "usage": {"prompt_tokens": 1, "completion_tokens": 1, "credits": 0.005, "billable": False}}), envelope("[DONE]")
-    )
-    reported = next(c for c in stream.iter_agent_chunks(frames, provider="qodercli") if c["type"] == "usage")["usage"]
-    assert reported["credits"] == 0.005 and reported["charged_credits"] == 0
+def test_done_sentinel_ends_the_read() -> None:
+    events = list(stream.iter_events(lines(chunk({"content": "hi"}), envelope("[DONE]"), chunk({"content": "never"})), []))
+    assert "".join(e.get("text", "") for e in events) == "hi"
 
 
-def test_the_wrapped_done_sentinel_ends_the_stream() -> None:
-    frames = lines(chunk({"content": "hi"}), envelope("[DONE]"), chunk({"content": "never read"}))
-    assert text_of(list(stream.iter_agent_chunks(frames, provider="qodercli"))) == "hi"
-
-
-def test_tool_call_fragments_accumulate_into_one_call() -> None:
+def test_native_tool_calls_stream_and_keep_ids() -> None:
     frames = lines(
         chunk({"tool_calls": [{"index": 0, "id": "call_1", "function": {"name": "get_weather", "arguments": '{"city":'}}]}),
         chunk({"tool_calls": [{"index": 0, "function": {"arguments": ' "Paris"}'}}]}),
-        chunk({"content": ""}, finish_reason="tool_calls"),
-        envelope("[DONE]"),
-    )
-    chunks = list(stream.iter_agent_chunks(frames, provider="qodercli"))
-    call = next(c for c in chunks if c["type"] == "tool_call_start")
-    assert call["id"] == "call_1" and call["name"] == "get_weather"
-    assert json.loads(call["arguments"]) == {"city": "Paris"}
-    assert chunks[-1] == {"type": "finish", "reason": "tool_calls"}
-
-
-@pytest.mark.parametrize("arguments", ['{"path":', '{"path":"C:\\Users\\tester"}', '{"path":"fixture.txt",}'])
-def test_generated_invalid_arguments_reach_the_tool_caller(arguments: str) -> None:
-    frames = lines(
-        chunk({"tool_calls": [{"index": 0, "id": "bad-call", "function": {"name": "read_file", "arguments": arguments}}]}),
-        chunk({"tool_calls": [{"index": 1, "id": "good-call", "function": {"name": "list_directory", "arguments": "{}"}}]}),
         chunk({}, finish_reason="tool_calls"),
-        envelope({"choices": [], "usage": {"prompt_tokens": 12, "completion_tokens": 5}}),
         envelope("[DONE]"),
     )
-    source = list(stream.iter_agent_chunks(frames, provider="qodercli-cn"))
-    calls = [entry for entry in source if entry["type"] == "tool_call_start"]
-    assert [(entry["id"], entry["name"], entry["arguments"]) for entry in calls] == [
-        ("bad-call", "read_file", arguments),
-        ("good-call", "list_directory", "{}"),
-    ]
-    assert source[-1] == {"type": "finish", "reason": "tool_calls"}
-    chat, finish, usage = aggregate_chat(emit_chat_chunks(source, model="DeepSeek-Flash", completion_id="chat-1", created=1))
-    assert chat["tool_calls"][0]["function"]["arguments"] == arguments
-    assert finish == "tool_calls" and usage["completion_tokens"] == 5
-    options = {"model": "DeepSeek-Flash", "response_id": "resp_1", "created": 1}
-    response = aggregate_responses(source, **options)
-    assert response["output"][0]["arguments"] == arguments
-    events = list(emit_responses_events(source, **options))
-    assert events[-1]["type"] == "response.completed"
-    assert events[-1]["response"]["output"] == response["output"]
+    events = list(stream.iter_events(frames, []))
+    tool = next(e["tool"] for e in events if "tool" in e)
+    args = "".join(e["args"]["text"] for e in events if "args" in e)
+    assert tool["id"] == "call_1" and tool["name"] == "get_weather" and tool["index"] == 0
+    assert json.loads(tool["args"] + args) == {"city": "Paris"}
+    assert events[-1]["stop"] == "tool_calls"
 
 
-def test_length_finish_reason_survives() -> None:
-    frames = lines(chunk({"content": "partial"}, finish_reason="length"), envelope("[DONE]"))
-    assert list(stream.iter_agent_chunks(frames, provider="qodercli"))[-1] == {"type": "finish", "reason": "length"}
-
-
-# -- thinking artefacts ------------------------------------------------------ #
-def test_reasoning_channel_is_cleaned_of_tags_and_dsml() -> None:
+def test_two_calls_at_one_index_with_their_own_ids_are_two_calls() -> None:
     frames = lines(
-        chunk({"reasoning_content": "<thinking>let me think"}),
-        chunk({"reasoning_content": CLOSE_INVOKE + CLOSE_PARAMETER}),
-        chunk({"content": "answer"}),
+        chunk({"tool_calls": [{"index": 0, "id": "a", "function": {"name": "f", "arguments": "{}"}}]}),
+        chunk({"tool_calls": [{"index": 0, "id": "b", "function": {"name": "g", "arguments": "{}"}}]}),
         envelope("[DONE]"),
     )
-    chunks = list(stream.iter_agent_chunks(frames, provider="qodercli"))
-    reasoning = text_of(chunks, "reasoning_delta")
-    assert "let me think" in reasoning
-    assert "invoke" not in reasoning and "parameter" not in reasoning
-    assert text_of(chunks) == "answer"
+    events = list(stream.iter_events(frames, []))
+    tools = [e["tool"] for e in events if "tool" in e]
+    assert [(t["id"], t["name"]) for t in tools] == [("a", "f"), ("b", "g")]
 
 
-def test_thinking_tags_split_across_deltas_are_not_leaked_as_text() -> None:
-    frames = lines(
-        chunk({"content": "<think"}),
-        chunk({"content": ">secret reasoning</think"}),
-        chunk({"content": ">"}),
-        chunk({"content": "\n\nvisible"}),
-        envelope("[DONE]"),
+def test_unnamed_native_call_after_output_is_dropped_and_alone_is_a_502() -> None:
+    alone = lines(chunk({"tool_calls": [{"index": 0, "function": {"arguments": "{}"}}]}), envelope("[DONE]"))
+    events = list(stream.iter_events(alone, []))
+    error = events[-1]["error"]
+    assert error.status == 502 and error.nameless
+    after_text = lines(chunk({"content": "hi"}), chunk({"tool_calls": [{"index": 0, "function": {"arguments": "{}"}}]}), envelope("[DONE]"))
+    events2 = list(stream.iter_events(after_text, []))
+    assert not any("error" in e for e in events2) and events2[-1]["stop"] == "stop"
+
+
+def test_text_written_json_tool_call_becomes_a_tool() -> None:
+    frames = lines(chunk({"content": '{"tool_calls":[{"name":"f","arguments":{"a":1}}]}'}), chunk({}, finish_reason="stop"), envelope("[DONE]"))
+    events = list(stream.iter_events(frames, [{"type": "function", "function": {"name": "f"}}]))
+    tool = next(e["tool"] for e in events if "tool" in e)
+    assert tool["name"] == "f" and json.loads(tool["args"]) == {"a": 1}
+    assert events[-1]["stop"] == "tool_calls"
+
+
+def test_text_written_xml_calls_are_lifted_only_for_declared_tools() -> None:
+    tools = [{"type": "function", "function": {"name": "get_weather", "parameters": {"properties": {"city": {"type": "string"}}}}}]
+    frames = lines(chunk({"content": '<function_calls><invoke name="get_weather"><parameter name="city">Paris</parameter></invoke></function_calls>'}), envelope("[DONE]"))
+    events = list(stream.iter_events(frames, tools))
+    tool = next(e["tool"] for e in events if "tool" in e)
+    assert tool["name"] == "get_weather" and json.loads(tool["args"]) == {"city": "Paris"}
+    # an undeclared tool stays text
+    text_events = list(
+        stream.iter_events(
+            lines(chunk({"content": '<function_calls><invoke name="other"><parameter name="city">x</parameter></invoke></function_calls>'}), envelope("[DONE]")), tools
+        )
     )
-    chunks = list(stream.iter_agent_chunks(frames, provider="qodercli"))
-    assert text_of(chunks, "reasoning_delta") == "secret reasoning"
-    # The separator the model emits after the closer arrives in its own delta,
-    # so it stays in the visible text (the plugin's parser behaves the same).
-    assert text_of(chunks) == "\n\nvisible"
+    assert "".join(e.get("text", "") for e in text_events).startswith("<function_calls>")
 
 
-def test_orphan_closer_from_the_reasoning_channel_is_dropped() -> None:
-    frames = lines(chunk({"reasoning_content": "thoughts"}), chunk({"content": "</thinking>\n\nanswer"}), envelope("[DONE]"))
-    assert text_of(list(stream.iter_agent_chunks(frames, provider="qodercli"))) == "answer"
+def test_a_cut_text_call_is_a_502_and_code_stays_text() -> None:
+    frames = lines(chunk({"content": '<tool_call>{"name":"f","arguments":{"a":'}), envelope("[DONE]"))
+    events = list(stream.iter_events(frames, []))
+    assert events[-1]["error"].status == 502
+    fenced = lines(chunk({"content": "```\n<tool_call>x</tool_call>\n```"}), envelope("[DONE]"))
+    events2 = list(stream.iter_events(fenced, []))
+    assert not any("error" in e for e in events2) and "<tool_call>x" in "".join(e.get("text", "") for e in events2)
 
 
-def test_degenerate_dsml_turn_is_reported_as_an_error() -> None:
-    frames = lines(chunk({"reasoning_content": CLOSE_INVOKE + CLOSE_PARAMETER}), envelope("[DONE]"))
-    chunks = list(stream.iter_agent_chunks(frames, provider="qodercli"))
-    assert chunks[-1]["type"] == "error"
-    assert "degenerate model output" in chunks[-1]["error"]
-
-
-def test_a_single_literal_tag_in_prose_is_not_degenerate() -> None:
-    frames = lines(chunk({"reasoning_content": "use " + CLOSE_INVOKE + " to close"}), chunk({"content": "answer"}), envelope("[DONE]"))
-    chunks = list(stream.iter_agent_chunks(frames, provider="qodercli"))
-    assert chunks[-1]["type"] == "finish"
-
-
-def test_malformed_envelopes_are_skipped_but_a_lost_payload_is_reported() -> None:
-    frames = lines("data:not json", chunk({"content": "ok"}), envelope("[DONE]"))
-    assert text_of(list(stream.iter_agent_chunks(frames, provider="qodercli"))) == "ok"
-
-    broken = "data:" + json.dumps({"body": '{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":" "Paris"}', "statusCodeValue": 200})
-    frames = lines(
-        chunk({"tool_calls": [{"index": 0, "id": "c", "function": {"name": "f", "arguments": '{"city":'}}]}),
-        broken,
-        envelope("[DONE]"),
+def test_failure_mapping_matches_the_plugin() -> None:
+    f = stream.failure(429, json.dumps({"code": "110", "message": "Billing daily count exceeded"}))
+    assert f.status == 429 and "usage limit reached" in f.message
+    f = stream.failure(
+        403, json.dumps({"code": "10605", "message": json.dumps({"serviceAvailable": True, "isQueued": True, "queueType": "p2", "queueCount": 3, "retryAfterSeconds": 12})})
     )
-    with pytest.raises(ProviderError) as excinfo:
-        list(stream.iter_agent_chunks(frames, provider="qodercli"))
-    assert excinfo.value.retryable and "cut off" in excinfo.value.body
+    assert f.status == 503 and f.retry_after == 12 and f.queue and "2 ahead" in f.message
+    f = stream.failure(401, json.dumps({"message": json.dumps({"code": 10605, "message": json.dumps({"isQueued": False, "retryAfterSeconds": 5})})}))
+    assert f.status == 503 and f.queue and f.queue.get("isQueued") is False
+    f = stream.failure(400, json.dumps({"code": "406", "message": "Session blocked"}))
+    assert f.status == 400 and f.type == "content_filter" and f.code == "406"
+    f = stream.failure(400, json.dumps({"code": "100400", "message": "bad"}))
+    assert f.status == 400 and "Qoder refused the request (100400)" in f.message
+    f = stream.failure(400, json.dumps({"code": "400", "message": "Error in upstream response: Range of max_tokens should be [1, 8192]"}))
+    assert f.status == 400 and f.max_tokens == 8192
+    f = stream.failure(400, json.dumps({"code": "400", "message": "Error in upstream response"}))
+    assert f.status == 502
+    f = stream.failure(403, json.dumps({"message": "Daily allowance exhausted. Confirm to continue at 0.8 times the normal model price using credits."}))
+    assert f.status == 429 and "usage limit reached" in f.message
+    f = stream.failure(403, json.dumps({"code": "146", "message": "Daily free usage limit reached for this model"}))
+    assert f.status == 429 and f.paid_confirm == "146"
+    f = stream.failure(403, json.dumps({"code": "101400", "upstream_code": "insufficient_quota", "message": {"code": 101400}}))
+    assert f.status == 429 and f.code == "insufficient_quota"
+    f = stream.failure(401, json.dumps({"code": "401", "message": "Login expired"}))
+    assert f.status == 401 and f.lapsed
+    f = stream.failure(401, json.dumps({"code": "105", "message": "Login expired"}))
+    assert f.status == 401 and f.lapsed
 
 
-# -- business codes ---------------------------------------------------------- #
-def test_daily_limit_is_recognized_through_the_nested_json() -> None:
-    body = json.dumps({"code": "110", "message": "Billing daily count exceeded"})
-    assert stream.is_daily_chat_limit(body)
-    assert stream.is_daily_chat_limit(json.dumps({"code": 110}))
-    assert not stream.is_daily_chat_limit(json.dumps({"code": "105"}))
-    frames = lines(envelope(body, status=403))
-    with pytest.raises(stream.DailyChatLimitRejection):
-        list(stream.iter_agent_chunks(frames, provider="qodercli"))
+# -- the provider's ask loop ---------------------------------------------------- #
+def _provider(site=GLOBAL, accounts=None, *, listings=None):
+    account = Account({"access_token": "jt-1", "uid": "u1", "machine_id": "m1", "expires_at": str(9_999_999_999_999), "personal_token": "pt-1"}, provider_id=site.id)
+    cls = {s.id: c for s, c in ((GLOBAL, QoderCliProvider), (CN, QoderCliCnProvider))}.get(site.id, QoderCliProvider)
+    seen: list[httpx.Request] = []
 
-
-def test_busy_ready_carries_the_retry_hint() -> None:
-    queue_state = json.dumps({"isQueued": False, "serviceAvailable": True, "retryAfterSeconds": 1})
-    body = json.dumps({"code": "10605", "message": queue_state, "subCode": "RESOURCE_LIMIT"})
-    snapshot = stream.parse_model_busy(json.dumps({"code": "403", "message": body}))
-    assert snapshot == {"kind": "ready", "retry_after_ms": 1000}
-    frames = lines(envelope(body, status=403))
-    with pytest.raises(stream.ModelBusyRejection) as excinfo:
-        list(stream.iter_agent_chunks(frames, provider="qodercli"))
-    assert excinfo.value.retry_after_ms == 1000 and not excinfo.value.queued
-
-
-def test_busy_queued_prefers_wait_time_and_is_schedulable() -> None:
-    queue_state = json.dumps({"isQueued": True, "serviceAvailable": True, "waitTime": 30, "retryAfterSeconds": 2, "queueCount": 4, "queueType": "CALL_COUNT_LIMIT"})
-    body = json.dumps({"code": "10605", "message": queue_state})
-    snapshot = stream.parse_model_busy(body)
-    assert snapshot is not None and snapshot["kind"] == "queued" and snapshot["retry_after_ms"] == 30000
-    frames = lines(envelope(body, status=403))
-    with pytest.raises(RequestThrottled) as excinfo:
-        list(stream.iter_agent_chunks(frames, provider="qodercli"))
-    assert excinfo.value.retry_after == 30.0
-
-
-def test_a_busy_signal_without_service_available_is_not_a_recovery() -> None:
-    body = json.dumps({"code": "10605", "message": json.dumps({"isQueued": False, "serviceAvailable": False})})
-    assert stream.parse_model_busy(body) is None
-
-
-def test_login_expired_is_an_auth_failure() -> None:
-    from hoshimi.core.providers.base import AuthFailed
-
-    frames = lines(envelope(json.dumps({"code": "105", "message": "Login expired"}), status=401))
-    with pytest.raises(AuthFailed):
-        list(stream.iter_agent_chunks(frames, provider="qodercli"))
-
-
-# -- the provider's recovery loop -------------------------------------------- #
-def catalog_handler(models: list[dict[str, Any]]) -> Any:
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/jobToken/exchange"):
-            return httpx.Response(200, json={"token": "jt-1", "refresh_token": "jrt-1", "expires_at": "2030-01-01T00:00:00Z"})
-        if request.url.path.endswith("/userinfo"):
-            return httpx.Response(200, json={"id": "uid-1", "name": "Neo", "email": "neo@example.com"})
+        seen.append(request)
         if request.url.path.endswith("/model/list"):
-            return httpx.Response(200, json={"chat": models})
-        if request.url.path.endswith("/region/endpoints"):
-            payload = {"inferNodes": ["https://infer.example"], "dataNodeMap": {"remote_agent": ["https://agent.example"]}}
-            from hoshimi.core.qoder.encoding import encode_body
+            rows = (listings or {}).get("app", [{"key": "dfmodel", "display_name": "DeepSeek-Flash", "enable": True}])
+            return httpx.Response(200, json={"app": rows})
+        if request.url.path.endswith("/agent_chat_generation"):
+            return ok_stream(chunk({"content": "hi"}), envelope({"choices": [], "usage": {"prompt_tokens": 1, "completion_tokens": 1, "credits": 0.002}}), envelope("[DONE]"))
+        return httpx.Response(404)
 
-            return httpx.Response(200, text=encode_body(json.dumps(payload).encode()).decode())
-        return httpx.Response(404, json={"code": "404", "message": "unexpected path"})
-
-    return handler
-
-
-MODELS = [{"key": "lite", "display_name": "Lite", "enable": True, "source": "system"}]
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    provider = cls(client, accounts or [account])
+    provider._handler = handler  # type: ignore[attr-defined]
+    return provider, account, seen
 
 
-def test_daily_limit_rotates_to_the_next_node_and_persists_it(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("HOSHIMI_DATA_DIR", str(tmp_path))
-    hosts: list[str] = []
-    base = catalog_handler(MODELS)
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("agent_chat_generation"):
-            hosts.append(request.url.host)
-            if len(hosts) == 1:
-                return httpx.Response(403, json={"code": "110", "message": "Billing daily count exceeded"})
-            return httpx.Response(200, text="\n".join(lines(chunk({"content": "served"}), envelope("[DONE]"))))
-        return base(request)
-
-    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        lane = QoderCliCnProvider(client, [Account({"id": "a", "personal_token": "pt-x"}, provider_id="qodercli-cn")])
-        chunks = list(lane.stream("Lite", {"messages": [{"role": "user", "content": "hi"}]}))
-    assert text_of(chunks) == "served"
-    # The configured base is the first rotation candidate, then the other nodes.
-    assert hosts == ["agent.example", "gateway.qoder.com.cn"]
-    assert lane.endpoints.cached_chat_base_url() == "https://gateway.qoder.com.cn/"
+def test_the_request_body_is_encoded_signed_and_parsed() -> None:
+    provider, account, seen = _provider()
+    chunks = list(provider.stream_raw(account, "dfmodel", {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 2000}))
+    texts = chunk_event_text(chunks)
+    assert texts == ["hi"]
+    usage = next(c["usage"] for c in chunks if c["type"] == "usage")
+    assert usage["credit"] == 0.002
+    assert chunks[-1] == {"type": "finish", "reason": "stop"}
+    chat_req = next(r for r in seen if r.url.path.endswith("/agent_chat_generation"))
+    assert chat_req.headers["Cosy-ClientType"] == "10" and chat_req.headers["X-Model-Key"] == "dfmodel"
+    body = json.loads(decode_body(chat_req.content))
+    assert body["model_config"]["key"] == "dfmodel" and body["session_type"] == "app"
+    assert body["messages"][0]["role"] == "system" and body["parameters"]["enable_thinking"] is False
 
 
-def test_busy_ready_is_retried_with_a_fresh_request_id(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("HOSHIMI_DATA_DIR", str(tmp_path))
-    monkeypatch.setattr("hoshimi.core.providers.qodercli.time.sleep", lambda _seconds: None)
-    bodies: list[dict[str, Any]] = []
-    base = catalog_handler(MODELS)
-    queue_state = json.dumps({"isQueued": False, "serviceAvailable": True, "retryAfterSeconds": 0})
-    busy = json.dumps({"code": "10605", "message": queue_state})
+def test_login_expired_renews_once_and_resends() -> None:
+    calls = {"chat": 0}
+    account = Account(
+        {"access_token": "jt-1", "refresh_token": "jrt-1", "uid": "u1", "machine_id": "m1", "expires_at": str(9_999_999_999_999), "personal_token": "pt-1"}, provider_id="qodercli"
+    )
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("agent_chat_generation"):
-            from hoshimi.core.qoder.encoding import decode_body
-
-            bodies.append(json.loads(decode_body(request.content.decode())))
-            if len(bodies) == 1:
-                return httpx.Response(200, text="\n".join(lines(envelope(busy, status=403))))
-            return httpx.Response(200, text="\n".join(lines(chunk({"content": "recovered"}), envelope("[DONE]"))))
-        return base(request)
-
-    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        lane = QoderCliCnProvider(client, [Account({"id": "a", "personal_token": "pt-x"}, provider_id="qodercli-cn")])
-        chunks = list(lane.stream("Lite", {"messages": [{"role": "user", "content": "hi"}]}))
-    assert text_of(chunks) == "recovered"
-    assert len(bodies) == 2
-    assert bodies[0]["request_set_id"] == bodies[1]["request_set_id"]
-    assert bodies[0]["request_id"] != bodies[1]["request_id"]
-    assert bodies[0]["chat_record_id"] != bodies[1]["chat_record_id"]
-
-
-def test_a_refusal_after_partial_output_is_not_retried(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("HOSHIMI_DATA_DIR", str(tmp_path))
-    calls: list[str] = []
-    base = catalog_handler(MODELS)
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("agent_chat_generation"):
-            calls.append(request.url.host)
-            frames = lines(chunk({"content": "partial"}), envelope(json.dumps({"code": "110", "message": "Billing daily count exceeded"}), status=403))
-            return httpx.Response(200, text="\n".join(frames))
-        return base(request)
-
-    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        lane = QoderCliCnProvider(client, [Account({"id": "a", "personal_token": "pt-x"}, provider_id="qodercli-cn")])
-        chunks = list(lane.stream("Lite", {"messages": [{"role": "user", "content": "hi"}]}))
-    assert text_of(chunks) == "partial"
-    assert len(calls) == 1  # a retry would duplicate the content already emitted
-    assert chunks[-1]["type"] == "error"
-
-
-def test_the_request_body_is_encoded_and_signed(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("HOSHIMI_DATA_DIR", str(tmp_path))
-    seen: dict[str, Any] = {}
-    base = catalog_handler(MODELS)
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("agent_chat_generation"):
-            from hoshimi.core.qoder.encoding import decode_body
-
-            seen["headers"] = dict(request.headers)
-            seen["raw"] = request.content
-            seen["body"] = json.loads(decode_body(request.content.decode()))
-            seen["url"] = str(request.url)
-            return httpx.Response(200, text="\n".join(lines(chunk({"content": "ok"}), envelope("[DONE]"))))
-        return base(request)
-
-    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        lane = QoderCliCnProvider(client, [Account({"id": "a", "personal_token": "pt-x"}, provider_id="qodercli-cn")])
-        list(lane.stream("Lite", {"messages": [{"role": "system", "content": "rules"}, {"role": "user", "content": "hi"}], "reasoning_effort": "none"}))
-    headers = seen["headers"]
-    assert headers["authorization"].startswith("Bearer COSY.")
-    assert headers["x-model-key"] == "lite"
-    assert headers["cosy-clienttype"] == "5"
-    assert headers["cosy-sigpath"] == "/api/v2/service/pro/sse/agent_chat_generation"
-    assert int(headers["cosy-bodylength"]) == len(seen["raw"])
-    import hashlib
-
-    assert headers["cosy-bodyhash"] == hashlib.md5(seen["raw"]).hexdigest()
-    assert seen["url"].startswith("https://agent.example/algo/api/v2/service/pro/sse/agent_chat_generation?")
-    assert "FetchKeys=llm_model_result" in seen["url"] and "AgentId=agent_common" in seen["url"] and "Encode=1" in seen["url"]
-    body = seen["body"]
-    assert body["messages"][0] == {"role": "system", "content": "rules"}
-    assert body["parameters"]["enable_thinking"] is False
-    assert body["model_config"]["key"] == "lite" and body["model_config"]["is_reasoning"] is False
-
-
-def test_an_unknown_model_is_model_gone(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    from hoshimi.core.providers.base import ModelGone
-
-    monkeypatch.setenv("HOSHIMI_DATA_DIR", str(tmp_path))
-    with httpx.Client(transport=httpx.MockTransport(catalog_handler(MODELS))) as client:
-        lane = QoderCliCnProvider(client, [Account({"id": "a", "personal_token": "pt-x"}, provider_id="qodercli-cn")])
-        lane.models()
-        with pytest.raises(ModelGone):
-            list(lane.stream("NoSuchModel", {"messages": []}))
-
-
-def test_a_pat_only_account_exchanges_on_first_use_and_renews(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("HOSHIMI_DATA_DIR", str(tmp_path))
-    exchanges: list[str] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/model/list"):
+            return httpx.Response(200, json={"app": [{"key": "dfmodel", "display_name": "DeepSeek-Flash", "enable": True}]})
         if request.url.path.endswith("/jobToken/exchange"):
-            exchanges.append(json.loads(request.content)["personal_token"])
-            return httpx.Response(200, json={"token": f"jt-{len(exchanges)}", "refresh_token": "jrt", "expires_at": "2030-01-01T00:00:00Z"})
-        return catalog_handler(MODELS)(request)
+            return httpx.Response(200, json={"token": "jt-2", "refresh_token": "jrt-2", "expires_in": 86400000})
+        if request.url.path.endswith("/userinfo"):
+            return httpx.Response(200, json={"id": "u1"})
+        if request.url.path.endswith("/agent_chat_generation"):
+            calls["chat"] += 1
+            if calls["chat"] == 1:
+                return httpx.Response(401, json={"code": "401", "message": "Login expired"})
+            return ok_stream(chunk({"content": "ok"}), envelope("[DONE]"))
+        return httpx.Response(404)
 
-    account = Account({"id": "a", "personal_token": "pt-x"}, provider_id="qodercli-cn")
-    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        lane = QoderCliCnProvider(client, [account])
-        lane.models()
-        assert account.get("access_token") == "jt-1"
-        assert account.get("uid") == "uid-1"
-        assert account.get("machine_id")
-        assert lane.refresh_account(account) is True
-        assert account.get("access_token") == "jt-2"
-    assert exchanges == ["pt-x", "pt-x"]
+    provider = QoderCliProvider(httpx.Client(transport=httpx.MockTransport(handler)), [account])
+    chunks = list(provider.stream_raw(account, "dfmodel", {"messages": [{"role": "user", "content": "hi"}]}))
+    assert chunk_event_text(chunks) == ["ok"] and calls["chat"] == 2
+    assert account.get("access_token") == "jt-2"
 
 
-def test_a_refused_pat_is_terminal_for_the_account(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    from hoshimi.core.providers.base import RefreshTokenRejected
-
-    monkeypatch.setenv("HOSHIMI_DATA_DIR", str(tmp_path))
+def test_a_refused_pat_marks_the_account_lapsed() -> None:
+    account = Account({"access_token": "jt-1", "uid": "u1", "machine_id": "m1", "expires_at": str(9_999_999_999_999), "personal_token": "pt-bad"}, provider_id="qodercli")
 
     def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/model/list"):
+            return httpx.Response(200, json={"app": [{"key": "dfmodel", "display_name": "D", "enable": True}]})
+        if request.url.path.endswith("/agent_chat_generation"):
+            return httpx.Response(401, json={"code": "105", "message": "Login expired"})
         if request.url.path.endswith("/jobToken/exchange"):
-            return httpx.Response(401, json={"errorCode": "Unauthorized"})
-        return catalog_handler(MODELS)(request)
+            return httpx.Response(401, json={"code": "401"})
+        return httpx.Response(404)
 
-    account = Account({"id": "a", "personal_token": "pt-x"}, provider_id="qodercli-cn")
-    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        lane = QoderCliCnProvider(client, [account])
-        with pytest.raises(RefreshTokenRejected):
-            lane.refresh_account(account)
+    provider = QoderCliProvider(httpx.Client(transport=httpx.MockTransport(handler)), [account])
+    with pytest.raises(AuthFailed):
+        list(provider.stream_raw(account, "dfmodel", {"messages": [{"role": "user", "content": "hi"}]}))
+    assert account.needs_login
 
 
-def test_balance_reads_every_quota_bucket(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("HOSHIMI_DATA_DIR", str(tmp_path))
+def test_nameless_native_call_is_retried_once_and_reclamps_max_tokens() -> None:
+    account = Account({"access_token": "jt-1", "uid": "u1", "machine_id": "m1", "expires_at": str(9_999_999_999_999)}, provider_id="qodercli")
+    state = {"chat": 0, "max": []}
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/quota/usage"):
-            return httpx.Response(200, json={"userQuota": {"remaining": 2963.0}, "addOnQuota": {"remaining": 10}, "orgResourcePackage": {"remaining": 5}})
-        return catalog_handler(MODELS)(request)
+        if request.url.path.endswith("/model/list"):
+            return httpx.Response(200, json={"app": [{"key": "l2model", "display_name": "L2", "enable": True, "is_reasoning": True}]})
+        if request.url.path.endswith("/agent_chat_generation"):
+            state["chat"] += 1
+            body = json.loads(decode_body(request.content))
+            state["max"].append(body["parameters"]["max_tokens"])
+            if state["chat"] == 1:
+                return ok_stream(chunk({"tool_calls": [{"index": 0, "function": {"arguments": "{}"}}]}), envelope("[DONE]"))
+            if state["chat"] == 2 and state["max"][-1] > 8192:
+                return httpx.Response(400, json={"code": "400", "message": "Error in upstream response: Range of max_tokens should be [1, 8192]"})
+            return ok_stream(chunk({"content": "done"}), envelope("[DONE]"))
+        return httpx.Response(404)
 
-    account = Account({"id": "a", "personal_token": "pt-x"}, provider_id="qodercli-cn")
-    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        lane = QoderCliCnProvider(client, [account])
-        outcome = lane.balance_of(account)
-    assert outcome is not None and outcome.available == 2978
+    provider = QoderCliProvider(httpx.Client(transport=httpx.MockTransport(handler)), [account])
+    chunks = list(provider.stream_raw(account, "l2model", {"messages": [{"role": "user", "content": "hi"}], "max_tokens": 200000}))
+    assert chunk_event_text(chunks) == ["done"]
+    assert state["chat"] == 3 and state["max"][-1] == 8192
 
 
-def test_the_cn_lane_uses_the_cn_hosts() -> None:
-    assert CN.open_api_url == "https://openapi.qoder.com.cn"
-    assert CN.base_url == "https://gateway.qoder.com.cn/"
-    assert QoderCliCnProvider.region is CN
-    assert CN.provider_id == "qodercli-cn"
+def test_paid_continue_sets_the_confirm_header_when_the_option_is_on() -> None:
+    account = Account({"access_token": "jt-1", "uid": "u1", "machine_id": "m1", "expires_at": str(9_999_999_999_999)}, provider_id="qodercli")
+    state = {"chat": 0, "paid": []}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/model/list"):
+            return httpx.Response(200, json={"app": [{"key": "dfmodel", "display_name": "D", "enable": True}]})
+        if request.url.path.endswith("/agent_chat_generation"):
+            state["chat"] += 1
+            state["paid"].append(request.headers.get("Cosy-Paid-Confirmed"))
+            if state["chat"] == 1:
+                return httpx.Response(403, json={"code": "146", "message": "Daily free usage limit reached for this model"})
+            return ok_stream(chunk({"content": "paid"}), envelope("[DONE]"))
+        return httpx.Response(404)
+
+    provider = QoderCliProvider(httpx.Client(transport=httpx.MockTransport(handler)), [account], {"continue_with_credits": True})
+    chunks = list(provider.stream_raw(account, "dfmodel", {"messages": [{"role": "user", "content": "hi"}]}))
+    assert chunk_event_text(chunks) == ["paid"] and state["paid"] == [None, "true"]
+    # with the option off, 145/146 is a quota refusal
+    provider2 = QoderCliProvider(httpx.Client(transport=httpx.MockTransport(handler)), [account])
+    state["chat"] = 0
+    with pytest.raises(QuotaExceeded):
+        list(provider2.stream_raw(account, "dfmodel", {"messages": [{"role": "user", "content": "hi"}]}))
+
+
+def test_a_queued_request_polls_waits_and_releases_its_lease(monkeypatch: pytest.MonkeyPatch) -> None:
+    account = Account({"access_token": "jt-1", "uid": "u1", "machine_id": "m1", "expires_at": str(9_999_999_999_999)}, provider_id="qodercli")
+    state = {"chat": [], "status": 0, "finish": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/model/list"):
+            return httpx.Response(200, json={"app": [{"key": "dfmodel", "display_name": "D", "enable": True}]})
+        if request.url.path.endswith("/agent_chat_generation"):
+            body = json.loads(decode_body(request.content))
+            state["chat"].append((body["request_id"], body["request_set_id"]))
+            if len(state["chat"]) == 1:
+                return httpx.Response(
+                    503, json={"code": "10605", "message": json.dumps({"serviceAvailable": True, "isQueued": True, "queueType": "p2", "queueCount": 2, "retryAfterSeconds": 1})}
+                )
+            return ok_stream(chunk({"content": "queued done"}), envelope("[DONE]"))
+        if request.url.path.endswith("/queue/status"):
+            state["status"] += 1
+            return httpx.Response(200, json={"isQueued": False, "serviceAvailable": True, "retryAfterSeconds": 0})
+        if request.url.path.endswith("/ask/finish"):
+            state["finish"] += 1
+            return httpx.Response(200, json={})
+        return httpx.Response(404)
+
+    monkeypatch.setattr(queue, "queue_pause_ms", lambda s: 1)
+    provider = QoderCliProvider(httpx.Client(transport=httpx.MockTransport(handler)), [account])
+    chunks = list(provider.stream_raw(account, "dfmodel", {"messages": [{"role": "user", "content": "hi"}]}))
+    assert chunk_event_text(chunks) == ["queued done"]
+    assert state["status"] >= 1 and len(state["chat"]) == 2
+    first_id, first_set = state["chat"][0]
+    second_id, second_set = state["chat"][1]
+    assert first_set == second_set and first_id != second_id
+    # the lease lives until the task ends: a new prompt in the same session
+    # ends it and tells finish (as Qoder's client does)
+    assert state["finish"] == 0
+    chunks2 = list(
+        provider.stream_raw(
+            account,
+            "dfmodel",
+            {"messages": [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "queued done"}, {"role": "user", "content": "next"}], "max_tokens": 2000},
+        )
+    )
+    assert chunk_event_text(chunks2) == ["queued done"] and state["finish"] >= 1
+
+
+def test_an_error_after_partial_output_is_not_retried() -> None:
+    account = Account({"access_token": "jt-1", "uid": "u1", "machine_id": "m1", "expires_at": str(9_999_999_999_999)}, provider_id="qodercli")
+    state = {"chat": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/model/list"):
+            return httpx.Response(200, json={"app": [{"key": "dfmodel", "display_name": "D", "enable": True}]})
+        if request.url.path.endswith("/agent_chat_generation"):
+            state["chat"] += 1
+            return ok_stream(chunk({"content": "partial"}), envelope({"code": "110", "message": "Billing daily count exceeded"}, status=200), envelope("[DONE]"))
+        return httpx.Response(404)
+
+    provider = QoderCliProvider(httpx.Client(transport=httpx.MockTransport(handler)), [account])
+    out = []
+    with pytest.raises(QuotaExceeded):
+        out.extend(provider.stream_raw(account, "dfmodel", {"messages": [{"role": "user", "content": "hi"}]}))
+    assert [c.get("text") for c in out if c.get("type") == "text_delta"] == ["partial"]
+    assert state["chat"] == 1
+
+
+def test_free_view_catalog_renews_and_reads_again() -> None:
+    account = Account({"access_token": "jt-1", "uid": "u1", "machine_id": "m1", "expires_at": str(9_999_999_999_999), "personal_token": "pt-1"}, provider_id="qodercli")
+    state = {"exchange": 0, "list": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/model/list"):
+            state["list"] += 1
+            if state["list"] == 1:
+                return httpx.Response(
+                    200,
+                    json={
+                        "app": [
+                            {"key": "qfmodel", "display_name": "Q", "enable": True, "price_factor": 0},
+                            {"key": "dfmodel", "display_name": "D", "enable": False, "price_factor": 1},
+                        ]
+                    },
+                )
+            return httpx.Response(200, json={"app": [{"key": "dfmodel", "display_name": "D", "enable": True, "price_factor": 1}]})
+        if request.url.path.endswith("/jobToken/exchange"):
+            state["exchange"] += 1
+            return httpx.Response(200, json={"token": "jt-2", "refresh_token": "jrt-2", "expires_in": 86400000})
+        if request.url.path.endswith("/userinfo"):
+            return httpx.Response(200, json={"id": "u1"})
+        if request.url.path.endswith("/agent_chat_generation"):
+            return ok_stream(chunk({"content": "ok"}), envelope("[DONE]"))
+        return httpx.Response(404)
+
+    provider = QoderCliProvider(httpx.Client(transport=httpx.MockTransport(handler)), [account])
+    chunks = list(provider.stream_raw(account, "dfmodel", {"messages": [{"role": "user", "content": "hi"}]}))
+    assert chunk_event_text(chunks) == ["ok"] and state["list"] == 2
+    # the listing came back as a free view: the provider renewed the job token
+    # (re-exchanged the PAT) once and read the listing again
+    assert state["exchange"] == 1 and account.get("access_token") == "jt-2"
+
+
+def test_qwenwork_lane_uses_its_own_client_and_scene() -> None:
+    site = SITES["qwenwork"]
+    account = Account(
+        {"access_token": "dt-1", "device_token": "dt-1", "device_refresh": "drt-1", "uid": "u1", "machine_id": "m1", "expires_at": str(9_999_999_999_999)}, provider_id=site.id
+    )
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.path.endswith("/model/list"):
+            return httpx.Response(200, json={"qwork": [{"key": "flash", "display_name": "标准", "enable": True}]})
+        if request.url.path.endswith("/agent_chat_generation"):
+            body = json.loads(decode_body(request.content))
+            assert body["session_type"] == "qoder_work" and body["business"]["product"] == "qoder_work"
+            assert body["business"]["version"] == "1.1.59" and "chat_task" not in body
+            return ok_stream(chunk({"content": "qw"}), envelope("[DONE]"))
+        return httpx.Response(404)
+
+    from hoshimi.core.providers.qodercli import QwenWorkProvider
+
+    provider = QwenWorkProvider(httpx.Client(transport=httpx.MockTransport(handler)), [account])
+    chunks = list(provider.stream_raw(account, "flash", {"messages": [{"role": "user", "content": "hi"}]}))
+    assert chunk_event_text(chunks) == ["qw"]
+    chat_req = next(r for r in seen if r.url.path.endswith("/agent_chat_generation"))
+    assert chat_req.headers["Cosy-ClientType"] == "6" and chat_req.headers["Cosy-Version"] == "1.1.59"
+    assert chat_req.headers["Cosy-Business-Product"] == "qoder_work" and chat_req.headers["Cosy-Scene"] == "qwork"

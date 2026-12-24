@@ -126,6 +126,10 @@ def _flows() -> dict[str, LoginFlow]:
         "qodercn": lambda client, report: start_qoder_login(client, report, "qodercn"),
         "qodercli": lambda client, report: start_qodercli_login(client, report, "qodercli"),
         "qodercli-cn": lambda client, report: start_qodercli_login(client, report, "qodercli-cn"),
+        "qoder-team": lambda client, report: start_qodercli_login(client, report, "qoder-team"),
+        "qwenwork": lambda client, report: start_qodercli_login(client, report, "qwenwork"),
+        "qwenwork-intl": lambda client, report: start_qodercli_login(client, report, "qwenwork-intl"),
+        "qwenwork-enterprise": lambda client, report: start_qodercli_login(client, report, "qwenwork-enterprise"),
         "gemini": start_gemini_login,
         "trae": start_trae_login,
         "lobsterai": start_lobsterai_login,
@@ -192,6 +196,26 @@ class LoginManager:
                 from hoshimi.core.login.cline_browser import start_cline_browser_login
 
                 flow = start_cline_browser_login
+        if provider in ("qodercli-cn", "qoder-team"):
+            from hoshimi.core.login.qodercli import start_qodercli_dedicated_login, start_qodercli_login, start_qodercli_vpc_login
+
+            cfg = self.settings.providers.get(provider)
+            options = cfg.options if cfg is not None else {}
+            if options.get("dedicated"):
+                flow = partial(start_qodercli_dedicated_login, variant=provider, domain=str(options["dedicated"]))
+            elif options.get("vpc"):
+                flow = partial(start_qodercli_vpc_login, variant=provider, vpc=str(options["vpc"]))
+            else:
+                flow = partial(start_qodercli_login, variant=provider)
+        if provider == "qwenwork-enterprise":
+            from hoshimi.core.login.qodercli import start_qwenwork_enterprise_login
+
+            cfg = self.settings.providers.get(provider)
+            options = cfg.options if cfg is not None else {}
+            domain = str(options.get("domain") or options.get("enterprise_domain") or "")
+            if not domain:
+                raise LoginError("qwenwork-enterprise: set the enterprise's own domain in the provider options (domain)")
+            flow = partial(start_qwenwork_enterprise_login, domain=domain)
         self._prune()
         session = LoginSession(id=secrets.token_hex(8), provider=provider, replace_account_id=account_id, original_account=original)
         with self._lock:
