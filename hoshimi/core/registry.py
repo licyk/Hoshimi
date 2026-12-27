@@ -44,7 +44,7 @@ class Registry:
         self.client = client
         self.default_model = default_model
         self.dead_models = dead_models if dead_models is not None else DeadModelStore()
-        self.scope_models_by_provider: bool = True
+        self.model_catalog_scope: str = "provider"
         self.balance_reader: Any = None
         self._inputs: dict[str, tuple[Any, Any]] = {}
         self.discovery = CatalogDiscovery()
@@ -65,6 +65,7 @@ class Registry:
         head, sep, tail = requested.partition("/")
         if sep and head in self.providers and tail:
             provider = self.providers[head]
+            tail = self.split_scoped(head, tail)
             return provider, model_names.upstream_key(provider, tail)
 
         # Bare model name: prefer the provider order, then any provider that
@@ -118,7 +119,7 @@ class Registry:
             # A caller that named the lane has already chosen; answering from
             # another station would be answering a request it did not make.
             provider = self.providers[head]
-            key = model_names.upstream_key(provider, tail)
+            key = model_names.upstream_key(provider, self.split_scoped(head, tail))
             prepared = self._prepare(provider, key, body)
             self._refuse_dead(provider, key)
             return self._guarded(provider, key, prepared, on_route)
@@ -297,6 +298,29 @@ class Registry:
         provider = self.providers.get(provider_id)
         return model_names.public_id(provider, key) if provider is not None else key
 
+    def upstream_key_for(self, provider_id: str, tail: str) -> str:
+        """The lane's upstream key for ``tail``, honouring an account-scoped id."""
+        provider = self.providers.get(provider_id)
+        if provider is None:
+            return tail
+        return model_names.upstream_key(provider, self.split_scoped(provider_id, tail))
+
+    def split_scoped(self, provider_id: str, tail: str) -> str:
+        """The model part of ``tail`` after an optional ``account/`` prefix.
+
+        Account-scoped catalogue ids (`provider/account/public`) name the pool
+        member that owns the listing, never a single-account lock, so the
+        segment is only stripped when it names a configured account of the
+        lane; an upstream model whose own name happens to look like one still
+        routes by its full tail.
+        """
+        provider = self.providers.get(provider_id)
+        if provider is None:
+            return tail
+        ids = {account.id for account in provider.accounts if not account.anonymous}
+        head, sep, rest = tail.partition("/")
+        return rest if sep and head in ids else tail
+
     def pool_accounts(self, provider_id: str, key: str) -> list[str]:
         """Enabled account ids that serve ``key`` on ``provider_id`` (anonymous pools give ``[]``)."""
         provider = self.providers.get(provider_id)
@@ -304,28 +328,35 @@ class Registry:
 
     def served_model(self, model: str) -> str:
         """The ``model`` a reply should name for a request for ``model``:
-        ``provider/public`` when ``scope_models_by_provider`` is on (matching
-        the one catalogue id for that pool), else the lane's public display
-        name, or the request as asked when unroutable."""
+        the pooled ``provider/public`` in provider scope (matching the one
+        catalogue id for that pool), the request as asked in account scope
+        (any of the account-tagged ids may serve it), the lane's public
+        display name in bare scope, or the request as asked when unroutable."""
         try:
             provider, upstream_model = self.resolve(model)
         except ModelNotFoundError:
             return model
         public = model_names.public_id(provider, upstream_model)
-        return f"{provider.id}/{public}" if self.scope_models_by_provider else public
+        if self.model_catalog_scope == "bare":
+            return public
+        if self.model_catalog_scope == "account":
+            return (model or "").strip()
+        return f"{provider.id}/{public}"
 
     # -- catalogue -------------------------------------------------------- #
     def _advertised(self, pairs: Iterable[tuple[str, str]]) -> Iterator[tuple[str, str, str]]:
         """(advertised id, provider, upstream name).
 
-        With ``scope_models_by_provider`` on, every provider lists its own
-        pool as ``provider/public`` — one entry per provider pool, never a
-        bare name that hides which provider's pool serves it. All entries of
-        this form stay unique because provider ids contain no slash, and
-        :meth:`resolve` routes them to that provider's pool without any
-        single-account lock.
+        In provider scope, every provider lists its own pool as
+        ``provider/public`` — one entry per provider pool, never a bare name
+        that hides which provider's pool serves it. In account scope, the
+        pool's listing is tagged per enabled account:
+        ``provider/account/public`` annotates who carries the model while
+        :meth:`resolve` still routes every spelling to the whole pool, with
+        no single-account lock. Provider ids contain no slash, so these
+        entries stay unique.
 
-        With ``scope_models_by_provider`` off, bare names come first:
+        In bare scope, bare names come first:
 
         A bare model name belongs to the first lane that lists it — the rule
         /v1/models has always used, and the one a caller who names no lane is
@@ -351,7 +382,7 @@ class Registry:
             provider = self.providers.get(provider_id)
             public = model_names.public_id(provider, key) if provider is not None else key
             entries.append((provider_id, public, key, public == key))
-        if self.scope_models_by_provider:
+        if self.model_catalog_scope == "provider":
             emitted: set[str] = set()
             for provider_id, public, key, _raw in entries:
                 if not public:
@@ -361,6 +392,28 @@ class Registry:
                     continue
                 emitted.add(advertised)
                 yield advertised, provider_id, key
+            return
+        if self.model_catalog_scope == "account":
+            emitted: set[str] = set()
+            for provider_id, public, key, _raw in entries:
+                if not public:
+                    continue
+                provider = self.providers.get(provider_id)
+                accounts = provider.model_account_ids(key) if provider is not None else []
+                if not accounts:
+                    # No per-account attribution to name (an anonymous free
+                    # pool): the pooled id says who serves it instead.
+                    advertised = f"{provider_id}/{public}"
+                    if advertised not in emitted:
+                        emitted.add(advertised)
+                        yield advertised, provider_id, key
+                    continue
+                for account_id in accounts:
+                    advertised = f"{provider_id}/{account_id}/{public}"
+                    if advertised in emitted:
+                        continue
+                    emitted.add(advertised)
+                    yield advertised, provider_id, key
             return
         yield from model_names.listed(entries)
 

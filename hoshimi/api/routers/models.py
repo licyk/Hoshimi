@@ -40,7 +40,14 @@ def list_models(services: ServicesDep, limit: Annotated[int | None, Query(ge=1, 
 
 def _model_object(model: str, owner: str, spec: ModelSpec | None, services: Any = None) -> ModelObject:
     tail = model.removeprefix(f"{owner}/")
-    key = services.registry.providers[owner].upstream_model_key(tail) if services is not None and owner in services.registry.providers else tail
+    key = services.registry.upstream_key_for(owner, tail) if services is not None else tail
     spec = spec or ModelSpec(id=key, provider=owner, name=model)
-    accounts = services.registry.pool_accounts(owner, key) if services is not None else []
+    accounts: list[str] = []
+    if services is not None and services.registry.model_catalog_scope != "bare":
+        accounts = services.registry.pool_accounts(owner, key)
+        # An account-scoped row annotates exactly the account its id names; the
+        # pool-wide id (provider scope) carries every account that serves it.
+        head, sep, _rest = tail.partition("/")
+        if sep and head in accounts:
+            accounts = [head]
     return ModelObject(id=model, owned_by=owner, display_name=spec.name, accounts=accounts, **model_capabilities(spec).model_dump())

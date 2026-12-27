@@ -103,20 +103,25 @@ def _levels() -> list[EffortOption]:
 def _model_objects(services, specs: Iterable[ModelSpec]) -> list[ModelSpecObject]:
     data: list[ModelSpecObject] = []
     for spec in specs:
-        public = services.registry.public_id(spec.provider, spec.id)
-        scoped = services.registry.scope_models_by_provider
-        advertised = f"{spec.provider}/{public}" if scoped else public
-        data.append(
-            ModelSpecObject(
-                id=advertised,
-                provider=spec.provider,
-                name=spec.name or public,
-                accounts=services.registry.pool_accounts(spec.provider, spec.id) if scoped else [],
-                **model_capabilities(spec).model_dump(),
-                probe=_probe_state(services, spec.id),
-                unavailable=services.registry.dead_models.is_dead(spec.provider, spec.id),
+        registry = services.registry
+        public = registry.public_id(spec.provider, spec.id)
+        scope = registry.model_catalog_scope
+        accounts = registry.pool_accounts(spec.provider, spec.id)
+        rows: list[tuple[str, list[str]]] = [(f"{spec.provider}/{public}", accounts)] if scope != "bare" else [(public, [])]
+        if scope == "account" and accounts:
+            rows = [(f"{spec.provider}/{account_id}/{public}", [account_id]) for account_id in accounts]
+        for advertised, row_accounts in rows:
+            data.append(
+                ModelSpecObject(
+                    id=advertised,
+                    provider=spec.provider,
+                    name=spec.name or public,
+                    accounts=row_accounts if scope != "bare" else [],
+                    **model_capabilities(spec).model_dump(),
+                    probe=_probe_state(services, spec.id),
+                    unavailable=registry.dead_models.is_dead(spec.provider, spec.id),
+                )
             )
-        )
     return data
 
 

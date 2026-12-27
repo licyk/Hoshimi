@@ -100,23 +100,32 @@ def test_missing_reader_or_reader_error_keeps_rotation_order() -> None:
 
 
 def test_settings_default_persistence_and_hot_apply() -> None:
-    assert Settings().scope_models_by_provider is True
-    assert "scope_models_by_provider" not in settings_to_dict(Settings())["server"]
+    assert Settings().model_catalog_scope == "provider"
+    assert "model_catalog_scope" not in settings_to_dict(Settings())["server"]
 
-    off = settings_from_dict({"server": {"scope_models_by_provider": False}})
-    assert off.scope_models_by_provider is False
-    assert settings_to_dict(off)["server"]["scope_models_by_provider"] is False
+    legacy_off = settings_from_dict({"server": {"scope_models_by_provider": False}})
+    assert legacy_off.model_catalog_scope == "bare"
+    legacy_on = settings_from_dict({"server": {"scope_models_by_provider": True}})
+    assert legacy_on.model_catalog_scope == "provider"
+
+    account = settings_from_dict({"server": {"model_catalog_scope": "account"}})
+    assert account.model_catalog_scope == "account"
+    assert settings_to_dict(account)["server"]["model_catalog_scope"] == "account"
+    # The legacy boolean is read but not written back: the new key replaces it at save.
+    assert "scope_models_by_provider" not in settings_to_dict(legacy_off)["server"]
 
     with pytest.raises(ValueError, match="scope_models_by_provider"):
         settings_from_dict({"server": {"scope_models_by_provider": "yes"}})
+    with pytest.raises(ValueError, match="model_catalog_scope"):
+        settings_from_dict({"server": {"model_catalog_scope": "nope"}})
 
     lane = _Lane(_accounts("a"))
     registry = Registry({"lane": lane})
-    services = Services(settings=Settings(scope_models_by_provider=False), registry=registry)
-    assert registry.scope_models_by_provider is False
+    services = Services(settings=Settings(model_catalog_scope="bare"), registry=registry)
+    assert registry.model_catalog_scope == "bare"
     assert registry.balance_reader("lane") == []
 
     services.credits = type("Credits", (), {"balance_snapshot": staticmethod(lambda pid: ([_row("a", 0)], 1.0))})()
-    services.apply_settings(Settings(scope_models_by_provider=True))
-    assert registry.scope_models_by_provider is True
+    services.apply_settings(Settings(model_catalog_scope="provider"))
+    assert registry.model_catalog_scope == "provider"
     assert registry.balance_reader("lane")[0].account == "a"

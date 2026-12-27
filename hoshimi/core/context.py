@@ -77,9 +77,9 @@ class Services:
             self.stats.keep_days = self.settings.stats_keep_days
         if self.updates is not None:
             self.updates.network = self.settings.network
-        self.registry.scope_models_by_provider = self.settings.scope_models_by_provider
+        self.registry.model_catalog_scope = self.settings.model_catalog_scope
         self.registry.balance_reader = (
-            lambda pid: self.credits.balance_snapshot(pid)[0] if self.credits is not None and self.settings.scope_models_by_provider else []
+            lambda pid: self.credits.balance_snapshot(pid)[0] if self.credits is not None and self.settings.model_catalog_scope != "bare" else []
         )
 
     @property
@@ -153,7 +153,7 @@ class Services:
         self.settings = settings
         self.stats.auto_clean = settings.stats_auto_clean
         self.stats.keep_days = settings.stats_keep_days
-        self.registry.scope_models_by_provider = settings.scope_models_by_provider
+        self.registry.model_catalog_scope = settings.model_catalog_scope
         MODELSDEV.network = settings.network
         if isinstance(self.registry.client, NetworkClient):
             self.registry.client.network = settings.network

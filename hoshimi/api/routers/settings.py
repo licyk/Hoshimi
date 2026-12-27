@@ -37,7 +37,7 @@ class ServerView(Record):
     auto_refresh: bool
     auto_checkin: bool
     check_updates: bool = True
-    scope_models_by_provider: bool = True
+    model_catalog_scope: Literal["provider", "account", "bare"] = "provider"
     stats_auto_clean: bool = True
     stats_keep_days: int = 90
 
@@ -192,7 +192,7 @@ def _view(services: Services, request: Request | None = None) -> SettingsView:
             auto_refresh=settings.auto_refresh,
             auto_checkin=settings.auto_checkin,
             check_updates=settings.check_updates,
-            scope_models_by_provider=settings.scope_models_by_provider,
+            model_catalog_scope=settings.model_catalog_scope,
             stats_auto_clean=settings.stats_auto_clean,
             stats_keep_days=settings.stats_keep_days,
         ),

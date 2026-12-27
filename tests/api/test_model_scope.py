@@ -1,4 +1,4 @@
-"""`server.scope_models_by_provider`: pooled `provider/public` catalogue vs legacy bare names."""
+"""`server.model_catalog_scope`: pooled, account-tagged and legacy bare catalogues."""
 
 from __future__ import annotations
 
@@ -28,9 +28,6 @@ class _MultiAccountFake(FakeProvider):
     def _stream_candidates(self, model: str):
         return [a for a in self.active_accounts() if model in self._account_rows.get(a.id, {})]
 
-    def specs(self):
-        return super().specs()
-
 
 def _app_services() -> Services:
     lane = _MultiAccountFake()
@@ -54,20 +51,43 @@ def test_scoped_catalogue_lists_each_provider_pool_once_with_pool_accounts() -> 
         assert management[1]["accounts"] == ["acc-a", "acc-b"]
 
 
+def test_account_scope_tags_each_account_without_locking_it() -> None:
+    services = _app_services()
+    with TestClient(create_app(services, serve_ui=False), base_url="http://localhost") as client:
+        assert client.patch("/api/v1/settings", json={"server": {"model_catalog_scope": "account"}}).status_code == 200
+
+        openai_rows = client.get("/v1/models").json()["data"]
+        assert [(r["id"], r["owned_by"], r["accounts"]) for r in openai_rows] == [
+            ("fake/acc-a/fake-1", "fake", ["acc-a"]),
+            ("fake/acc-a/fake-2", "fake", ["acc-a"]),
+            ("fake/acc-b/fake-2", "fake", ["acc-b"]),
+        ]
+        management = client.get("/api/v1/models").json()["data"]
+        assert [r["id"] for r in management] == ["fake/acc-a/fake-1", "fake/acc-a/fake-2", "fake/acc-b/fake-2"]
+        assert management[2]["accounts"] == ["acc-b"]
+
+        # Every spelling routes to the whole pool; replies echo the request as asked.
+        for requested in ("fake-2", "fake/fake-2", "fake/acc-a/fake-2", "fake/acc-b/fake-2"):
+            reply = client.post("/v1/chat/completions", json={"model": requested, "messages": [{"role": "user", "content": "hi"}], "stream": False})
+            assert reply.status_code == 200
+            assert reply.json()["model"] == requested
+
+
 def test_settings_patch_switches_catalogue_immediately_without_rebuilding_pool() -> None:
     services = _app_services()
     providers_before = services.registry.providers["fake"]
     with TestClient(create_app(services, serve_ui=False), base_url="http://localhost") as client:
-        assert client.get("/api/v1/settings").json()["server"]["scope_models_by_provider"] is True
+        assert client.get("/api/v1/settings").json()["server"]["model_catalog_scope"] == "provider"
 
-        patched = client.patch("/api/v1/settings", json={"server": {"scope_models_by_provider": False}})
+        patched = client.patch("/api/v1/settings", json={"server": {"model_catalog_scope": "bare"}})
         assert patched.status_code == 200
-        assert patched.json()["server"]["scope_models_by_provider"] is False
+        assert patched.json()["server"]["model_catalog_scope"] == "bare"
         assert services.registry.providers["fake"] is providers_before
         assert [r["id"] for r in client.get("/v1/models").json()["data"]] == ["fake-1", "fake-2"]
         assert [r["id"] for r in client.get("/api/v1/models").json()["data"]] == ["fake-1", "fake-2"]
+        assert [r["accounts"] for r in client.get("/api/v1/models").json()["data"]] == [[], []]
 
-        patched = client.patch("/api/v1/settings", json={"server": {"scope_models_by_provider": True}})
+        patched = client.patch("/api/v1/settings", json={"server": {"model_catalog_scope": "provider"}})
         assert patched.status_code == 200
         assert [r["id"] for r in client.get("/v1/models").json()["data"]] == ["fake/fake-1", "fake/fake-2"]
 
