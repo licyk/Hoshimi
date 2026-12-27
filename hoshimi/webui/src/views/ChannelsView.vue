@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { RouterLink, useRouter } from 'vue-router';
-import { useChannels, useClaimCredits, useEnsureBalances, useRefreshBalances, useRefreshNow } from '@/api/queries/channels';
+import { useBalancesAge, useChannels, useClaimCredits, useEnsureBalances, useRefreshBalances, useRefreshNow } from '@/api/queries/channels';
 import type { ChannelView } from '@/api/types';
 import ChannelDetail from '@/components/ChannelDetail.vue';
 import { compact, relative } from '@/format';
@@ -36,6 +36,7 @@ const router = useRouter();
 const snackbar = useSnackbar();
 const report = useChannels();
 const balances = useEnsureBalances();
+const nowMs = useBalancesAge();
 const claim = useClaimCredits();
 const refreshNow = useRefreshNow();
 const refreshBalances = useRefreshBalances();
@@ -123,8 +124,13 @@ function refreshAll() {
   });
 }
 const balancesAt = computed(() => {
+  void nowMs.value;
   const at = balances.data.value?.balances_at ?? 0;
-  return at ? relative(at * 1000 - Date.now(), locale.value) : '';
+  return at ? relative(at * 1000 - nowMs.value, locale.value) : '';
+});
+const balancesLine = computed(() => {
+  if (balances.data.value?.balances_stale && (refreshBalances.isPending.value || !balancesAt.value)) return t('channels.balancesRefreshing');
+  return balancesAt.value ? t('channels.balancesAt', { when: balancesAt.value }) : t('channels.balancesNever');
 });
 </script>
 
@@ -133,6 +139,7 @@ const balancesAt = computed(() => {
     <div class="head">
       <Toolbar>
         <SearchField v-model="search" :label="t('channels.search')" :placeholder="t('channels.search')" class="search" />
+        <span class="type-body-small muted balances-note" role="status">{{ balancesLine }}</span>
         <template #end>
           <span class="type-body-small muted checkin" :title="checkin?.last_result ?? ''">{{ checkinLine }}</span>
           <AppButton variant="tonal" :icon="icons.CalendarCheck" :loading="claim.isPending.value" @click="act(claim, t('channels.claimStarted'))">{{ t('channels.claimAll') }}</AppButton>
@@ -209,6 +216,7 @@ const balancesAt = computed(() => {
 .name, .sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .selected .muted { color: inherit; opacity: 0.8; }
 .quota { margin-top: var(--app-space-1); max-width: 240px; }
+.balances-note { margin: 0; white-space: nowrap; }
 .channels:has(.layout.wide) { height: 100%; }
 .head { display: flex; flex-direction: column; gap: var(--app-space-3); }
 /* A channel shown alone (a narrow pane) is its own page: the list's search and filters wait behind its back button. */

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
-import { ref, watchEffect } from 'vue';
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { api, unwrap } from '@/api/client';
 import { keys } from '@/api/queries/keys';
 import type { components } from '@/api/schema';
@@ -19,8 +19,8 @@ export const useChannels = () =>
   useQuery({
     queryKey: keys.channels,
     queryFn: () => unwrap(api.GET('/api/v1/channels')),
-    // A renewal round that the timer is running shows up as it settles.
-    refetchInterval: (query) => (query.state.data?.auto_refresh ? 30_000 : false),
+    // A renewal round the timer runs, and passive quota read off answers, show up as they settle.
+    refetchInterval: 30_000,
   });
 
 /**
@@ -34,37 +34,65 @@ export const useBalances = () =>
   useQuery({
     queryKey: keys.balances,
     queryFn: () => unwrap(api.GET('/api/v1/credits')),
-    // A reading past the server's own five-minute window is re-read rather than trusted.
-    refetchInterval: (query) => (query.state.data?.balances_stale ? 60_000 : 300_000),
+    // Cheap local read of the server's snapshot: pick up what its five-minute timer writes.
+    refetchInterval: (query) => (query.state.data?.balances_stale ? 60_000 : 30_000),
   });
 
+/** Least time between two on-demand balance rounds the page asks for on its own. */
+const AUTO_REFRESH_MIN_GAP_MS = 60_000;
+
 /**
- * Make sure the balances have been read at least once.
+ * Keep the balances on screen fresh while someone is watching them.
  *
- * The gateway keeps them warm on a timer, but a fresh one has not run yet — and an account row with
- * no credit beside it is indistinguishable from an account that has none. So an empty snapshot asks
- * for a round once, on the reader's behalf, instead of waiting for the timer or for someone to press
- * refresh. Only an empty snapshot: a reading that exists is the timer's to keep current.
+ * The gateway keeps them warm on its own timer and answers GET /credits from that snapshot.
+ * While this page is open, though, an operator expects an out-of-date number to mean a new
+ * reading is on its way, not another read of the same old snapshot: so an empty snapshot or
+ * a stale one asks POST /credits/refresh on the reader's behalf (at most once a minute), and
+ * local GET /credits polls in between to pick up what the server's timer writes.
  */
 export function useEnsureBalances() {
   const qc = useQueryClient();
   const balances = useBalances();
   const refresh = useRefreshBalances();
-  const asked = ref(false);
-  watchEffect(() => {
-    const data = balances.data.value;
-    if (!data || asked.value) return;
-    if (data.balances_at > 0) return;
-    asked.value = true;
-    refresh.mutate(null, {
-      onSettled: () => {
-        // Let a later visit ask again if this round came back empty (no lane has an endpoint).
-        asked.value = false;
-        qc.invalidateQueries({ queryKey: keys.balances });
-      },
-    });
-  });
+  let lastAskedAt = 0;
+  let inFlight = false;
+  watch(
+    () => balances.data.value,
+    (data) => {
+      if (!data) return;
+      const stale = data.balances_stale || data.balances_at <= 0;
+      if (!stale || inFlight || refresh.isPending.value) return;
+      if (Date.now() - lastAskedAt < AUTO_REFRESH_MIN_GAP_MS) return;
+      inFlight = true;
+      lastAskedAt = Date.now();
+      refresh.mutate(null, {
+        onSettled: () => {
+          inFlight = false;
+          void qc.invalidateQueries({ queryKey: keys.balances });
+        },
+      });
+    },
+    { immediate: true },
+  );
   return balances;
+}
+
+/** The balances' read time as a string that ages while the page stays open. */
+export function useBalancesAge(tickMs = 30_000) {
+  const nowMs = ref(Date.now());
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const stop = () => {
+    if (timer !== undefined) clearInterval(timer);
+    timer = undefined;
+  };
+  onMounted(() => {
+    stop();
+    timer = setInterval(() => {
+      nowMs.value = Date.now();
+    }, tickMs);
+  });
+  onBeforeUnmount(stop);
+  return nowMs;
 }
 
 /** Ask the stations what each account still has, now; one lane, or every lane. */

@@ -2,7 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useUpdateSettings } from '@/api/queries/app';
-import { useClaimCredits, useDeleteAccount, useRefreshBalances, useRefreshNow, useReorderAccounts, useSetAccountEnabled, type BalanceReport } from '@/api/queries/channels';
+import { useBalancesAge, useClaimCredits, useDeleteAccount, useRefreshBalances, useRefreshNow, useReorderAccounts, useSetAccountEnabled, type BalanceReport } from '@/api/queries/channels';
 import type { ChannelAccount, ChannelView } from '@/api/types';
 import AddAccountDialog from '@/components/AddAccountDialog.vue';
 import EditAccountDialog from '@/components/EditAccountDialog.vue';
@@ -53,6 +53,16 @@ const update = useUpdateSettings();
 const claim = useClaimCredits();
 const refreshNow = useRefreshNow();
 const refreshBalances = useRefreshBalances();
+const nowMs = useBalancesAge();
+const balancesAtText = computed(() => {
+  void nowMs.value;
+  const at = props.balances?.balances_at ?? 0;
+  return at ? relative(at * 1000 - nowMs.value, locale.value) : '';
+});
+const balancesLine = computed(() => {
+  if (props.balances?.balances_stale) return t('channels.balancesStaleNote', { when: balancesAtText.value || '—' });
+  return balancesAtText.value ? t('channels.balancesAt', { when: balancesAtText.value }) : t('channels.balancesNever');
+});
 const remove = useDeleteAccount();
 const reorder = useReorderAccounts();
 const setEnabled = useSetAccountEnabled();
@@ -351,6 +361,7 @@ const today = computed(() => c.value.usage_today);
     </Collapse>
 
     <PageSection :title="t('channels.accounts')" :subtitle="t('channels.accountCount', { n: c.accounts.length })" :icon="icons.Users">
+      <p v-if="c.accounts.length" class="type-body-small muted balances-line" role="status">{{ balancesLine }}</p>
       <EmptyState v-if="!accounts.length" :icon="icons.KeyRound" :title="t('channels.noAccounts')" :text="c.keyless ? t('channels.keylessHint') : c.loginable && c.addable ? t('channels.signInOrKeyHint') : c.loginable ? t('channels.signInHint') : t('channels.addHint')" />
       <ScrollArea v-else :label="t('channels.accounts')" max-height="min(var(--app-height-list), 420px)">
         <TransitionGroup
@@ -460,7 +471,7 @@ const today = computed(() => c.value.usage_today);
         :rows="[
           { label: t('channels.remaining'), value: quota.remaining !== null && quota.remaining !== undefined ? `${compact(quota.remaining)}${quota.limit ? ` / ${compact(quota.limit)}` : ''}` : null },
           { label: t('channels.quotaSource'), value: quota.source || null, mono: true },
-          { label: t('channels.updated'), value: quota.updated_at ? relative(quota.updated_at * 1000 - Date.now(), locale) : null },
+          { label: t('channels.updated'), value: quota.updated_at ? relative(quota.updated_at * 1000 - nowMs, locale) : null },
           { label: t('channels.responses'), value: quota.counters.responses },
           { label: t('channels.rateLimited'), value: quota.counters.rate_limited },
           { label: t('channels.authFailures'), value: quota.counters.auth_failures },
@@ -578,6 +589,7 @@ const today = computed(() => c.value.usage_today);
    and "5h: 0% used, weekly: 100% used" does not fit one nowrap line on a narrow
    page. Each window is its own chip so a wrap happens between numbers, never
    inside one. */
+.balances-line { margin: 0 0 var(--app-space-2); }
 .quota-chips { display: flex; flex-wrap: wrap; gap: var(--app-space-1); margin: 0; padding: 0; list-style: none; min-width: 0; }
 /* A bar per window, each on its own row: name, level, words. The level takes
    whatever room is left, so the same row reads on a wide page and wraps its

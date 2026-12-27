@@ -388,6 +388,8 @@ export default {
     refreshedAll: '已续期凭据并重新读取余额。',
     balancesAt: '余额读取于 {when}',
     balancesNever: '尚未读取余额，刷新即可读取',
+    balancesRefreshing: '正在从站点读取余额…',
+    balancesStaleNote: '余额上次读取于 {when}，正在自动重新读取…',
     renewAccount: '立即续期',
     openUsage: '查看用量',
     today: '今日',

@@ -388,6 +388,8 @@ export default {
     refreshedAll: '認証情報を更新し、残高を読み直しました。',
     balancesAt: '残高の読み取り: {when}',
     balancesNever: '残高はまだ読み取っていません。更新すると読み取ります',
+    balancesRefreshing: 'サイトから残高を読み取っています…',
+    balancesStaleNote: '残高の前回読み取り: {when}。自動で再取得しています…',
     renewAccount: '今すぐ更新',
     openUsage: '使用量を見る',
     today: '今日',

@@ -48,6 +48,7 @@ vi.mock('@/api/queries/channels', () => {
     useRefreshNow: idle,
     useReorderAccounts: idle,
     useSetAccountEnabled: () => ({ mutate: toggleAccount, isPending: { value: false } }),
+    useBalancesAge: () => ({ value: Date.now() }),
   };
 });
 vi.mock('@/i18n', () => ({ useI18n: () => ({ t: (key: string) => key, locale: { value: 'en' } }) }));
@@ -200,6 +201,22 @@ describe('how a channel offers its ways in', () => {
     expect(bars.map((b) => b.find('.quota-detail').text())).toEqual(['channels.quotaWindowPercent', 'channels.quotaWindowPercent']);
     // The windows are not also in the one-line text, which is what got cut.
     expect(w.find('.line').text()).toBe('channels.plan · channels.quotaSource');
+  });
+
+  it('shows when the balances on the account rows were read, and flags a stale reading', () => {
+    const withAccount = channel({
+      accounts: [{
+        id: 'a1', enabled: true, needs_login: false, refreshable: false, expires_at: null, failures: 0, last_error: null,
+        last_ok: null, cooled_reason: '', cooled_seconds: 0, cooled_models: [], usage_today: { input: 0, output: 0, cache_read: 0, cache_write: 0, reasoning: 0 }, last_used_at: null,
+      }],
+    });
+    const base = {
+      rows: [], checkin: { last_date: '', last_result: '', last_at: 0, auto_checkin: false }, passive: [], cooled: [],
+    };
+    const w = mount(ChannelDetail, { props: { channel: withAccount, balances: { ...base, balances_at: Math.floor(Date.now() / 1000) - 120, balances_stale: true } } });
+    expect(w.find('.balances-line').exists()).toBe(true);
+    expect(w.find('.balances-line').text()).toBe('channels.balancesStaleNote');
+    w.unmount();
   });
 
   it('shows the name an account was given, and keeps its id beside it', () => {

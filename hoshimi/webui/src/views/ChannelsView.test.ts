@@ -22,6 +22,7 @@ vi.mock('@/api/queries/channels', () => ({
   useClaimCredits: () => ({ mutate: vi.fn(), isPending: { value: false } }),
   useRefreshNow: () => ({ mutate: vi.fn(), isPending: { value: false } }),
   useRefreshBalances: () => ({ mutate: vi.fn(), isPending: { value: false } }),
+  useBalancesAge: () => ref(Date.now()),
 }));
 vi.mock('@/components/ChannelDetail.vue', () => ({ default: { props: ['channel'], template: '<section class="detail">{{ channel.id }}</section>' } }));
 vi.mock('@/ui', () => {

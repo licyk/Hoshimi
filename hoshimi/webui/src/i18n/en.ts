@@ -388,6 +388,8 @@ export default {
     refreshedAll: 'Credentials renewed and balances re-read.',
     balancesAt: 'Balances read {when}',
     balancesNever: 'Balances not read yet — refresh to read them',
+    balancesRefreshing: 'Reading balances from the stations…',
+    balancesStaleNote: 'Balances last read {when}; refreshing automatically…',
     renewAccount: 'Renew now',
     openUsage: 'View usage',
     today: 'Today',
