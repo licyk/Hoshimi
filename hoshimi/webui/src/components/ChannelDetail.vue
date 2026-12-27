@@ -613,8 +613,8 @@ const today = computed(() => c.value.usage_today);
 .account-state-group { display: flex; flex-direction: column; align-items: flex-end; gap: var(--app-space-1); }
 /* The badge already says Ready or Off in words; the switch is the control, so
    its text label is only its accessible name and the pill sits tight. */
-.account-state-group .account-switch :deep(.switch-row) { min-height: 32px; padding: 0; }
-.account-state-group .account-switch :deep(.switch-row .text) { display: none; }
+.account-state-group .account-switch { min-height: 32px; padding: 0; }
+.account-state-group .account-switch :deep(.text) { display: none; }
 /* A narrow page has three fixed-width things on this row (the token count, the
    state badge, the actions menu) beside the text. Letting the text keep a
    sensible minimum and the row wrap is what keeps the allowance visible when
