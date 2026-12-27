@@ -50,7 +50,7 @@ curl http://127.0.0.1:10600/v1/models
 }
 ```
 
-默认开启的 `server.scope_models_by_provider` 下，`id` 是 `渠道/模型` 形式的池化 id（每个渠道每个模型只列一次），`owned_by` 是提供它的渠道，`accounts` 是当前能服务该模型的启用账号 id 列表。请求里的 `model` 有两种写法：
+默认的 `server.model_catalog_scope: "provider"` 下，`id` 是 `渠道/模型` 形式的池化 id（每个渠道每个模型只列一次），`owned_by` 是提供它的渠道，`accounts` 是当前能服务该模型的启用账号 id 列表；`"account"` 作用域把 `id` 换成 `渠道/账号/模型`（每个启用账号一条，仅标注来源，不锁定单账号）。请求里的 `model` 有两种写法：
 
 - **`渠道/模型`**（目录中的 `id`），如 `opencode/big-pickle`，指定由哪个渠道的模型池处理。第一个斜杠后面的内容映射到该渠道的上游模型名，可以再含斜杠，例如 `kilo/kilo-auto/free`。请求响应中的 `model` 也回显这个池化 id。
 - **直接写裸模型名**（如 `big-pickle`，开关关闭时目录中的 `id`）：Hoshimi 按渠道顺序找第一个提供这个模型的渠道。只启用了一个渠道时，目录里没有的模型名也会原样发给它。旧的客户端配置无需修改即可继续使用。

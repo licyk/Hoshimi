@@ -20,7 +20,7 @@ The **General** section:
 | --- | --- | --- |
 | **Language** | None (browser) | **Auto detect (system language)**, English, 简体中文, 日本語 |
 | **Default model** | `server.default_model` | Used when a request does not name a model. Searchable; **None** means a request must name its model |
-| **Distinguish same-named models by provider** | `server.scope_models_by_provider` | On by default. Lists each provider pool as `provider/model` and prefers enabled accounts with more remaining allowance inside a pool; turning it off restores bare-first listing and round-robin rotation |
+| **Model catalogue source tagging** | `server.model_catalog_scope` | **By provider** by default. **By provider**: one pooled row per lane (`provider/model`); **By provider and account**: one row per enabled account (`provider/account/model`) — a source tag, never a single-account lock; **Bare names (legacy)**: the old listing. Under any option, pools prefer accounts with more remaining allowance, and bare or `provider/model` requests keep routing |
 
 The **Usage history** section:
 

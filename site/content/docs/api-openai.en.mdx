@@ -211,9 +211,9 @@ Response structure (capability fields omitted from this example):
 
 | Field | Notes |
 | --- | --- |
-| `id` | A callable id. By default (`server.scope_models_by_provider: true`) it is the pooled `provider/model` id, with one row per provider that offers the model; `false` restores bare-first listing with `provider/` added only on collisions |
+| `id` | A callable id. By default (`server.model_catalog_scope: "provider"`) it is the pooled `provider/model` id, with one row per provider that offers the model; `"account"` gives `provider/account/model` (one row per enabled account — a source tag, never a single-account lock); `"bare"` restores bare-first listing with `provider/` added only on collisions |
 | `owned_by` | The id of the provider that serves it |
-| `accounts` | Enabled account ids currently serving this model pool (`[]` for anonymous free pools); populated when scoped by provider is on, otherwise `[]` |
+| `accounts` | Enabled account ids currently serving this model pool (`[]` for anonymous free pools); under `account` scope an account-tagged row lists exactly the account it names |
 | `free` | `true` when the station says calls are free, `false` when it says they cost, `null` when it says nothing (the usual case) |
 | `display_name` | The display name; equal to `id` when unknown |
 | `vision`, `reasoning`, `tools` | Image input, thinking and tool support (`tools: null` means unknown) |
@@ -237,7 +237,7 @@ The `model` of a request is resolved like this:
 
 When `model` is absent, `server.default_model` is used (**Settings** › **General** › **Default model**, or `hoshimi serve --default-model`).
 
-Once a provider is chosen, Hoshimi retries across its enabled accounts that support the model. With `server.scope_models_by_provider` on (default), accounts with a higher remaining allowance ratio go first (tightest quota window wins), equal ratios rotate, unknown ratios sit after known positive ratios and before known exhausted ones (ratio 0); with the switch off, pure round-robin is used. When the station answers 404/410 for a model on every account, the model is held out for a while (`503`, `model_unavailable`). See [Model and account behaviour](/docs/advanced-models).
+Once a provider is chosen, Hoshimi retries across its enabled accounts that support the model (account-tagged ids under `account` scope are no exception): accounts with a higher remaining allowance ratio go first (tightest quota window wins), equal ratios rotate, and unknown ratios sit after known positive ratios and before known exhausted ones (ratio 0). When the station answers 404/410 for a model on every account, the model is held out for a while (`503`, `model_unavailable`). See [Model and account behaviour](/docs/advanced-models).
 
 ## Reasoning effort
 

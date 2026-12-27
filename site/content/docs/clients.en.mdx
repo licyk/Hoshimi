@@ -50,7 +50,7 @@ curl http://127.0.0.1:10600/v1/models
 }
 ```
 
-With `server.scope_models_by_provider` on (the default), `id` is a pooled `provider/model` id (one row per provider pool), `owned_by` the provider that serves it, and `accounts` the enabled account ids that currently serve the model. The `model` field of a request takes either form:
+With `server.model_catalog_scope: "provider"` (the default), `id` is a pooled `provider/model` id (one row per provider pool), `owned_by` the provider that serves it, and `accounts` the enabled account ids that currently serve the model; `"account"` scope makes `id` `provider/account/model` (one row per enabled account — a source tag, never a single-account lock). The `model` field of a request takes either form:
 
 - **`provider/model`** (the `id` in the catalogue), such as `opencode/big-pickle`, which names the provider pool. Everything after the first slash maps to that provider's upstream model name, further slashes included, e.g. `kilo/kilo-auto/free`. Replies echo this pooled id in their `model` field.
 - **The bare model name** (such as `big-pickle`, or `id` when the switch is off). Hoshimi picks the first provider, in provider order, that lists it. With only one provider enabled, a name missing from the catalogue is passed to that provider as is. Existing client configs keep working unchanged.
