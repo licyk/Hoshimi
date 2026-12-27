@@ -20,6 +20,7 @@ The **General** section:
 | --- | --- | --- |
 | **Language** | None (browser) | **Auto detect (system language)**, English, 简体中文, 日本語 |
 | **Default model** | `server.default_model` | Used when a request does not name a model. Searchable; **None** means a request must name its model |
+| **Distinguish same-named models by provider** | `server.scope_models_by_provider` | On by default. Lists each provider pool as `provider/model` and prefers enabled accounts with more remaining allowance inside a pool; turning it off restores bare-first listing and round-robin rotation |
 
 The **Usage history** section:
 

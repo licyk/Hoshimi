@@ -148,7 +148,7 @@ This record lives in memory only, unlike the probe verdicts saved in the databas
 
 ## Account rotation and retries
 
-When a channel has several accounts, a request starts with the first usable one, skipping accounts that need a login or are held out of rotation. After a failure, the kind of failure decides what happens next:
+When a channel has several accounts, accounts that are switched off, need a login or are held out of rotation are skipped. With `server.scope_models_by_provider` on (default), the remaining candidates are ordered by cached balance snapshots: higher remaining allowance ratios first (the tightest quota window wins), ties rotated round-robin, unknown ratios placed after known positive ratios and before known-exhausted ones (ratio 0); bare credit balances without a stated ceiling count as unknown ratio except an explicit 0. With the switch off, rotation starts with the first usable account. After a failure, the kind of failure decides what happens next:
 
 | Failure | Typical upstream answer | What the gateway does |
 | --- | --- | --- |

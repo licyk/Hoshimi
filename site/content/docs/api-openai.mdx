@@ -204,15 +204,16 @@ Hoshimi 的 Responses 是无状态的：请求被转换成 Chat Completions，�
 {
   "object": "list",
   "data": [
-    {"id": "big-pickle", "object": "model", "created": 0, "owned_by": "opencode", "free": null, "display_name": "Big Pickle"}
+    {"id": "opencode/big-pickle", "object": "model", "created": 0, "owned_by": "opencode", "accounts": ["opencode-0"], "free": null, "display_name": "Big Pickle"}
   ]
 }
 ```
 
 | 字段 | 说明 |
 | --- | --- |
-| `id` | 上游的模型名；几个渠道有同名模型时只列出一次（按渠道顺序第一个） |
+| `id` | 可调用 id。默认（`server.scope_models_by_provider: true`）为 `渠道/模型` 的池化 id，每个提供该模型的渠道各出一条；设为 `false` 时回到裸模型名优先、重名才加 `渠道/` 前缀 |
 | `owned_by` | 提供这个模型的渠道 id |
+| `accounts` | 当前能服务这个模型池的启用账号 id 列表（匿名免费渠道为 `[]`）；仅在按提供商区分开启时给出，否则为 `[]` |
 | `free` | 站点声明调用免费时为 `true`，声明收费时为 `false`，没有说明时为 `null`（大多数情况） |
 | `display_name` | 显示名称；不知道时与 `id` 相同 |
 | `vision`、`reasoning`、`tools` | 能否看图、是否支持思考、能否调用工具（`tools` 为 `null` 表示未知） |
@@ -236,7 +237,7 @@ Hoshimi 的 Responses 是无状态的：请求被转换成 Chat Completions，�
 
 省略 `model` 时使用 `server.default_model`（**设置** › **常规** › **默认模型**，或 `hoshimi serve --default-model`）。
 
-选定渠道后，Hoshimi 在这个渠道的账号之间轮换和重试；站点对一个模型的所有账号都回答 404/410 时，这个模型会被暂时停用（`503`，`model_unavailable`）。详见[模型与账号行为](/docs/advanced-models)。
+选定渠道后，Hoshimi 在这个渠道支持该模型的启用账号之间重试：默认开启 `server.scope_models_by_provider` 时，优先选剩余额度比例高的账号（多窗口套餐取剩余比例最紧的窗口），额度比例相同按顺序轮换；查不到额度的账号排在已知有额度的之后、已知耗尽的（比例为 0）之前；关闭该开关时退回纯顺序轮换。站点对一个模型的所有账号都回答 404/410 时，这个模型会被暂时停用（`503`，`model_unavailable`）。详见[模型与账号行为](/docs/advanced-models)。
 
 ## 推理强度
 

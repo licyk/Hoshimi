@@ -555,13 +555,13 @@ def test_a_banned_model_stays_listed_and_is_flagged(client: Any, services: Any) 
     # Still in the OpenAI catalogue: a client that cached the id must not be
     # told it never existed, only that it cannot be answered right now.
     listed = {item["id"] for item in client.get("/v1/models").json()["data"]}
-    assert "fake-1" in listed
+    assert "fake/fake-1" in listed
 
     reset = client.post("/api/v1/models/unavailable/reset")
     assert reset.status_code == 200
     assert reset.json() == {"cleared": 1}
     rows = {row["id"]: row for row in client.get("/api/v1/models").json()["data"]}
-    assert rows["fake-1"]["unavailable"] is False
+    assert rows["fake/fake-1"]["unavailable"] is False
 
 
 def test_probe_round_reports_verdicts_per_model(client: Any) -> None:

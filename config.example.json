@@ -12,6 +12,7 @@
     "auto_refresh": true,
     "auto_checkin": true,
     "check_updates": true,
+    "scope_models_by_provider": true,
     "stats_auto_clean": true,
     "stats_keep_days": 90
   },

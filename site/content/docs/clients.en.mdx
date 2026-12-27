@@ -44,16 +44,16 @@ curl http://127.0.0.1:10600/v1/models
 {
   "object": "list",
   "data": [
-    {"id": "big-pickle", "object": "model", "created": 0, "owned_by": "opencode", "free": null, "display_name": "Big Pickle"},
-    {"id": "kilo-auto/free", "object": "model", "created": 0, "owned_by": "kilo", "free": null, "display_name": "Kilo Auto Free"}
+    {"id": "opencode/big-pickle", "object": "model", "created": 0, "owned_by": "opencode", "free": null, "display_name": "Big Pickle"},
+    {"id": "kilo/kilo-auto/free", "object": "model", "created": 0, "owned_by": "kilo", "free": null, "display_name": "Kilo Auto Free"}
   ]
 }
 ```
 
-`id` is the upstream's own model name and `owned_by` the provider that serves it. The `model` field of a request takes either form:
+With `server.scope_models_by_provider` on (the default), `id` is a pooled `provider/model` id (one row per provider pool), `owned_by` the provider that serves it, and `accounts` the enabled account ids that currently serve the model. The `model` field of a request takes either form:
 
-- **The bare `id`**, such as `big-pickle`. Hoshimi picks the first provider, in provider order, that lists it. With only one provider enabled, a name missing from the catalogue is passed to that provider as is.
-- **`provider/model`**, such as `opencode/big-pickle`, which names the provider. Everything after the first slash is sent as the upstream model name, further slashes included, e.g. `kilo/kilo-auto/free`. Use this form to choose between providers that list the same name.
+- **`provider/model`** (the `id` in the catalogue), such as `opencode/big-pickle`, which names the provider pool. Everything after the first slash maps to that provider's upstream model name, further slashes included, e.g. `kilo/kilo-auto/free`. Replies echo this pooled id in their `model` field.
+- **The bare model name** (such as `big-pickle`, or `id` when the switch is off). Hoshimi picks the first provider, in provider order, that lists it. With only one provider enabled, a name missing from the catalogue is passed to that provider as is. Existing client configs keep working unchanged.
 
 When a request has no `model`, Chat Completions and Responses use **Default model** from **Settings** › **General** (config key `server.default_model`, or `hoshimi serve --default-model`). Messages always requires `model`.
 
