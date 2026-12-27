@@ -43,6 +43,8 @@ class ToolContext:
     """What the engine pool is told to do (``playground.search``); ``None`` is the default pool."""
     shell: str = "auto"
     """The shell a command runs in when its call names none (``playground.shell``)."""
+    command_timeout_ms: int = 600_000
+    """How long a command may run from its start before it is stopped (``playground.command_timeout_minutes``); background commands too."""
     transport: Any = None
     """An httpx transport for the web tools (tests)."""
 

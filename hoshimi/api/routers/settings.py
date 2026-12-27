@@ -12,7 +12,7 @@ from hoshimi.api.deps import ServicesDep
 from hoshimi.api.errors import ERROR_RESPONSES
 from hoshimi.api.playground import PlaygroundRunner
 from hoshimi.core.agent.approval import DEFAULT_APPROVAL, approval_mode
-from hoshimi.core.agent.terminals import available_shells, default_shell
+from hoshimi.core.agent.terminals import DEFAULT_COMMAND_TIMEOUT_MINUTES, available_shells, default_shell
 from hoshimi.core.agent.tools import GROUPS
 from hoshimi.core.config import Settings, save_settings, settings_from_dict, settings_to_dict, validate_settings
 from hoshimi.core.context import Services
@@ -88,7 +88,7 @@ class PlaygroundSettingsView(Record):
     title_model: str = ""
     vision_model: str = "auto"
     tools: list[str] = Field(default_factory=lambda: list(GROUPS))
-    """The built-in tools turned on: ``read``, ``apply_patch``, ``shell``, ``terminal``, ``web_search``, ``web_fetch`` (all of them by default)."""
+    """The built-in tools turned on: ``read``, ``apply_patch``, ``terminal``, ``web_search``, ``web_fetch`` (all of them by default)."""
     workspace: str = ""
     """Where the tools work, as configured; empty for the default."""
     workspace_path: str = ""
@@ -100,11 +100,14 @@ class PlaygroundSettingsView(Record):
     review_model: str = ""
     """The model that reviews calls in ``review`` mode; empty: the conversation's own."""
     shell: str = "auto"
-    """The shell commands run in when a call names none: ``auto``, or ``bash``, ``zsh``, ``sh``, ``powershell`` or ``cmd``."""
+    """The shell commands run in when a call names none: ``auto``, or ``bash``, ``zsh``, ``sh``, ``pwsh``, ``powershell`` or ``cmd``."""
     shell_in_effect: str = ""
     """The shell they run in, in effect (``auto`` resolved, or the one chosen when it is not installed)."""
     shells: list[str] = Field(default_factory=list)
     """The shells installed on this machine."""
+    command_timeout_minutes: int = DEFAULT_COMMAND_TIMEOUT_MINUTES
+    """How long a command may run from its start before it is stopped (minutes, 1 to 1440), including background sessions;
+    changing it applies to commands started after the change."""
     search: dict[str, Any] = Field(default_factory=dict)
     """The engine pool for ``web_search``: engines, disabled, order, keys, searxng_url, instances, language, region,
     cache_minutes. Empty is the default pool."""
@@ -169,6 +172,7 @@ def _view(services: Services, request: Request | None = None) -> SettingsView:
             shell=settings.playground_shell,
             shell_in_effect=default_shell(settings.playground_shell).kind,
             shells=available_shells(),
+            command_timeout_minutes=settings.playground_command_timeout_minutes,
             search=dict(settings.playground_search),
             auto_compact=settings.playground_auto_compact,
             compact_threshold=settings.playground_compact_threshold,

@@ -8,14 +8,14 @@ from typing import Any
 
 from hoshimi.core.agent.base import Cancelled, Tool, ToolContext, ToolError, ToolResult, clip
 from hoshimi.core.agent.files import APPLY_PATCH, READ
-from hoshimi.core.agent.terminals import EXEC_COMMAND, KILL_SESSION, SHELL, WRITE_STDIN, with_shells
+from hoshimi.core.agent.terminals import EXEC_COMMAND, WRITE_STDIN, with_shells
 from hoshimi.core.agent.web import WEB_FETCH, WEB_SEARCH
 
 logger = logging.getLogger(__name__)
 
-TOOLS: dict[str, Tool] = {t.name: t for t in (READ, APPLY_PATCH, SHELL, EXEC_COMMAND, WRITE_STDIN, KILL_SESSION, WEB_SEARCH, WEB_FETCH)}
-GROUPS: tuple[str, ...] = ("read", "apply_patch", "shell", "terminal", "web_search", "web_fetch")
-"""The switches, in the order Settings shows them: ``terminal`` is exec_command, write_stdin and kill_session together."""
+TOOLS: dict[str, Tool] = {t.name: t for t in (READ, APPLY_PATCH, EXEC_COMMAND, WRITE_STDIN, WEB_SEARCH, WEB_FETCH)}
+GROUPS: tuple[str, ...] = ("read", "apply_patch", "terminal", "web_search", "web_fetch")
+"""The switches, in the order Settings shows them: ``terminal`` is exec_command and write_stdin together."""
 
 
 def tools_for(groups: list[str] | tuple[str, ...] | set[str], *, shell: str = "auto") -> list[Tool]:

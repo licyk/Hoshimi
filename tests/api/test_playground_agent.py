@@ -99,7 +99,7 @@ def provider() -> AgentProvider:
 
 @pytest.fixture
 def services(provider: AgentProvider) -> Services:
-    services = make_services(provider, playground_tools=["read", "apply_patch", "shell", "terminal"], playground_approval="workspace")
+    services = make_services(provider, playground_tools=["read", "apply_patch", "terminal"], playground_approval="workspace")
     workspace = PlaygroundRunner(services).workspace()
     workspace.mkdir(parents=True)
     (workspace / "a.txt").write_text("hello\n")
@@ -134,7 +134,7 @@ def test_a_reply_calls_a_tool_reads_its_result_and_keeps_its_steps(client: Any, 
     assert (call["id"], call["name"], call["arguments"], call["output"]) == ("call_0", "read", '{"path": "a.txt"}', "L1: hello")
     # The first round offered the tools turned on; the second sent the call and its result back.
     first, second = provider.seen
-    assert [t["function"]["name"] for t in first["tools"]] == ["read", "apply_patch", "shell", "exec_command", "write_stdin", "kill_session"]
+    assert [t["function"]["name"] for t in first["tools"]] == ["read", "apply_patch", "exec_command", "write_stdin"]
     assert first["tool_choice"] == "auto"
     assert second["messages"][-2:] == [
         {"role": "assistant", "content": "Let me look.", "tool_calls": [{"id": "call_0", "type": "function", "function": {"name": "read", "arguments": '{"path": "a.txt"}'}}]},
@@ -186,11 +186,11 @@ def test_a_station_that_refuses_tools_is_asked_again_without_them(client: Any, p
 
 def test_every_conversation_uses_the_tools_settings_turn_on(client: Any, services: Services, provider: AgentProvider) -> None:
     # A conversation has no tools of its own: what an older client still sends for it is ignored.
-    cid = _new(client, tools_on=["web_search"], tools_off=["shell", "terminal"])
+    cid = _new(client, tools_on=["web_search"], tools_off=["terminal"])
     view = client.get(f"/api/v1/playground/conversations/{cid}").json()
     assert "tools_on" not in view and "tools_off" not in view
     _send(client, cid, "hi")
-    assert [t["function"]["name"] for t in provider.seen[-1]["tools"]] == ["read", "apply_patch", "shell", "exec_command", "write_stdin", "kill_session"]
+    assert [t["function"]["name"] for t in provider.seen[-1]["tools"]] == ["read", "apply_patch", "exec_command", "write_stdin"]
     # Settings changed: the same conversation uses the new set from its next reply.
     services.settings.playground_tools = ["read", "web_search"]
     assert client.patch(f"/api/v1/playground/conversations/{cid}", json={"tools_off": ["read"]}).status_code == 200
@@ -225,7 +225,7 @@ def test_a_reply_calls_tools_for_as_many_rounds_as_it_takes(provider: AgentProvi
 # -- approvals ------------------------------------------------------------------------- #
 @pytest.fixture
 def asking(provider: AgentProvider) -> Services:
-    services = make_services(provider, playground_tools=["read", "shell"], playground_approval="ask")
+    services = make_services(provider, playground_tools=["read", "terminal"], playground_approval="ask")
     PlaygroundRunner(services).workspace().mkdir(parents=True)
     return services
 
@@ -246,7 +246,7 @@ def _until_waiting(events: Iterator[dict[str, Any]]) -> dict[str, Any]:
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX shell")
 def test_a_command_waits_for_approval_and_always_lasts_the_conversation(asking: Services, provider: AgentProvider) -> None:
-    cid, events = _reply(asking, [["shell", {"command": "echo approved"}], ["shell", {"command": "echo again"}]])
+    cid, events = _reply(asking, [["exec_command", {"cmd": "echo approved"}], ["exec_command", {"cmd": "echo again"}]])
     step = _until_waiting(events)
     assert step["approval"] == "command"
     threading.Timer(0.1, lambda: asking.agent.approvals.answer(cid, step["id"], "always")).start()
@@ -258,9 +258,9 @@ def test_a_command_waits_for_approval_and_always_lasts_the_conversation(asking: 
 
 
 def test_reads_inside_the_workspace_never_ask_and_a_denied_call_is_told(asking: Services, provider: AgentProvider) -> None:
-    cid, events = _reply(asking, [["read", {"path": "."}], ["shell", {"command": "rm -rf /"}]])
+    cid, events = _reply(asking, [["read", {"path": "."}], ["exec_command", {"cmd": "rm -rf /"}]])
     step = _until_waiting(events)
-    assert step["name"] == "shell"
+    assert step["name"] == "exec_command"
     threading.Timer(0.1, lambda: asking.agent.approvals.answer(cid, step["id"], "deny")).start()
     reply = list(events)[-1]["message"]
     assert [s["status"] for s in reply.steps if s["type"] == "tool"] == ["done", "denied"]
@@ -269,7 +269,7 @@ def test_reads_inside_the_workspace_never_ask_and_a_denied_call_is_told(asking: 
 
 def test_a_stop_while_a_call_waits_keeps_the_reply_as_stopped(asking: Services) -> None:
     cancel = threading.Event()
-    cid, events = _reply(asking, [["shell", {"command": "echo never"}]], cancel)
+    cid, events = _reply(asking, [["exec_command", {"cmd": "echo never"}]], cancel)
     _until_waiting(events)
     threading.Timer(0.1, cancel.set).start()
     stopped = next(events)
@@ -287,9 +287,9 @@ def _patch(name: str) -> list[Any]:
 
 
 def test_workspace_asks_only_before_reaching_outside_the_workspace(provider: AgentProvider, tmp_path: Any) -> None:
-    services = make_services(provider, playground_tools=["apply_patch", "shell"], playground_approval="workspace")
+    services = make_services(provider, playground_tools=["apply_patch", "terminal"], playground_approval="workspace")
     workspace = PlaygroundRunner(services).workspace()
-    cid, events = _reply(services, [_patch("in.txt"), ["shell", {"command": "true"}], _patch(str(tmp_path / "out.txt"))])
+    cid, events = _reply(services, [_patch("in.txt"), ["exec_command", {"cmd": "true"}], _patch(str(tmp_path / "out.txt"))])
     step = _until_waiting(events)
     assert (step["arguments"].count("out.txt"), step["approval"]) == (1, "edit-outside")
     threading.Timer(0.1, lambda: services.agent.approvals.answer(cid, step["id"], "allow")).start()
@@ -314,10 +314,10 @@ def test_always_inside_the_workspace_is_not_leave_outside_it(asking: Services, t
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX shell")
 def test_full_access_runs_everything_without_asking(asking: Services, tmp_path: Any) -> None:
-    asking.settings.playground_tools = ["apply_patch", "shell", "read"]
+    asking.settings.playground_tools = ["apply_patch", "terminal", "read"]
     conversation = asking.conversations.create(model="agent", approval="full")
     question = asking.conversations.add_message(
-        conversation.id, None, "user", json.dumps([["shell", {"command": "echo free"}], _patch(str(tmp_path / "x.txt")), ["read", {"path": str(tmp_path / "x.txt")}]])
+        conversation.id, None, "user", json.dumps([["exec_command", {"cmd": "echo free"}], _patch(str(tmp_path / "x.txt")), ["read", {"path": str(tmp_path / "x.txt")}]])
     )
     assert question is not None
     events = list(PlaygroundRunner(asking).reply(conversation.id, question.id, model="agent", effort=""))
@@ -325,7 +325,7 @@ def test_full_access_runs_everything_without_asking(asking: Services, tmp_path: 
     assert [s["status"] for s in events[-1]["message"].steps if s["type"] == "tool"] == ["done", "done", "done"]
     # The whole of Settings can say so too.
     asking.settings.playground_approval = "full"
-    _, again = _reply(asking, [["shell", {"command": "echo free"}]])
+    _, again = _reply(asking, [["exec_command", {"cmd": "echo free"}]])
     assert [s["status"] for s in list(again)[-1]["message"].steps if s["type"] == "tool"] == ["done"]
 
 
@@ -389,7 +389,7 @@ def test_an_answer_with_nothing_waiting_is_not_found(client: Any) -> None:
 # -- the reviewer ---------------------------------------------------------------------------- #
 @pytest.fixture
 def reviewing(provider: AgentProvider) -> Services:
-    services = make_services(provider, playground_tools=["read", "apply_patch", "shell"])
+    services = make_services(provider, playground_tools=["read", "apply_patch", "terminal"])
     assert services.settings.playground_approval == "review"
     PlaygroundRunner(services).workspace().mkdir(parents=True)
     return services
@@ -401,11 +401,11 @@ def _calls(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX shell")
 def test_the_reviewer_allows_a_call_and_it_runs_without_asking(reviewing: Services, provider: AgentProvider) -> None:
-    _, stream = _reply(reviewing, [["read", {"path": "."}], ["shell", {"command": "echo reviewed", "shell": "sh"}]])
+    _, stream = _reply(reviewing, [["read", {"path": "."}], ["exec_command", {"cmd": "echo reviewed", "shell": "sh"}]])
     events, statuses = [], []
     for item in stream:  # a step is sent as it stands, and changes after
         events.append(item)
-        if item["type"] == "tool" and item["step"]["name"] == "shell":
+        if item["type"] == "tool" and item["step"]["name"] == "exec_command":
             statuses.append((item["step"]["status"], item["step"]["review"] is not None))
     # Sent for review, then with what the reviewer said, then run.
     assert statuses == [("pending", False), ("reviewing", False), ("reviewing", True), ("running", True), ("done", True)]
@@ -426,11 +426,11 @@ def test_the_reviewer_allows_a_call_and_it_runs_without_asking(reviewing: Servic
     review = provider.reviews[0]
     assert review["model"] == "agent" and "tools" not in review
     sent = review["messages"][1]["content"]
-    assert '[user]: [["read"' in sent and '"tool": "shell"' in sent and '"shell": "sh"' in sent and '"needs": "command"' in sent
+    assert '[user]: [["read"' in sent and '"tool": "exec_command"' in sent and '"shell": "sh"' in sent and '"needs": "command"' in sent
 
 
 def test_the_reviewer_denies_a_call_and_the_model_is_told_why(reviewing: Services, provider: AgentProvider) -> None:
-    _, events = _reply(reviewing, [["shell", {"command": "rm -rf ./build"}]])
+    _, events = _reply(reviewing, [["exec_command", {"cmd": "rm -rf ./build"}]])
     events = list(events)
     (call,) = _calls(events)
     assert call["status"] == "denied" and (call["review"]["outcome"], call["review"]["risk_level"]) == ("deny", "high")
@@ -441,7 +441,7 @@ def test_the_reviewer_denies_a_call_and_the_model_is_told_why(reviewing: Service
 
 def test_a_call_the_reviewer_cannot_judge_asks_the_user(reviewing: Services) -> None:
     for command in ("echo nonsense", "echo explode"):
-        cid, events = _reply(reviewing, [["shell", {"command": command}]])
+        cid, events = _reply(reviewing, [["exec_command", {"cmd": command}]])
         step = _until_waiting(events)
         assert step["review"]["failed"] and step["review"]["outcome"] == ""
         assert ("not valid JSON" if "nonsense" in command else "station is down") in step["review"]["rationale"]
@@ -452,13 +452,13 @@ def test_a_call_the_reviewer_cannot_judge_asks_the_user(reviewing: Services) -> 
 
 def test_review_model_reviews_in_the_conversations_place(reviewing: Services, provider: AgentProvider) -> None:
     reviewing.settings.playground_review_model = "judge"
-    _, events = _reply(reviewing, [["shell", {"command": "true"}]])
+    _, events = _reply(reviewing, [["exec_command", {"cmd": "true"}]])
     (call,) = _calls(list(events))
     assert call["review"]["model"] == "judge" and [r["model"] for r in provider.reviews] == ["judge"]
 
 
 def test_a_reply_whose_calls_keep_being_denied_is_stopped(reviewing: Services, provider: AgentProvider) -> None:
-    cid, events = _reply(reviewing, [["shell", {"command": f"rm -rf ./dir{i}"}] for i in range(4)])
+    cid, events = _reply(reviewing, [["exec_command", {"cmd": f"rm -rf ./dir{i}"}] for i in range(4)])
     events = list(events)
     assert {"type": "notice", "notice": {"kind": "review-stopped", "name": "3"}} in events
     reply = events[-1]["message"]
@@ -476,7 +476,7 @@ def test_a_reply_whose_calls_keep_being_denied_is_stopped(reviewing: Services, p
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX shell")
 def test_always_from_the_user_skips_the_review(reviewing: Services, provider: AgentProvider) -> None:
-    cid, events = _reply(reviewing, [["shell", {"command": "echo nonsense"}], ["shell", {"command": "echo nonsense again"}]])
+    cid, events = _reply(reviewing, [["exec_command", {"cmd": "echo nonsense"}], ["exec_command", {"cmd": "echo nonsense again"}]])
     step = _until_waiting(events)
     threading.Timer(0.1, lambda: reviewing.agent.approvals.answer(cid, step["id"], "always")).start()
     assert [c["status"] for c in _calls(list(events))] == ["done", "done"]
@@ -533,13 +533,18 @@ def test_every_tool_is_on_and_the_reviewer_approves_by_default(provider: AgentPr
     assert "playground" not in settings_to_dict(Settings())
     # A config that turned every tool off keeps them off; the old "auto" reads as "workspace".
     loaded = settings_from_dict({"playground": {"tools": [], "approval": "auto", "shell": "pwsh"}}, Settings())
-    assert (loaded.playground_tools, loaded.playground_approval, loaded.playground_shell) == ([], "workspace", "powershell")
+    assert (loaded.playground_tools, loaded.playground_approval, loaded.playground_shell) == ([], "workspace", "pwsh")
+    # Retired "shell" group folds into "terminal"; either one turns it on, and [] stays empty.
+    assert settings_from_dict({"playground": {"tools": ["shell", "read"]}}, Settings()).playground_tools == ["read", "terminal"]
+    assert settings_from_dict({"playground": {"tools": ["terminal"]}}, Settings()).playground_tools == ["terminal"]
+    assert settings_from_dict({"playground": {"tools": []}}, Settings()).playground_tools == []
 
 
 def test_the_tools_are_set_in_settings(client: Any, services: Services) -> None:
     view = client.get("/api/v1/settings").json()["playground"]
-    assert view["tools"] == ["read", "apply_patch", "shell", "terminal"] and view["approval"] == "workspace"
+    assert view["tools"] == ["read", "apply_patch", "terminal"] and view["approval"] == "workspace"
     assert view["shell"] == "auto" and view["shell_in_effect"] in view["shells"] and view["review_model"] == ""
+    assert view["command_timeout_minutes"] == 10
     assert view["workspace_path"] == str(PlaygroundRunner(services).workspace())
     saved = client.patch("/api/v1/settings", json={"playground": {"tools": ["web_search"], "approval": "ask", "workspace": "/tmp/ws"}}).json()["playground"]
     # The effective path is a native path: on Windows ``/tmp/ws`` is ``\\tmp\\ws``.
@@ -549,8 +554,52 @@ def test_the_tools_are_set_in_settings(client: Any, services: Services) -> None:
     assert client.patch("/api/v1/settings", json={"playground": {"approval": "auto"}}).json()["playground"]["approval"] == "workspace"
     saved = client.patch("/api/v1/settings", json={"playground": {"review_model": "judge", "shell": "sh"}}).json()["playground"]
     assert (saved["review_model"], saved["shell"], saved["shell_in_effect"]) == ("judge", "sh", "sh")
-    for bad in ({"tools": ["rm"]}, {"approval": "never"}, {"search": {"searxng_url": "searx.local"}}, {"search": {"engines": ["nope"]}}, {"shell": "fish"}):
+    for bad in (
+        {"tools": ["rm"]},
+        {"approval": "never"},
+        {"search": {"searxng_url": "searx.local"}},
+        {"search": {"engines": ["nope"]}},
+        {"shell": "fish"},
+        {"command_timeout_minutes": 0},
+        {"command_timeout_minutes": 1441},
+        {"command_timeout_minutes": True},
+        {"command_timeout_minutes": "10"},
+        {"command_timeout_minutes": 10.5},
+    ):
         assert client.patch("/api/v1/settings", json={"playground": bad}).status_code == 400, bad
+
+
+def test_command_timeout_setting_applies_to_new_commands_and_old_histories_replay(client: Any, services: Services, provider: AgentProvider) -> None:
+    saved = client.patch("/api/v1/settings", json={"playground": {"command_timeout_minutes": 25}}).json()["playground"]
+    assert saved["command_timeout_minutes"] == 25
+    assert services.settings.playground_command_timeout_minutes == 25
+    from hoshimi.core.config import config_file_path
+
+    assert '"command_timeout_minutes": 25' in config_file_path().read_text(encoding="utf-8")
+
+    # A reply kept from when `shell` and `kill_session` existed still replays into declared tools.
+    from hoshimi.api.playground import replay
+    from hoshimi.core.conversations import ChatMessage
+
+    message = ChatMessage(
+        id="m1",
+        conversation_id="c1",
+        parent_id=None,
+        role="assistant",
+        content="",
+        model="agent",
+        effort="",
+        status="complete",
+        steps=[
+            {"type": "tool", "id": "c1", "name": "shell", "arguments": '{"command": "ls -la", "timeout_ms": 5000}', "status": "done", "output": "ok", "round": 0},
+            {"type": "tool", "id": "c2", "name": "kill_session", "arguments": '{"session_id": 4}', "status": "done", "output": "stopped", "round": 0},
+        ],
+    )
+    replayed = replay(message, tools=True)
+    names = [call["function"]["name"] for m in replayed if m["role"] == "assistant" for call in m.get("tool_calls", [])]
+    assert names == ["exec_command", "write_stdin"]
+    shell_call = next(m for m in replayed if m["role"] == "assistant")["tool_calls"][0]
+    assert json.loads(shell_call["function"]["arguments"]) == {"cmd": "ls -la"}
 
 
 # -- steering ------------------------------------------------------------------------------ #

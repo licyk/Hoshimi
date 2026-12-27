@@ -393,6 +393,7 @@ def replay_steps(steps: list[dict[str, Any]], *, tools: bool, from_round: int = 
             done = "\n\n".join(f"[Called {c['name']}({c['arguments']}); it gave:]\n{call_result(c)}" for c in calls)
             out.append({"role": "assistant", "content": (text + "\n\n" if text.strip() else "") + done})
             continue
+        calls = [_replay_call(c) for c in calls]
         out.append(
             {
                 "role": "assistant",
@@ -402,6 +403,34 @@ def replay_steps(steps: list[dict[str, Any]], *, tools: bool, from_round: int = 
         )
         out.extend({"role": "tool", "tool_call_id": c["id"], "content": call_result(c)} for c in calls)
     return out
+
+
+def _replay_call(step: dict[str, Any]) -> dict[str, Any]:
+    """A kept tool step as a call the model can be offered now: retired ``shell`` and ``kill_session`` calls
+    become ``exec_command`` and ``write_stdin``, so replaying an older chat never names an undeclared tool."""
+    name = step["name"]
+    if name == "shell":
+        try:
+            args = json.loads(step["arguments"] or "{}")
+        except ValueError:
+            args = {}
+        if not isinstance(args, dict):
+            args = {}
+        converted = {"cmd": args["command"]} if isinstance(args.get("command"), str) else {}
+        for key in ("shell", "workdir", "yield_time_ms"):
+            if key in args and args[key] is not None:
+                converted[key] = args[key]
+        return {**step, "name": "exec_command", "arguments": json.dumps(converted, ensure_ascii=False)}
+    if name == "kill_session":
+        session = None
+        try:
+            parsed = json.loads(step["arguments"] or "{}")
+            session = parsed.get("session_id") if isinstance(parsed, dict) else None
+        except ValueError:
+            session = None
+        raw = json.dumps({"session_id": session, "chars": "\x03", "yield_time_ms": 1000, "max_output_bytes": 65536}) if isinstance(session, int) else "{}"
+        return {**step, "name": "write_stdin", "arguments": raw}
+    return step
 
 
 def last_compaction(path: list[ChatMessage]) -> tuple[int, dict[str, Any] | None]:
@@ -595,6 +624,7 @@ class PlaygroundRunner:
             network=self.services.settings.network,
             search=SearchOptions.from_dict(self.services.settings.playground_search),
             shell=self.services.settings.playground_shell,
+            command_timeout_ms=self.services.settings.playground_command_timeout_minutes * 60_000,
         )
 
     def request(self, conversation_id: str, message_id: str) -> dict[str, Any]:

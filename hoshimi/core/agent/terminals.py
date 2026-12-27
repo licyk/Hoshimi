@@ -1,19 +1,23 @@
-"""Commands: ``shell`` waits for one; ``exec_command``, ``write_stdin`` and ``kill_session`` keep one running.
+"""Commands: ``exec_command`` runs one and ``write_stdin`` interacts with it while it runs.
 
 Shaped after Codex's tools of the same names. A command runs in the shell
-its call names (``shell``: bash, zsh, sh, PowerShell or cmd, as installed),
-or else the one Settings choose (``playground.shell``; ``auto`` is bash, sh
-without it, and PowerShell on Windows), in a process group of its own, so
-stopping it stops whatever it started. Output
+its call names (``posix``, ``bash``, ``sh``, ``power_shell``, ``pwsh``,
+``powershell`` or ``cmd``), or else the one Settings choose
+(``playground.shell``; ``auto`` is PowerShell on Windows and bash, sh
+without it, elsewhere), in a process group of its own, so stopping it
+stops whatever it started. Output
 (standard error merged in) is read as it comes; what a model is sent of it is
-cut in the middle past :data:`~hoshimi.core.agent.base.OUTPUT_LIMIT`.
+cut in the middle past the call's ``max_output_bytes``.
 
 A background command (``exec_command``) is waited for a little while; if it is
 still running then, it keeps running as a *session*, which belongs to the
 conversation that started it. The model reads its new output and writes to
-its input with ``write_stdin``, and stops it with ``kill_session``; the page
-lists and stops them too. Sessions end with their conversation and with the
-server.
+its input with ``write_stdin`` (or sends Ctrl+C), and the page lists and stops
+them too. Every session, foreground or background, is stopped when it reaches
+the command timeout Settings choose (``playground.command_timeout_minutes``),
+fixed when the command starts. Stopping a reply only stops waiting: a command
+still running keeps running as a session. Sessions end with their conversation
+and with the server.
 
 There is no sandbox: a command can do whatever the user running Hoshimi can.
 """
@@ -27,28 +31,26 @@ import re
 import shutil
 import signal
 import subprocess
-import sys
 import threading
 import time
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from hoshimi.core.agent.base import Cancelled, Permission, Tool, ToolContext, ToolError, ToolResult, clip, integer, string
+from hoshimi.core.agent.base import Permission, Tool, ToolContext, ToolError, ToolResult, clip, integer, string
 
-# Codex's time limits (``exec.rs``, ``unified_exec/mod.rs``): a ``shell`` command runs as long as
-# its call says (10 minutes unless told otherwise, where Codex gives 10 s); a background one runs
-# until it exits or is stopped, and each call only waits a while for its output.
-SHELL_TIMEOUT_MS = 600_000
+DEFAULT_COMMAND_TIMEOUT_MINUTES = 10
+COMMAND_TIMEOUT_MINUTES_LIMITS = (1, 24 * 60)
+"""The bounds of ``playground.command_timeout_minutes``: a minute to a day."""
 TIMEOUT_EXIT_CODE = 124
 """The exit code of a command stopped for running too long, as ``timeout`` gives it."""
 YIELD_MS = 10_000
-YIELD_MIN_MS = 250
+YIELD_MIN_MS = 1
 YIELD_MAX_MS = 30_000
-WINDOWS_YIELD_FLOOR_MS = 10_000
-"""How long ``exec_command`` waits at least on Windows, where a shell takes a while to start."""
 WRITE_YIELD_MS = 250
 POLL_YIELD_MS = 5_000
-POLL_YIELD_MAX_MS = 300_000
+MAX_OUTPUT_BYTES = 262_144
+DEFAULT_MAX_OUTPUT_BYTES = 65_536
+MAX_STDIN_CHARS = 16_384
 DRAIN_TIMEOUT = 2.0
 """Seconds to wait for a finished command's output, which something it left running may hold open."""
 MAX_SESSIONS = 16
@@ -60,19 +62,22 @@ _ENV = {"PAGER": "cat", "GIT_PAGER": "cat", "NO_COLOR": "1", "CLICOLOR": "0", "T
 
 
 # -- shells -------------------------------------------------------------------------- #
-SHELL_KINDS = ("bash", "zsh", "sh", "powershell", "cmd")
-"""The shells a command can run in, by the name a call and Settings give them (``pwsh`` is ``powershell``)."""
+SHELL_KINDS = ("bash", "zsh", "sh", "pwsh", "powershell", "cmd")
+"""The shells Settings can pick (``auto`` is handled apart); a call's ``shell`` takes ``posix``/``power_shell`` as well."""
 
-_BINARIES = {"bash": ("bash",), "zsh": ("zsh",), "sh": ("sh",), "powershell": ("pwsh", "powershell"), "cmd": ("cmd",)}
+_BINARIES = {"bash": ("bash",), "zsh": ("zsh",), "sh": ("sh",), "pwsh": ("pwsh",), "powershell": ("powershell",), "cmd": ("cmd",)}
 """What each is called on the ``PATH``, in the order looked for: PowerShell 7 before Windows PowerShell."""
 _FALLBACKS = {
     "bash": ("/bin/bash", "/usr/bin/bash"),
     "zsh": ("/bin/zsh", "/usr/bin/zsh"),
     "sh": ("/bin/sh",),
-    "powershell": (r"C:\Program Files\PowerShell\7\pwsh.exe",) if os.name == "nt" else ("/usr/local/bin/pwsh", "/usr/bin/pwsh"),
+    "pwsh": (r"C:\Program Files\PowerShell\7\pwsh.exe",) if os.name == "nt" else ("/usr/local/bin/pwsh", "/usr/bin/pwsh"),
+    "powershell": (r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",) if os.name == "nt" else (),
     "cmd": (),
 }
 """Where each usually is, for a ``PATH`` that does not have it."""
+TOOL_SHELLS = ("posix", "bash", "sh", "power_shell", "pwsh", "powershell", "cmd")
+"""The values a call's ``shell`` argument accepts."""
 
 
 @dataclass(frozen=True)
@@ -83,7 +88,7 @@ class Shell:
 
     def argv(self, command: str) -> list[str]:
         """What runs ``command`` in this shell: never as a login shell, never reading a profile."""
-        if self.kind == "powershell":
+        if self.kind in ("powershell", "pwsh"):
             return [self.path, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command]
         if self.kind == "cmd":
             return [self.path, "/d", "/s", "/c", command]
@@ -91,11 +96,9 @@ class Shell:
 
 
 def shell_kind(name: str) -> str | None:
-    """The kind of shell a name or a path is (``/usr/bin/pwsh`` and ``powershell.exe`` are ``powershell``); None for another."""
+    """The kind of shell a name or a path is (``/usr/bin/pwsh`` is ``pwsh``, ``powershell.exe`` is ``powershell``); None for another."""
     stem = re.split(r"[\\/]", name.strip())[-1].lower()
     stem = stem.removesuffix(".exe")
-    if stem == "pwsh":
-        return "powershell"
     return stem if stem in SHELL_KINDS else None
 
 
@@ -125,7 +128,7 @@ def default_shell(setting: str = "auto") -> Shell:
         chosen = find_shell(setting)
         if chosen is not None:
             return chosen
-    for kind in ("powershell", "cmd") if os.name == "nt" else ("bash", "sh", "zsh"):
+    for kind in ("pwsh", "powershell", "cmd") if os.name == "nt" else ("bash", "sh", "zsh"):
         found = find_shell(kind)
         if found is not None:
             return found
@@ -137,29 +140,41 @@ def pick_shell(args: dict[str, Any], ctx: ToolContext) -> Shell:
     raw = string(args, "shell", required=False).strip()
     if not raw:
         return default_shell(ctx.shell)
-    kind = shell_kind(raw)
-    if kind is None:
-        raise ToolError(f"Unknown shell {raw!r}; use one of: {', '.join(available_shells())}.")
-    if "/" in raw or "\\" in raw:
+    if raw == "posix":
+        found = find_shell("bash") or find_shell("sh")
+        if found is None:
+            raise ToolError(f"Neither bash nor sh is installed here (posix); choose one of the shells installed: {', '.join(available_shells())}.")
+        return found
+    if raw == "power_shell":
+        found = find_shell("pwsh") or find_shell("powershell")
+        if found is None:
+            raise ToolError(f"Neither pwsh nor powershell is installed here (power_shell); choose one of: {', '.join(available_shells())}.")
+        return found
+    if raw not in TOOL_SHELLS:
+        # A path to an installed shell (old conversations, direct callers) is honoured when its name is one of them.
+        path_name = shell_kind(raw) if "/" in raw or "\\" in raw else None
+        if path_name is None:
+            raise ToolError(f"Unknown shell {raw!r}; use one of: {', '.join(TOOL_SHELLS)}.")
         path = os.path.expanduser(raw)
         if not os.path.isfile(path):
-            raise ToolError(f"There is no shell at {raw}; use one of: {', '.join(available_shells())}.")
-        return Shell(kind, path)
-    found = find_shell(kind)
+            raise ToolError(f"There is no shell at {raw}; use one of: {', '.join(TOOL_SHELLS)}.")
+        return Shell(path_name, path)
+    found = find_shell(raw)
     if found is None:
-        raise ToolError(f"{kind} is not installed here; use one of: {', '.join(available_shells())}.")
+        raise ToolError(f"{raw} is not installed here (choose one of the installed shells: {', '.join(available_shells())}, or posix / power_shell).")
     return found
 
 
 def with_shells(tool: Tool, setting: str = "auto") -> Tool:
     """A command tool as a model is offered it: told which shells are here, and which one it gets when it names none."""
-    shell = tool.parameters.get("properties", {}).get("shell")
-    if shell is None:
+    properties = tool.parameters.get("properties", {})
+    if "shell" not in properties:
         return tool
-    default = default_shell(setting).kind
-    shells = ", ".join(available_shells()) or default
-    properties = {**tool.parameters["properties"], "shell": {**shell, "description": shell["description"].format(default=default, shells=shells)}}
-    return replace(tool, description=tool.description.format(default=default), parameters={**tool.parameters, "properties": properties})
+    default = default_shell(setting)
+    default_name = {"bash": "posix", "pwsh": "power_shell", "powershell": "power_shell", "sh": "posix"}.get(default.kind, default.kind)
+    description = properties["shell"]["description"].format(default=default_name, setting=setting or "auto")
+    updated = {**properties, "shell": {**properties["shell"], "description": description}}
+    return replace(tool, description=tool.description.format(default=default_name), parameters={**tool.parameters, "properties": updated})
 
 
 def spawn(argv: list[str], cwd: str, *, stdin: bool) -> subprocess.Popen[bytes]:
@@ -267,32 +282,7 @@ def workdir(args: dict[str, Any], ctx: ToolContext) -> str:
     return str(path)
 
 
-# -- shell: run and wait ---------------------------------------------------------- #
-def run_shell(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
-    command = string(args, "command")
-    cwd = workdir(args, ctx)
-    shell = pick_shell(args, ctx)
-    timeout_ms = integer(args, "timeout_ms", SHELL_TIMEOUT_MS, low=1000, high=sys.maxsize)
-    start = time.monotonic()
-    proc = spawn(shell.argv(command), cwd, stdin=False)
-    assert proc.stdout is not None
-    capture = Capture(proc.stdout)
-    try:
-        _wait(proc, start + timeout_ms / 1000, ctx.cancel)
-    finally:
-        timed_out = proc.poll() is None
-        kill_tree(proc, grace=1.0)
-        capture.finish()
-    output = capture.take()
-    if ctx.cancel.is_set() and timed_out:
-        raise Cancelled()
-    code = proc.returncode if not timed_out else TIMEOUT_EXIT_CODE
-    note = f"command timed out after {timeout_ms} milliseconds\n" if timed_out else ""
-    text = f"Exit code: {code}\nWall time: {_seconds(start)} seconds\nOutput:\n{note}{clip(output)}"
-    return ToolResult(text, ok=code == 0, exit_code=code, meta={"cwd": cwd, "shell": shell.kind, "timed_out": timed_out})
-
-
-# -- background sessions ------------------------------------------------------------ #
+# -- command sessions ------------------------------------------------------------ #
 @dataclass
 class Session:
     id: int
@@ -303,6 +293,10 @@ class Session:
     capture: Capture
     shell: str = "sh"
     started_at: float = field(default_factory=time.time)
+    timeout_ms: int = 600_000
+    deadline: float = 0.0
+    timed_out: bool = False
+    timer: threading.Timer | None = field(default=None, repr=False)
 
     @property
     def running(self) -> bool:
@@ -316,7 +310,9 @@ class Session:
             "shell": self.shell,
             "started_at": self.started_at,
             "running": self.running,
-            "exit_code": self.proc.returncode,
+            "exit_code": (TIMEOUT_EXIT_CODE if self.timed_out else self.proc.returncode) if not self.running else None,
+            "timed_out": self.timed_out and not self.running,
+            "timeout_ms": self.timeout_ms,
         }
 
 
@@ -336,27 +332,65 @@ class TerminalManager:
             raise ToolError(f"Unknown session ID {session_id}; it may have exited and been read already.")
         return session
 
-    def _report(self, session: Session, start: float) -> ToolResult:
+    @staticmethod
+    def _cancel_timer(session: Session) -> None:
+        if session.timer is not None:
+            session.timer.cancel()
+            session.timer = None
+
+    def _expire(self, session: Session) -> None:
+        """Stop a command that reached the timeout it started with, background or not."""
+        with self.lock:
+            if self.sessions.get(session.id) is not session or not session.running:
+                return
+            session.timed_out = True
+        kill_tree(session.proc, grace=1.0)
+
+    def _report(self, session: Session, start: float, max_output_bytes: int) -> ToolResult:
         """What happened since the last look: the new output, and whether it still runs."""
         running = session.running
+        timed_out = session.timed_out and not running
         if not running:
             session.capture.finish()
         output = session.capture.take()
         if running:
             state = f"Process running with session ID {session.id}"
         else:
-            state = f"Process exited with code {session.proc.returncode}"
+            self._cancel_timer(session)
+            code = TIMEOUT_EXIT_CODE if timed_out else session.proc.returncode
+            state = f"Process exited with code {code}"
             with self.lock:
-                self.sessions.pop(session.id, None)
-        text = f"Wall time: {_seconds(start)} seconds\n{state}\nOutput:\n{clip(output)}"
-        meta = {"session_id": session.id, "running": running, "cwd": session.cwd, "shell": session.shell}
-        return ToolResult(text, ok=running or session.proc.returncode == 0, exit_code=None if running else session.proc.returncode, meta=meta)
+                if self.sessions.get(session.id) is session:
+                    self.sessions.pop(session.id, None)
+        note = f"command timed out after {session.timeout_ms} milliseconds\n" if timed_out else ""
+        text = f"Wall time: {_seconds(start)} seconds\n{state}\nOutput:\n{clip(note + output, max_output_bytes)}"
+        meta = {
+            "session_id": session.id,
+            "running": running,
+            "cwd": session.cwd,
+            "shell": session.shell,
+            "command": session.command,
+            "timeout_ms": session.timeout_ms,
+            "timed_out": timed_out,
+        }
+        exit_code = None if running else (TIMEOUT_EXIT_CODE if timed_out else session.proc.returncode)
+        return ToolResult(text, ok=running or exit_code == 0, exit_code=exit_code, meta=meta)
 
-    def start(self, owner: str, command: str, cwd: str, yield_ms: int, cancel: threading.Event, shell: Shell | None = None) -> ToolResult:
+    def start(
+        self,
+        owner: str,
+        command: str,
+        cwd: str,
+        yield_ms: int,
+        cancel: threading.Event,
+        shell: Shell | None = None,
+        timeout_ms: int = 600_000,
+        max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
+    ) -> ToolResult:
         with self.lock:
             live = [s for s in self.sessions.values() if s.running]
             if len(live) >= self.limit:
-                raise ToolError(f"{self.limit} background commands are running already; stop one with kill_session first.")
+                raise ToolError(f"{self.limit} background commands are running already; stop one from the page (or Ctrl+C it with write_stdin) first.")
             session_id = self.next_id
             self.next_id += 1
         shell = shell or default_shell()
@@ -364,28 +398,55 @@ class TerminalManager:
         proc = spawn(shell.argv(command), cwd, stdin=True)
         assert proc.stdout is not None
         session = Session(session_id, owner, command, cwd, proc, Capture(proc.stdout), shell.kind)
+        session.timeout_ms = max(1, timeout_ms)
+        session.deadline = start + session.timeout_ms / 1000
+        session.timer = threading.Timer(session.timeout_ms / 1000, self._expire, args=(session,))
+        session.timer.daemon = True
+        session.timer.start()
         with self.lock:
             self.sessions[session_id] = session
         _wait(proc, start + yield_ms / 1000, cancel)
-        return self._report(session, start)
+        return self._report(session, start, max_output_bytes)
 
-    def write(self, owner: str, session_id: int, chars: str, yield_ms: int, cancel: threading.Event) -> ToolResult:
+    def write(self, owner: str, session_id: int, chars: str, yield_ms: int, cancel: threading.Event, max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES) -> ToolResult:
         session = self._get(owner, session_id)
         start = time.monotonic()
+        if len(chars) > MAX_STDIN_CHARS:
+            raise ToolError(f"stdin input exceeds {MAX_STDIN_CHARS} characters.")
         if chars:
             if not session.running:
-                raise ToolError(f"Session {session_id} has exited; its input is closed.")
-            try:
-                assert session.proc.stdin is not None
-                session.proc.stdin.write(chars.encode("utf-8"))
-                session.proc.stdin.flush()
-            except (BrokenPipeError, OSError, ValueError):
-                raise ToolError(f"Session {session_id} no longer reads its input.") from None
+                raise ToolError(f"Session {session_id} has exited; its input is closed. Read its last output with empty chars.")
+            if chars == "\x03":
+                self._interrupt(session)
+            else:
+                try:
+                    assert session.proc.stdin is not None
+                    session.proc.stdin.write(chars.encode("utf-8"))
+                    session.proc.stdin.flush()
+                except (BrokenPipeError, OSError, ValueError):
+                    raise ToolError(f"Session {session_id} no longer reads its input.") from None
         _wait(session.proc, start + yield_ms / 1000, cancel)
-        return self._report(session, start)
+        return self._report(session, start, max_output_bytes)
+
+    @staticmethod
+    def _interrupt(session: Session) -> None:
+        """Ctrl+C: SIGINT to the process group on POSIX; on Windows pipe children have no console, so stop the tree."""
+        if os.name == "nt":
+            kill_tree(session.proc)
+            return
+        try:
+            os.killpg(session.proc.pid, signal.SIGINT)
+        except ProcessLookupError:
+            return
+        except (PermissionError, OSError):
+            try:
+                session.proc.send_signal(signal.SIGINT)
+            except (ProcessLookupError, OSError):
+                pass
 
     def kill(self, owner: str, session_id: int) -> ToolResult:
         session = self._get(owner, session_id)
+        self._cancel_timer(session)
         kill_tree(session.proc)
         session.capture.finish()
         with self.lock:
@@ -418,6 +479,7 @@ class TerminalManager:
             self.sessions.clear()
         for session in sessions:
             kill_tree(session.proc, grace=0.5)
+            self._cancel_timer(session)
 
 
 def _terminals(ctx: ToolContext) -> TerminalManager:
@@ -428,89 +490,74 @@ def _terminals(ctx: ToolContext) -> TerminalManager:
 
 def _session_id(args: dict[str, Any]) -> int:
     value = args.get("session_id")
-    if isinstance(value, bool) or not isinstance(value, (int, str)) or not str(value).strip().isdigit():
-        raise ToolError("'session_id' must be the number exec_command returned.")
-    return int(value)
-
-
-def _yield_floor() -> int:
-    return WINDOWS_YIELD_FLOOR_MS if os.name == "nt" else YIELD_MIN_MS
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ToolError("'session_id' must be the positive whole number exec_command returned.")
+    return value
 
 
 def run_exec_command(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     command = string(args, "cmd")
     cwd = workdir(args, ctx)
     shell = pick_shell(args, ctx)
-    yield_ms = integer(args, "yield_time_ms", YIELD_MS, low=_yield_floor(), high=YIELD_MAX_MS)
-    result = _terminals(ctx).start(ctx.conversation_id, command, cwd, yield_ms, ctx.cancel, shell)
+    yield_ms = integer(args, "yield_time_ms", YIELD_MS, low=YIELD_MIN_MS, high=YIELD_MAX_MS)
+    max_output_bytes = integer(args, "max_output_bytes", DEFAULT_MAX_OUTPUT_BYTES, low=1, high=MAX_OUTPUT_BYTES)
+    result = _terminals(ctx).start(ctx.conversation_id, command, cwd, yield_ms, ctx.cancel, shell, ctx.command_timeout_ms, max_output_bytes)
     result.meta["command"] = command
     return result
 
 
 def run_write_stdin(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
     chars = string(args, "chars", required=False)
-    default, high = (WRITE_YIELD_MS, YIELD_MAX_MS) if chars else (POLL_YIELD_MS, POLL_YIELD_MAX_MS)
-    yield_ms = integer(args, "yield_time_ms", default, low=YIELD_MIN_MS if chars else POLL_YIELD_MS, high=high)
-    return _terminals(ctx).write(ctx.conversation_id, _session_id(args), chars, yield_ms, ctx.cancel)
+    default = WRITE_YIELD_MS if chars else POLL_YIELD_MS
+    yield_ms = integer(args, "yield_time_ms", default, low=YIELD_MIN_MS, high=YIELD_MAX_MS)
+    max_output_bytes = integer(args, "max_output_bytes", DEFAULT_MAX_OUTPUT_BYTES, low=1, high=MAX_OUTPUT_BYTES)
+    return _terminals(ctx).write(ctx.conversation_id, _session_id(args), chars, yield_ms, ctx.cancel, max_output_bytes)
 
 
-def run_kill_session(args: dict[str, Any], ctx: ToolContext) -> ToolResult:
-    return _terminals(ctx).kill(ctx.conversation_id, _session_id(args))
-
-
-_WORKDIR = {"type": "string", "description": "The directory to run in, absolute or relative to the workspace. Default: the workspace."}
+_WORKDIR = {
+    "type": ["string", "null"],
+    "maxLength": 4096,
+    "description": "Working directory for the command, absolute or relative to the workspace. Defaults to the workspace.",
+}
 _SHELL = {
-    "type": "string",
+    "type": ["string", "null"],
+    "enum": [*TOOL_SHELLS, None],
     "description": (
-        "The shell to run it in, by name or by path: one of {shells} (installed here). Default: {default}. "
-        "Write the command in that shell's own syntax (PowerShell cmdlets for powershell, cmd builtins for cmd)."
+        'Shell to run it in: "posix" (bash, then sh), "bash", "sh" (exactly that shell), "power_shell" (pwsh, then powershell), '
+        '"pwsh" (only pwsh), "powershell" (Windows PowerShell) or "cmd". Omit or null for Settings (now {default}, from playground.shell={setting}).'
     ),
 }
-
-SHELL = Tool(
-    name="shell",
-    group="shell",
-    description=(
-        "Run a shell command and wait for it to finish, then return its exit code and output (standard error included). "
-        "Runs in {default} in the workspace unless `shell` or `workdir` say otherwise. For something that keeps "
-        "running (a server, a watcher) or asks for input, use exec_command instead."
-    ),
-    parameters={
-        "type": "object",
-        "properties": {
-            "command": {"type": "string", "description": "The command line to run."},
-            "shell": _SHELL,
-            "workdir": _WORKDIR,
-            "timeout_ms": {
-                "type": "integer",
-                "description": f"How long it may run before it is stopped, in milliseconds. Default {SHELL_TIMEOUT_MS} (10 minutes); give less to stop a command that may hang sooner.",
-            },
-        },
-        "required": ["command"],
-        "additionalProperties": False,
-    },
-    run=run_shell,
-    permission=lambda args, ctx: Permission("command"),
-)
+_MAX_OUTPUT = {
+    "type": ["integer", "null"],
+    "minimum": 1,
+    "maximum": MAX_OUTPUT_BYTES,
+    "description": f"Characters of unread output this call returns, keeping the head and the tail. Defaults to {DEFAULT_MAX_OUTPUT_BYTES}.",
+}
+_YIELD = {
+    "type": ["integer", "null"],
+    "minimum": YIELD_MIN_MS,
+    "maximum": YIELD_MAX_MS,
+    "description": f"How long to wait before returning (1 to {YIELD_MAX_MS} ms). Defaults to {{default}} ms.",
+}
 
 EXEC_COMMAND = Tool(
     name="exec_command",
     group="terminal",
     description=(
-        "Start a command in the background, in {default} unless `shell` says otherwise. Waits up to `yield_time_ms` for it: "
-        "if it finishes, returns its exit code and output; if it is still running, returns what it printed so far and a session ID. "
-        "Read its new output or type into it with write_stdin, and stop it with kill_session."
+        "Run a shell command, in {default} unless `shell` says otherwise. If it finishes within yield_time_ms (default 10000 ms), "
+        "return its exit code and output; otherwise it keeps running as a background session and returns a session_id. "
+        'Read its new output or type into it with write_stdin (chars "\\u0003" sends Ctrl+C). Stopping a reply leaves a running command '
+        "running in the background. Every command, background included, is stopped after the command timeout set in Settings "
+        "(default 10 minutes from its start; no tool argument changes it)."
     ),
     parameters={
         "type": "object",
         "properties": {
-            "cmd": {"type": "string", "description": "The command line to run."},
+            "cmd": {"type": "string", "minLength": 1, "description": "The command line to run."},
             "shell": _SHELL,
+            "yield_time_ms": {**_YIELD, "description": _YIELD["description"].format(default=YIELD_MS)},
+            "max_output_bytes": _MAX_OUTPUT,
             "workdir": _WORKDIR,
-            "yield_time_ms": {
-                "type": "integer",
-                "description": f"How long to wait before returning. Default {YIELD_MS}, from {_yield_floor()} to {YIELD_MAX_MS}.",
-            },
         },
         "required": ["cmd"],
         "additionalProperties": False,
@@ -523,38 +570,31 @@ WRITE_STDIN = Tool(
     name="write_stdin",
     group="terminal",
     description=(
-        "Write to a background command's input and return its new output; with empty `chars`, just wait and return its new "
-        "output. Says whether it is still running, or its exit code."
+        "Interact with a live exec_command session, then wait for output. Empty or null chars only waits and reads (default 5000 ms); "
+        'non-empty chars types into stdin and waits (default 250 ms). Send exactly "\\u0003" (Ctrl+C) to interrupt the command '
+        "(SIGINT to its process group on POSIX; on Windows pipe sessions it stops the command and its processes). "
+        "Returns new output and either session_id (still running) or an exit code (finished, and the session is gone)."
     ),
     parameters={
         "type": "object",
         "properties": {
-            "session_id": {"type": "integer", "description": "The session ID exec_command returned."},
-            "chars": {"type": "string", "description": "What to type, with \\n for Enter. Empty to only read new output."},
-            "yield_time_ms": {
-                "type": "integer",
-                "description": (
-                    f"How long to wait for output. After writing: default {WRITE_YIELD_MS}, at most {YIELD_MAX_MS}. When only reading: from {POLL_YIELD_MS} to {POLL_YIELD_MAX_MS}."
-                ),
+            "session_id": {"type": "integer", "minimum": 1, "description": "The session ID exec_command returned."},
+            "chars": {
+                "type": ["string", "null"],
+                "maxLength": MAX_STDIN_CHARS,
+                "description": 'What to type, with \\n for Enter, or "\\u0003" for Ctrl+C. Empty or null to only read new output.',
             },
+            "yield_time_ms": {
+                "type": ["integer", "null"],
+                "minimum": YIELD_MIN_MS,
+                "maximum": YIELD_MAX_MS,
+                "description": f"How long to wait for output, 1 to {YIELD_MAX_MS} ms. Default {WRITE_YIELD_MS} ms after writing, {POLL_YIELD_MS} ms when only reading.",
+            },
+            "max_output_bytes": _MAX_OUTPUT,
         },
-        "required": ["session_id"],
+        "required": ["session_id", "chars", "yield_time_ms", "max_output_bytes"],
         "additionalProperties": False,
     },
     run=run_write_stdin,
-    # Typing into a shell runs commands; only reading its output does not.
     permission=lambda args, ctx: Permission("command") if isinstance(args.get("chars"), str) and args["chars"] else None,
-)
-
-KILL_SESSION = Tool(
-    name="kill_session",
-    group="terminal",
-    description="Stop a background command, and everything it started, and return its last output.",
-    parameters={
-        "type": "object",
-        "properties": {"session_id": {"type": "integer", "description": "The session ID exec_command returned."}},
-        "required": ["session_id"],
-        "additionalProperties": False,
-    },
-    run=run_kill_session,
 )

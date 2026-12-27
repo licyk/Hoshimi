@@ -217,6 +217,10 @@ class TerminalView(Record):
     started_at: float
     running: bool
     exit_code: int | None = None
+    timed_out: bool = False
+    """True once a finished command was stopped for reaching its command timeout (its exit_code is 124)."""
+    timeout_ms: int = 600_000
+    """How long the command may run from its start before it is stopped."""
 
 
 class TerminalList(Record):

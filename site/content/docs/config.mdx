@@ -119,11 +119,12 @@ Hoshimi 不认识的顶层键和字段在读取时被忽略，并且**在下一�
 | `playground.system_prompt` | 字符串 | `""` | 作为 Playground 每个对话的第一条消息发送；空则不发送 |
 | `playground.title_model` | 字符串 | `""` | 新对话收到第一条回复后，用来为它命名的模型；空则使用对话自己的模型 |
 | `playground.vision_model` | 字符串 | `"auto"` | 为不能读图的模型描述图片：`auto` 选第一个可用且能读图的模型，`off` 直接略去图片，其他值是一个模型 id。空字符串按 `auto` 处理 |
-| `playground.tools` | 字符串列表 | 全部六个 | 所有对话使用的内置工具：`read`、`apply_patch`、`shell`、`terminal`、`web_search`、`web_fetch`。`[]` 表示一个都不开启 |
+| `playground.tools` | 字符串列表 | 全部五个 | 所有对话使用的内置工具：`read`、`apply_patch`、`terminal`、`web_search`、`web_fetch`。`[]` 表示一个都不开启。旧配置里的 `"shell"` 会自动并入 `"terminal"` |
 | `playground.workspace` | 字符串 | `""` | 工具的工作目录，支持 `~`；空则为 `<数据目录>/workspace` |
 | `playground.approval` | `"review"`、`"ask"`、`"workspace"` 或 `"full"` | `"review"` | 工具何时先询问、询问谁：`review` 由模型判断命令、文件更改以及工作区外的访问，无法判断时询问你；`ask` 在这些操作前询问你；`workspace` 只在读写工作区外的文件时询问；`full` 从不询问。仍接受旧名称 `"auto"`（即 `workspace`）。空字符串按 `review` 处理 |
 | `playground.review_model` | 字符串 | `""` | 在 `review` 模式下判断工具调用的模型；空则使用对话自身的模型 |
-| `playground.shell` | `"auto"`、`"bash"`、`"zsh"`、`"sh"`、`"powershell"` 或 `"cmd"` | `"auto"` | 模型未指定 shell 时命令运行所用的 shell：`auto` 为 bash（没有 bash 时用 `sh`；Windows 上用 PowerShell，没有时用 `cmd`）。`"pwsh"` 按 `powershell` 处理。所选 shell 未安装时按 `auto` 处理 |
+| `playground.shell` | `"auto"`、`"bash"`、`"zsh"`、`"sh"`、`"pwsh"`、`"powershell"` 或 `"cmd"` | `"auto"` | 模型未指定 shell 时命令运行所用的 shell：`auto` 在 Windows 上优先 `pwsh`、再 Windows PowerShell、再 `cmd`，其他平台为 bash（没有 bash 时用 `sh`）。所选 shell 未安装时按 `auto` 处理 |
+| `playground.command_timeout_minutes` | 整数 1–1440 | `10` | 命令从启动起最多运行多少分钟就被连同子进程一起停止，包括转入后台的会话；修改只影响之后启动的命令 |
 | `playground.search` | 对象 | `{}` | `web_search` 的搜索引擎池：`engines`（只允许这些引擎）、`disabled`（去掉这些）、`order`（尝试顺序）、`keys`（各引擎的密钥，多个用换行分隔依次轮换）、`searxng_url`（自己的 SearXNG，需开启 JSON 格式；空则轮流尝试公共实例）、`instances`（自建实例池）、`extra`（各引擎的附加项，如 `{"google": {"cse_id": "…"}}`、`{"metaso": {"scope": "scholar"}}`）、`safe_search`（`off`／`moderate`／`strict`）、`region`（Bing 的 `mkt`）、`cache_minutes`。空对象即默认池：SearXNG、Degoog、Jina、AnySearch、Tavily、DuckDuckGo、Bing、百度依次尝试，一个拒绝会降级到下一个，并按失败类型冷却（验证码 1 分钟、额度 45 分钟、地区限制 1 天）。需要密钥的引擎（`exa`、`firecrawl`、`keenable`、`parallel`、`serpbase`、`serply`、`outcrawl`、`google`、`you`、`tinyfish`、`kimi`、`deepseek-tools`、`baidu`、`doubao`、`metaso`、`yuanbao`）只有在 `keys` 里或环境变量（如 `EXA_API_KEY`）里有密钥时才进入池 |
 | `playground.auto_compact` | 布尔值 | `true` | 对话接近模型上下文窗口时自动压缩；被拒绝为过长的请求无论如何都会压缩 |
 | `playground.compact_threshold` | 数字 0.5–0.95 | `0.85` | 对话达到窗口的多大比例时压缩；剩余空间不足以容纳回复时会更早压缩 |
@@ -131,7 +132,7 @@ Hoshimi 不认识的顶层键和字段在读取时被忽略，并且**在下一�
 
 <Callout type="warn" title="工具在本机运行">
 
-`shell`、`terminal` 和 `apply_patch` 以运行 Hoshimi 的用户身份在本机执行命令、修改文件，没有沙箱。所有工具默认开启，并由 `review` 先判断每条命令和每次编辑；`ask` 则全部交给你决定。从未设置过 `playground.tools` 或 `playground.approval` 的配置同样会使用这些默认值。详见 [Playground 工具](/docs/guide-agent)。
+`terminal`（`exec_command` 和 `write_stdin`）和 `apply_patch` 以运行 Hoshimi 的用户身份在本机执行命令、修改文件，没有沙箱。所有工具默认开启，并由 `review` 先判断每条命令和每次编辑；`ask` 则全部交给你决定。从未设置过 `playground.tools` 或 `playground.approval` 的配置同样会使用这些默认值。详见 [Playground 工具](/docs/guide-agent)。
 
 </Callout>
 
@@ -188,7 +189,8 @@ Hoshimi 不认识的顶层键和字段在读取时被忽略，并且**在下一�
 | `cline client_profile must be sdk or extension` | Cline 登录方式拼错 |
 | `playground.tools: unknown tool '…'` | 工具名拼错 |
 | `playground.approval must be ask, workspace, review or full.` | 询问模式拼错 |
-| `playground.shell must be auto, bash, zsh, sh, powershell or cmd.` | shell 名称拼错 |
+| `playground.shell must be auto, bash, zsh, sh, pwsh, powershell or cmd.` | shell 名称拼错 |
+| `playground.command_timeout_minutes must be a whole number of minutes between 1 and 1440.` | 命令超时不是 1–1440 之间的整数分钟 |
 | `playground.search.searxng_url must be an http(s) address.` | SearXNG 地址不是 http(s) |
 | `playground.search: unknown engine (known: …).` | 引擎名拼错 |
 | `playground.compact_threshold must be between 0.5 and 0.95.` | 压缩阈值超出范围 |

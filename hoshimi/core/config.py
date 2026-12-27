@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from hoshimi.core.agent.approval import APPROVAL_MODES, DEFAULT_APPROVAL, LEGACY_MODES
-from hoshimi.core.agent.terminals import SHELL_KINDS, shell_kind
+from hoshimi.core.agent.terminals import COMMAND_TIMEOUT_MINUTES_LIMITS, DEFAULT_COMMAND_TIMEOUT_MINUTES, SHELL_KINDS, shell_kind
 from hoshimi.core.agent.tools import GROUPS
 from hoshimi.core.net.admission import admission_options
 from hoshimi.core.net.policy import NetworkPolicy, parse_policy
@@ -73,9 +73,9 @@ class Settings:
     # The model that describes images for one that cannot read them (playground.vision_model):
     # "auto" picks one from the catalogue, "off" never asks, anything else is that model.
     playground_vision_model: str = "auto"
-    # The Playground's built-in tools new conversations start with (playground.tools): read, apply_patch,
-    # shell, terminal, web_search, web_fetch; each conversation turns them on or off for itself. All of
-    # them by default; the reviewer (playground.approval "review") judges what they do first.
+    # The Playground's built-in tools every conversation uses (playground.tools): read, apply_patch,
+    # terminal, web_search, web_fetch. All of them by default; the reviewer (playground.approval "review")
+    # judges what they do first. "shell" from older configs is folded into "terminal" when read.
     playground_tools: list[str] = field(default_factory=lambda: list(GROUPS))
     # Where the tools work (playground.workspace); empty: <data dir>/workspace.
     playground_workspace: str = ""
@@ -86,9 +86,12 @@ class Settings:
     playground_approval: str = DEFAULT_APPROVAL
     # The model that reviews calls in "review" mode (playground.review_model); empty: the conversation's own.
     playground_review_model: str = ""
-    # The shell commands run in when a call names none (playground.shell): "auto" (bash, sh without it,
-    # PowerShell on Windows), or bash, zsh, sh, powershell or cmd.
+    # The shell commands run in when a call names none (playground.shell): "auto" (PowerShell on Windows,
+    # bash or sh elsewhere), or bash, zsh, sh, pwsh, powershell or cmd.
     playground_shell: str = "auto"
+    # How long a command may run from its start before it is stopped (playground.command_timeout_minutes),
+    # including commands that went on as background sessions; 1 to 1440.
+    playground_command_timeout_minutes: int = DEFAULT_COMMAND_TIMEOUT_MINUTES
     # The engine pool for web_search (playground.search): which engines may be asked, which are turned off, the keys
     # and the instances. Empty is the default pool (the public SearXNG instances, then the direct APIs, then DuckDuckGo).
     playground_search: dict[str, Any] = field(default_factory=dict)
@@ -122,6 +125,10 @@ def validate_settings(settings: Settings) -> str | None:
         return f"playground.approval must be {', '.join(APPROVAL_MODES[:-1])} or {APPROVAL_MODES[-1]}."
     if settings.playground_shell != "auto" and settings.playground_shell not in SHELL_KINDS:
         return f"playground.shell must be auto, {', '.join(SHELL_KINDS[:-1])} or {SHELL_KINDS[-1]}."
+    timeout = settings.playground_command_timeout_minutes
+    low, high = COMMAND_TIMEOUT_MINUTES_LIMITS
+    if isinstance(timeout, bool) or not isinstance(timeout, int) or not low <= timeout <= high:
+        return f"playground.command_timeout_minutes must be a whole number of minutes between {low} and {high}."
     if settings.playground_search:
         if not isinstance(settings.playground_search, dict):
             return "playground.search must be an object."
@@ -234,7 +241,7 @@ def settings_from_dict(data: dict[str, Any], settings: Settings | None = None) -
             if not isinstance(value, dict):
                 raise ValueError("playground.search must be an object")
             settings.playground_search = dict(value)
-        # Old names: approval "auto" is "workspace"; shell "pwsh" is "powershell".
+        # Old name: approval "auto" is "workspace".
         settings.playground_approval = LEGACY_MODES.get(settings.playground_approval, settings.playground_approval)
         if settings.playground_shell != "auto":
             settings.playground_shell = shell_kind(settings.playground_shell) or settings.playground_shell
@@ -244,7 +251,19 @@ def settings_from_dict(data: dict[str, Any], settings: Settings | None = None) -
                 tools = []
             if not isinstance(tools, list) or not all(isinstance(t, str) for t in tools):
                 raise ValueError("playground.tools must be a list of tool names")
-            settings.playground_tools = list(dict.fromkeys(t.strip() for t in tools if t.strip()))
+            # Retired "shell" group: either of "shell"/"terminal" turns the unified command tool on.
+            folded: list[str] = []
+            for name in (t.strip() for t in tools):
+                mapped = "terminal" if name == "shell" else name
+                if mapped and mapped not in folded:
+                    folded.append(mapped)
+            # Keep the known groups in GROUPS order; unknown names stay so validation reports them.
+            settings.playground_tools = [g for g in GROUPS if g in folded] + [t for t in folded if t not in GROUPS]
+        if "command_timeout_minutes" in playground:
+            value = playground["command_timeout_minutes"]
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ValueError("playground.command_timeout_minutes must be a whole number of minutes")
+            settings.playground_command_timeout_minutes = value
         if "auto_compact" in playground:
             value = playground["auto_compact"]
             if not isinstance(value, bool):
@@ -365,6 +384,7 @@ def settings_to_dict(settings: Settings) -> dict[str, Any]:
             ("approval", settings.playground_approval, DEFAULT_APPROVAL),
             ("review_model", settings.playground_review_model, ""),
             ("shell", settings.playground_shell, "auto"),
+            ("command_timeout_minutes", settings.playground_command_timeout_minutes, DEFAULT_COMMAND_TIMEOUT_MINUTES),
             ("auto_compact", settings.playground_auto_compact, True),
             ("compact_threshold", settings.playground_compact_threshold, 0.85),
             ("compact_model", settings.playground_compact_model, ""),

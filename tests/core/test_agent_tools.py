@@ -1,4 +1,4 @@
-"""The Playground agent's built-in tools (read, apply_patch, shell, background commands, web search and fetch), the shells they run in, and approvals."""
+"""The Playground agent's built-in tools (read, apply_patch, exec_command, write_stdin, web search and fetch), the shells they run in, and approvals."""
 
 from __future__ import annotations
 
@@ -147,49 +147,62 @@ def test_clip_keeps_the_start_and_the_end() -> None:
     assert cut.startswith("a" * 10) and cut.endswith("b" * 10) and "80 characters cut" in cut
 
 
-# -- shell ----------------------------------------------------------------------------- #
+# -- commands and sessions ------------------------------------------------------------ #
 @posix
-def test_shell_runs_in_the_workspace_and_reports_the_exit_code(ctx: ToolContext) -> None:
-    result = call("shell", ctx, command="pwd; echo oops >&2; exit 3")
+def test_exec_command_runs_in_the_workspace_and_reports_the_exit_code(ctx: ToolContext) -> None:
+    result = call("exec_command", ctx, cmd="pwd; echo oops >&2; exit 3", yield_time_ms=5000)
     assert not result.ok and result.exit_code == 3
-    assert result.output.startswith("Exit code: 3\nWall time: ")
+    assert result.output.startswith("Wall time: ") and "Process exited with code 3" in result.output
     assert f"Output:\n{ctx.workspace}\noops\n" in result.output
 
 
 @posix
-def test_shell_stops_a_command_that_runs_too_long_with_what_it_started(ctx: ToolContext, tmp_path: Path) -> None:
+def test_a_command_stops_at_the_configured_timeout_with_what_it_started(ctx: ToolContext, tmp_path: Path) -> None:
+    ctx.command_timeout_ms = 1000
     marker = tmp_path / "child-ran"
     started = time.monotonic()
-    result = call("shell", ctx, command=f"(sleep 3; touch {marker}) & echo started; sleep 30", timeout_ms=1000)
+    result = call("exec_command", ctx, cmd=f"(sleep 3; touch {marker}) & echo started; sleep 30", yield_time_ms=30000)
     assert time.monotonic() - started < 6
-    assert result.exit_code == 124 and "command timed out after 1000 milliseconds" in result.output and "started" in result.output
+    assert result.exit_code == 124 and result.meta["timed_out"] and "command timed out after 1000 milliseconds" in result.output and "started" in result.output
     time.sleep(3.5)
     assert not marker.exists()
 
 
-@posix
-def test_a_stop_ends_a_running_command(ctx: ToolContext) -> None:
-    threading.Timer(0.5, ctx.cancel.set).start()
+def test_a_background_session_stops_at_its_start_timeout_even_after_settings_change(ctx: ToolContext) -> None:
+    ctx.command_timeout_ms = 1500
+    first = call("exec_command", ctx, cmd='python -c "import time; time.sleep(30)"' if os.name == "nt" else "sleep 30", yield_time_ms=250)
+    assert first.meta["running"] and first.meta["timeout_ms"] == 1500
+    sid = first.meta["session_id"]
+    # Changing the setting while it runs must not move the deadline it started with.
+    ctx.command_timeout_ms = 60_000
     started = time.monotonic()
-    result = call("shell", ctx, command="sleep 30")
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        polled = call("write_stdin", ctx, session_id=sid, chars="", yield_time_ms=2000)
+        if not polled.meta["running"]:
+            break
+    assert not polled.meta["running"] and polled.meta["timed_out"] and polled.exit_code == 124
+    assert 1.0 <= time.monotonic() - started < 5.0
+    assert "command timed out after 1500 milliseconds" in polled.output
+    assert ctx.terminals is not None and ctx.terminals.of("c1") == []
+
+
+def test_stopping_a_reply_leaves_a_running_command_in_the_background(ctx: ToolContext) -> None:
+    threading.Timer(0.3, ctx.cancel.set).start()
+    started = time.monotonic()
+    result = call("exec_command", ctx, cmd="echo running; sleep 30" if os.name != "nt" else "Write-Output running; Start-Sleep -Seconds 30", yield_time_ms=10000)
     assert time.monotonic() - started < 5
-    assert not result.ok and result.meta.get("cancelled")
+    assert result.ok and result.meta["running"] and not result.meta.get("cancelled")
+    assert "Process running with session ID" in result.output
+    assert ctx.terminals is not None and len(ctx.terminals.of("c1")) == 1
+    ctx.terminals.close()
 
 
-@posix
-def test_shell_takes_a_timeout_as_long_as_it_is_given(ctx: ToolContext) -> None:
-    result = call("shell", ctx, command="echo done", timeout_ms=10**12)
-    assert result.ok and "done" in result.output
-
-
-@posix
-def test_a_poll_waits_at_least_five_seconds_for_a_running_command(ctx: ToolContext) -> None:
-    call("exec_command", ctx, cmd="sleep 30", yield_time_ms=250)
-    started = time.monotonic()
-    polled = call("write_stdin", ctx, session_id=1, yield_time_ms=1)
-    assert 4.9 <= time.monotonic() - started < 8
-    assert "Process running with session ID 1" in polled.output
-    call("kill_session", ctx, session_id=1)
+def test_timeout_ms_is_not_a_tool_argument(ctx: ToolContext) -> None:
+    for tool in ("exec_command", "write_stdin"):
+        assert "timeout_ms" not in TOOLS[tool].parameters["properties"]
+    assert TOOLS["exec_command"].parameters["additionalProperties"] is False
+    assert TOOLS["write_stdin"].parameters["required"] == ["session_id", "chars", "yield_time_ms", "max_output_bytes"]
 
 
 @posix
@@ -204,8 +217,7 @@ def test_a_background_command_is_read_written_to_and_killed(ctx: ToolContext) ->
     # Another conversation cannot touch it.
     other = ToolContext(workspace=ctx.workspace, conversation_id="c2", terminals=ctx.terminals)
     assert "Unknown session ID" in call("write_stdin", other, session_id=sid).output
-    killed = call("kill_session", ctx, session_id=sid)
-    assert killed.ok and f"Session {sid} stopped" in killed.output
+    assert ctx.terminals is not None and ctx.terminals.stop("c1", sid)
     assert ctx.terminals.of("c1") == []
 
 
@@ -217,10 +229,25 @@ def test_a_background_command_that_finishes_reports_its_exit_code(ctx: ToolConte
 
 
 @posix
+def test_ctrl_c_interrupts_a_running_command(ctx: ToolContext) -> None:
+    started = call("exec_command", ctx, cmd="trap 'echo caught; exit 7' INT; echo ready; while true; do sleep 1; done", yield_time_ms=1000)
+    assert started.meta["running"]
+    sid = started.meta["session_id"]
+    interrupted = call("write_stdin", ctx, session_id=sid, chars="\x03", yield_time_ms=3000)
+    assert not interrupted.meta["running"] and "caught" in interrupted.output and interrupted.exit_code == 7
+
+
+def test_yield_time_and_output_bounds_are_clamped(ctx: ToolContext) -> None:
+    result = call("exec_command", ctx, cmd="python -c \"print('x'*2000)\"", yield_time_ms=999999, max_output_bytes=200)
+    assert result.ok and "2000" not in result.output
+    assert "cut" in result.output or len(result.output) <= 400
+
+
+@posix
 def test_too_many_background_commands_are_refused(ctx: ToolContext) -> None:
     ctx.terminals = TerminalManager(limit=1)
     assert call("exec_command", ctx, cmd="sleep 30", yield_time_ms=250).meta["running"]
-    assert "running already" in call("exec_command", ctx, cmd="sleep 30", yield_time_ms=250).output
+    assert "running already" in call("exec_command", ctx, cmd="sleep 30", yield_time_ms=100).output
     ctx.terminals.close()
 
 
@@ -230,8 +257,8 @@ def test_a_shell_is_known_by_its_name_or_its_path() -> None:
         "bash",
         "zsh",
         "sh",
-        "powershell",
-        "powershell",
+        "pwsh",
+        "pwsh",
         "powershell",
         "cmd",
         "cmd",
@@ -243,7 +270,7 @@ def test_a_shell_is_known_by_its_name_or_its_path() -> None:
 def test_each_shell_runs_a_command_its_own_way() -> None:
     assert Shell("bash", "/bin/bash").argv("ls") == ["/bin/bash", "-c", "ls"]
     assert Shell("zsh", "/bin/zsh").argv("ls") == ["/bin/zsh", "-c", "ls"]
-    assert Shell("powershell", "pwsh").argv("Get-ChildItem") == ["pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "Get-ChildItem"]
+    assert Shell("pwsh", "pwsh").argv("Get-ChildItem") == ["pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "Get-ChildItem"]
     assert Shell("cmd", "cmd.exe").argv("dir") == ["cmd.exe", "/d", "/s", "/c", "dir"]
 
 
@@ -260,16 +287,19 @@ def fake_shells(monkeypatch: pytest.MonkeyPatch) -> Any:
 
 
 def test_the_shells_installed_are_found_and_the_default_follows_settings(fake_shells: Any, ctx: ToolContext) -> None:
-    assert terminals.available_shells() == ["bash", "powershell"]
-    assert find_shell("powershell") == Shell("powershell", "/opt/bin/pwsh") and find_shell("zsh") is None
+    assert terminals.available_shells() == ["bash", "pwsh"]
+    assert find_shell("pwsh") == Shell("pwsh", "/opt/bin/pwsh") and find_shell("powershell") is None and find_shell("zsh") is None
     assert default_shell() == Shell("bash", "/opt/bin/bash")
-    assert default_shell("powershell").kind == "powershell"
+    assert default_shell("pwsh").kind == "pwsh"
     assert default_shell("zsh").kind == "bash"  # chosen but not installed: as auto
-    ctx.shell = "powershell"
-    assert pick_shell({}, ctx).kind == "powershell"
+    ctx.shell = "pwsh"
+    assert pick_shell({}, ctx).kind == "pwsh"
+    assert pick_shell({"shell": "power_shell"}, ctx).kind == "pwsh"
+    assert pick_shell({"shell": "posix"}, ctx).kind == "bash"
     assert pick_shell({"shell": "bash"}, ctx) == Shell("bash", "/opt/bin/bash")
-    with pytest.raises(ToolError, match=r"zsh is not installed here; use one of: bash, powershell\."):
-        pick_shell({"shell": "zsh"}, ctx)
+    # pwsh is exact: it never silently falls back to Windows PowerShell.
+    with pytest.raises(ToolError, match="powershell is not installed"):
+        pick_shell({"shell": "powershell"}, ctx)
     with pytest.raises(ToolError, match="Unknown shell 'fish'"):
         pick_shell({"shell": "fish"}, ctx)
     with pytest.raises(ToolError, match="no shell at /nowhere/bash"):
@@ -277,23 +307,18 @@ def test_the_shells_installed_are_found_and_the_default_follows_settings(fake_sh
 
 
 def test_the_command_tools_say_which_shells_there_are(fake_shells: Any) -> None:
-    offered = {t.name: t for t in tools_for(["shell", "terminal"], shell="powershell")}
-    assert "Runs in powershell" in offered["shell"].description and "in powershell unless" in offered["exec_command"].description
-    for name in ("shell", "exec_command"):
-        assert (
-            offered[name]
-            .parameters["properties"]["shell"]["description"]
-            .startswith("The shell to run it in, by name or by path: one of bash, powershell (installed here). Default: powershell.")
-        )
+    offered = {t.name: t for t in tools_for(["terminal"], shell="pwsh")}
+    assert "in power_shell unless" in offered["exec_command"].description
+    assert "now power_shell, from playground.shell=pwsh" in offered["exec_command"].parameters["properties"]["shell"]["description"]
     assert "shell" not in offered["write_stdin"].parameters["properties"] and offered["write_stdin"] is TOOLS["write_stdin"]
-    assert "{default}" in TOOLS["shell"].description  # the registry keeps the template
+    assert "{default}" in TOOLS["exec_command"].description  # the registry keeps the template
 
 
 @posix
 def test_a_command_runs_in_the_shell_it_names(ctx: ToolContext) -> None:
-    result = call("shell", ctx, command="echo $0", shell="sh")
+    result = call("exec_command", ctx, cmd="echo $0", shell="sh", yield_time_ms=5000)
     assert result.ok and result.meta["shell"] == "sh" and "sh" in result.output
-    unknown = call("shell", ctx, command="echo hi", shell="fish")
+    unknown = call("exec_command", ctx, cmd="echo hi", shell="fish")
     assert not unknown.ok and "Unknown shell 'fish'" in unknown.output
     started = call("exec_command", ctx, cmd="echo hi", shell="sh", yield_time_ms=2000)
     assert started.meta["shell"] == "sh"
@@ -321,16 +346,16 @@ def test_an_answer_that_is_no_decision_is_a_failed_review(text: str) -> None:
 
 
 def test_the_review_request_marks_out_the_transcript_and_the_action() -> None:
-    system, user = review_messages("[user]: tidy up", '{"tool": "shell"}')
+    system, user = review_messages("[user]: tidy up", '{"tool": "exec_command"}')
     assert system["role"] == "system" and "THERE IS NO SANDBOX" in system["content"]
-    assert user["content"].index("[user]: tidy up") < user["content"].index('{"tool": "shell"}')
+    assert user["content"].index("[user]: tidy up") < user["content"].index('{"tool": "exec_command"}')
 
 
 COMMAND = Permission("command")
 
 
 def _request(ctx: ToolContext, permission: Permission = COMMAND) -> ApprovalRequest:
-    return ApprovalRequest("call-1", TOOLS["shell"], {"command": "ls"}, permission, ctx)
+    return ApprovalRequest("call-1", TOOLS["exec_command"], {"cmd": "ls"}, permission, ctx)
 
 
 def _drive(approver: Any, request: ApprovalRequest) -> tuple[list[dict[str, Any]], Verdict]:
@@ -351,7 +376,7 @@ def test_the_router_sends_a_call_to_whoever_its_mode_says(ctx: ToolContext) -> N
     assert isinstance(router.route("review", inside), ReviewApprover) and router.route("full", outside) is None
     # Without a reviewer, review asks the user; an "always" lets the call run in any mode.
     assert isinstance(ApprovalRouter(approvals).route("review", inside), UserApprover)
-    approvals.always["c1"] = {"shell"}
+    approvals.always["c1"] = {"terminal"}
     assert router.route("review", inside) is None and router.route("ask", inside) is None
     assert isinstance(router.route("ask", _request(ctx, Permission("command", outside=True))), UserApprover)
 

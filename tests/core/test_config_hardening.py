@@ -204,3 +204,25 @@ def test_a_retired_setting_does_not_stop_an_older_config_from_loading(tmp_path: 
     saved = json.loads(save_settings(settings).read_text(encoding="utf-8"))
     assert "max_account_retries" not in saved["server"]
     assert target.exists()
+
+
+def test_command_timeout_config_set_and_old_tools_keys(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from typer.testing import CliRunner
+
+    from hoshimi.cli.app import get_app
+
+    monkeypatch.setenv("HOSHIMI_DATA_DIR", str(tmp_path))
+    runner = CliRunner()
+    assert runner.invoke(get_app(), ["config", "set", "playground.command_timeout_minutes", "45"]).exit_code == 0
+    assert json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))["playground"]["command_timeout_minutes"] == 45
+    assert load_settings().playground_command_timeout_minutes == 45
+    for bad in ("0", "1441", "true", "10.5", '"10"'):
+        assert runner.invoke(get_app(), ["config", "set", "playground.command_timeout_minutes", bad]).exit_code != 0
+    # Retired keys in an existing file migrate without dropping other settings, and vanish on save.
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({"playground": {"tools": ["shell", "read"]}}), encoding="utf-8")
+    loaded = load_settings()
+    assert loaded.playground_tools == ["read", "terminal"]
+    saved = json.loads(save_settings(loaded).read_text(encoding="utf-8"))
+    assert saved["playground"]["tools"] == ["read", "terminal"]
+    assert "command_timeout_minutes" not in saved["playground"]  # default is not written out

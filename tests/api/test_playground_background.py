@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 from collections.abc import Iterator
 from typing import Any
@@ -27,7 +28,7 @@ def provider() -> AgentProvider:
 
 @pytest.fixture
 def services(provider: AgentProvider) -> Services:
-    services = make_services(provider, playground_tools=["read", "shell"], playground_approval="ask")
+    services = make_services(provider, playground_tools=["read", "terminal"], playground_approval="ask")
     PlaygroundRunner(services).workspace().mkdir(parents=True)
     return services
 
@@ -35,7 +36,7 @@ def services(provider: AgentProvider) -> Services:
 def _asking(services: Services) -> tuple[str, Run]:
     """A reply started in the background whose command waits for the user's answer."""
     conversation = services.conversations.create(model="agent")
-    question = services.conversations.add_message(conversation.id, None, "user", json.dumps([["shell", {"command": "echo hi"}]]))
+    question = services.conversations.add_message(conversation.id, None, "user", json.dumps([["exec_command", {"cmd": "echo hi"}]]))
     assert question is not None
     cancel = threading.Event()
     events = PlaygroundRunner(services).reply(conversation.id, question.id, model="agent", effort="", cancel=cancel)
@@ -115,6 +116,32 @@ def test_stop_ends_a_reply_no_page_follows_and_its_followers_hear_of_it(client: 
     assert [s["status"] for s in reply.steps if s["type"] == "tool"] == ["stopped"]
     # Nothing running is no error.
     assert client.post(f"{BASE}/{cid}/stop").status_code == 204
+
+
+def test_stopping_a_reply_leaves_a_started_command_running_in_the_background(client: Any, services: Services) -> None:
+    if os.name == "nt":
+        command = "Write-Output started; Start-Sleep -Seconds 30"
+    else:
+        command = "echo started; sleep 30"
+    conversation = services.conversations.create(model="agent", approval="full")
+    question = services.conversations.add_message(conversation.id, None, "user", json.dumps([["exec_command", {"cmd": command, "yield_time_ms": 20000}]]))
+    assert question is not None
+    cancel = threading.Event()
+    events = PlaygroundRunner(services).reply(conversation.id, question.id, model="agent", effort="", cancel=cancel)
+    run = _start(services, conversation.id, "reply", events, cancel)
+    follower = run.follow()
+    step = next(item["step"] for item in _read(follower) if item["type"] == "tool" and item["step"]["status"] == "running")
+    assert step["name"] == "exec_command"
+    # Stop the reply mid-command: the reply settles as stopped, the command lives on.
+    assert client.post(f"{BASE}/{conversation.id}/stop").status_code == 204
+    run.join(5)
+    assert not run.thread.is_alive()
+    reply = services.conversations.path(conversation.id)[-1]
+    assert reply.status == "stopped"
+    live = services.agent.terminals.of(conversation.id)
+    assert len(live) == 1 and live[0]["running"] is True
+    assert client.delete(f"{BASE}/{conversation.id}/terminals/{live[0]['id']}").status_code == 204
+    assert services.agent.terminals.of(conversation.id) == []
 
 
 def test_one_reply_at_a_time_in_a_conversation(client: Any, services: Services) -> None:
