@@ -3139,6 +3139,11 @@ export interface components {
              */
             auto_compact: boolean;
             /**
+             * Command Timeout Minutes
+             * @default 10
+             */
+            command_timeout_minutes: number;
+            /**
              * Compact Model
              * @default
              */
@@ -3667,6 +3672,16 @@ export interface components {
             shell: string;
             /** Started At */
             started_at: number;
+            /**
+             * Timed Out
+             * @default false
+             */
+            timed_out: boolean;
+            /**
+             * Timeout Ms
+             * @default 600000
+             */
+            timeout_ms: number;
         };
         /** TokenCounts */
         TokenCounts: {

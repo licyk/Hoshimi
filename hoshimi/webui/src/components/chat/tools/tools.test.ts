@@ -217,6 +217,11 @@ describe('a tool call, opened', () => {
     const stopped = await opened(step({ name: 'kill_session', arguments: '{"session_id": 1}', output: KILLED }));
     expect(stopped.findAll('.tool-frame')).toHaveLength(1);
     expect(stopped.find('.code-tag').text()).toBe('Exit -15');
+    // A session stopped by its command timeout reports exit 124 and the timeout tag.
+    const timedOut = await opened(step({ name: 'write_stdin', arguments: '{"session_id": 2, "chars": ""}', output: 'Wall time: 2.0 seconds\nProcess exited with code 124\nOutput:\ncommand timed out after 1500 milliseconds\n' }));
+    expect(timedOut.findAll('.code-tag').map((t) => t.text())).toContain('Timed out');
+    const ctrlC = await opened(step({ name: 'write_stdin', arguments: '{"session_id": 1, "chars": "\\u0003"}', output: SESSION_RUNNING }));
+    expect(ctrlC.find('.keys').text()).toBe('^C');
   });
 
   it('shows search results as links, and a fetched page as its text', async () => {

@@ -433,17 +433,17 @@ describe('Playground chat', () => {
   });
 
   it('shows a reply that used tools step by step, asks before a command, and lists what keeps running', async () => {
-    state.tools = ['read', 'shell', 'terminal'];
+    state.tools = ['read', 'terminal'];
     const { wrapper } = await openPlayground();
     await ask(wrapper, 'look around');
     const stream = streams[0];
     stream.send({ type: 'delta', text: 'Let me look.' });
-    const call = { type: 'tool', id: 'call_1', name: 'shell', arguments: '', status: 'pending', output: '', exit_code: null, ms: 0, meta: {}, approval: '', round: 0 };
+    const call = { type: 'tool', id: 'call_1', name: 'exec_command', arguments: '', status: 'pending', output: '', exit_code: null, ms: 0, meta: {}, approval: '', round: 0 };
     stream.send({ type: 'tool', step: call });
     await flushPromises();
     const tool = () => wrapper.find('.assistant-message .tool-call');
     expect(tool().find('.state').text()).toBe('Preparing…');
-    const asked = { ...call, arguments: '{"command": "ls -la"}', status: 'waiting', approval: 'command' };
+    const asked = { ...call, arguments: '{"cmd": "ls -la"}', status: 'waiting', approval: 'command' };
     stream.send({ type: 'tool', step: asked });
     await flushPromises();
     expect([tool().find('.verb').text(), tool().find('.detail').text()]).toEqual(['Run', 'ls -la']);
@@ -453,7 +453,7 @@ describe('Playground chat', () => {
     await tool().findAll('.answers md-filled-button, .answers button').at(-1)!.trigger('click');
     await flushPromises();
     expect(calls('POST', /\/approvals\/call_1$/).map((c) => c.body)).toEqual([{ decision: 'allow' }]);
-    const done = { ...asked, status: 'done', approval: 'command', output: 'Exit code: 0\nWall time: 1.2 seconds\nOutput:\ntotal 0\n', exit_code: 0, ms: 1200 };
+    const done = { ...asked, status: 'done', approval: 'command', output: 'Wall time: 1.2 seconds\nProcess exited with code 0\nOutput:\ntotal 0\n', exit_code: 0, ms: 1200 };
     stream.send({ type: 'tool', step: { ...asked, status: 'running' } });
     stream.send({ type: 'tool', step: done });
     await flushPromises();
@@ -481,7 +481,7 @@ describe('Playground chat', () => {
   });
 
   it('steers a reply with tools while it runs, and gives back what it never read', async () => {
-    state.tools = ['shell'];
+    state.tools = ['terminal'];
     const { wrapper } = await openPlayground();
     await ask(wrapper, 'work on it');
     server.steerOpen = true;
@@ -529,7 +529,7 @@ describe('Playground chat', () => {
   });
 
   it('sets when the chat\'s tools ask first from a menu in the composer', async () => {
-    state.tools = ['shell'];
+    state.tools = ['terminal'];
     const { wrapper } = await openPlayground();
     const chip = () => wrapper.find('.approval-menu button');
     // A new chat starts as Settings say: the reviewer decides, unless Settings say otherwise.
@@ -562,16 +562,16 @@ describe('Playground chat', () => {
   });
 
   it('shows a call the reviewer is judging, what it decided, and why it asks when it cannot', async () => {
-    state.tools = ['shell'];
+    state.tools = ['terminal'];
     const { wrapper } = await openPlayground();
     await ask(wrapper, 'clean up');
     const stream = streams[0];
-    const call = { type: 'tool', id: 'call_1', name: 'shell', arguments: '{"command": "rm -rf build"}', status: 'reviewing', output: '', exit_code: null, ms: 0, meta: {}, approval: 'command', review: null, round: 0 };
+    const call = { type: 'tool', id: 'call_1', name: 'exec_command', arguments: '{"cmd": "rm -rf build"}', status: 'reviewing', output: '', exit_code: null, ms: 0, meta: {}, approval: 'command', review: null, round: 0 };
     stream.send({ type: 'tool', step: call });
     await flushPromises();
     const tool = () => wrapper.find('.assistant-message .tool-call');
     expect(tool().find('.state').text()).toBe('Reviewing…');
-    expect(wrapper.find('.assistant-message .run-status .label').text()).toBe('Reviewing shell…');
+    expect(wrapper.find('.assistant-message .run-status .label').text()).toBe('Reviewing exec_command…');
     const review = { outcome: 'deny', risk_level: 'high', user_authorization: 'unknown', rationale: 'It deletes the build.', model: 'judge', ms: 900, failed: false };
     stream.send({ type: 'tool', step: { ...call, status: 'denied', review, output: 'The automatic review denied this call; it did not run. It deletes the build.' } });
     await flushPromises();

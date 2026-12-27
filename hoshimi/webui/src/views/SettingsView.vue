@@ -107,6 +107,12 @@ const shell = computed({
   get: () => s.value?.playground.shell || 'auto',
   set: (value: string | null) => save({ playground: { shell: value || 'auto' } }),
 });
+const commandTimeout = computed(() => s.value?.playground.command_timeout_minutes ?? 10);
+function saveCommandTimeout(raw: string) {
+  const value = num(raw);
+  if (value === null || !Number.isInteger(value) || value < 1 || value > 1440) return;
+  save({ playground: { command_timeout_minutes: value } });
+}
 // Tools: each switch saves the whole list.
 function setTool(group: ToolGroup, on: boolean) {
   const current = s.value?.playground.tools ?? [];
@@ -290,6 +296,17 @@ async function copy(text: string) {
           <div class="field">
             <PickerMenu v-model="shell" :label="t('settings.shell')" :options="shellOptions" />
             <p class="type-body-small muted">{{ t('settings.shellHelp') }}</p>
+          </div>
+          <div class="row">
+            <NumberField
+              :model-value="commandTimeout"
+              :min="1"
+              :max="1440"
+              :label="t('settings.commandTimeout')"
+              :supporting-text="t('settings.commandTimeoutHelp')"
+              v-bind="arrows('settings.commandTimeout')"
+              @change="saveCommandTimeout($event)"
+            />
           </div>
           <TextField
             :model-value="s.playground.workspace"

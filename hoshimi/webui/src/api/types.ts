@@ -15,9 +15,9 @@ export type AttachmentView = S['AttachmentView'];
 export type Notice = S['Notice'];
 export type TerminalView = S['TerminalView'];
 
-/** A switch in Settings that turns on one of the Playground's tools (``terminal`` covers the background commands). */
-export type ToolGroup = 'read' | 'apply_patch' | 'shell' | 'terminal' | 'web_search' | 'web_fetch';
-export const TOOL_GROUPS: ToolGroup[] = ['read', 'apply_patch', 'shell', 'terminal', 'web_search', 'web_fetch'];
+/** A switch in Settings that turns on one of the Playground's tools (``terminal`` covers commands and their sessions). */
+export type ToolGroup = 'read' | 'apply_patch' | 'terminal' | 'web_search' | 'web_fetch';
+export const TOOL_GROUPS: ToolGroup[] = ['read', 'apply_patch', 'terminal', 'web_search', 'web_fetch'];
 
 /** One step of a reply that used tools (``MessageView.steps``), in the order it happened. */
 export type ReasoningStep = { type: 'reasoning'; text: string; ms: number; round: number };

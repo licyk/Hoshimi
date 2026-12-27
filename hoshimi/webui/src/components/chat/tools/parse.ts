@@ -201,9 +201,9 @@ export interface CommandResult {
 }
 
 /**
- * A command's report: ``shell``'s (``Exit code``, ``Wall time``), a session's (``Process running with
- * session ID``, ``Process exited with code``) or a stopped one's (``Session N stopped (exit code X).``),
- * each with its output after ``Output:``.
+ * A command's report: an older ``shell`` call's (``Exit code``, ``Wall time``), an ``exec_command`` or
+ * ``write_stdin`` session's (``Process running with session ID``, ``Process exited with code``) or an older
+ * stopped session's (``Session N stopped (exit code X).``), each with its output after ``Output:``.
  */
 export function parseCommand(output: string): CommandResult | null {
   const at = output.indexOf('Output:\n');

@@ -10,7 +10,7 @@ const settings = ref({
   data_dir: '/data', config_path: '/data/config.json', restart_required: false, network: { mode: 'auto', proxy_configured: false, system_proxy: false }, providers: [],
   server: { host: '127.0.0.1', port: 10600, allow_cidrs: ['10.0.0.0/8'], allow_hosts: [], allow_origins: [], auto_checkin: true, auto_refresh: true, default_model: null, access_token_configured: false, model_api_key_configured: false, strict_port: false, stats_auto_clean: true, stats_keep_days: 90 },
   listening: { host: '127.0.0.1', port: 10601, requested_port: 10600, fallback: true },
-  playground: { system_prompt: '', title_model: '', vision_model: 'auto', tools: ['read'], workspace: '', workspace_path: '/data/workspace', approval: 'review', review_model: '', shell: 'auto', shell_in_effect: 'bash', shells: ['bash', 'sh'], search: {} as Record<string, unknown>, auto_compact: true, compact_threshold: 0.85, compact_model: '' },
+  playground: { system_prompt: '', title_model: '', vision_model: 'auto', tools: ['read'], workspace: '', workspace_path: '/data/workspace', approval: 'review', review_model: '', shell: 'auto', shell_in_effect: 'bash', shells: ['bash', 'sh'], command_timeout_minutes: 10, search: {} as Record<string, unknown>, auto_compact: true, compact_threshold: 0.85, compact_model: '' },
 });
 
 vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ replace: ({ query }: { query: Record<string, string> }) => (route.query = query), push: vi.fn() }) }));
@@ -27,7 +27,8 @@ vi.mock('@/components/NetworkSettings.vue', () => ({ default: { template: '<div 
 vi.mock('@/ui', () => {
   const slot = { template: '<div><slot /></div>' };
   return {
-    icons: {}, TRANSITIONS: {}, AppButton: slot, AppIcon: slot, DataList: slot, NumberField: slot,
+    icons: {}, TRANSITIONS: {}, AppButton: slot, AppIcon: slot, DataList: slot,
+    NumberField: { props: ['label', 'modelValue'], emits: ['change'], template: '<input class="number-field" type="number" :aria-label="label" :value="modelValue" @change="$emit(\'change\', $event.target.value)" />' },
     PickerMenu: { props: ['label', 'modelValue', 'options'], emits: ['update:modelValue'], template: '<select class="picker" :aria-label="label" :value="modelValue" @change="$emit(\'update:modelValue\', $event.target.value)"><option v-for="o in options" :key="o.value" :value="o.value">{{ o.label }}</option></select>' }, SegmentedButton: slot, SelectField: slot, Skeleton: slot, TokenField: slot,
     TextField: { props: ['label', 'modelValue'], emits: ['change'], template: '<input class="text-field" :aria-label="label" :value="modelValue" @change="$emit(\'change\', $event.target.value)" />' },
     AxisPanes: slot,
@@ -78,6 +79,8 @@ describe('settings', () => {
     const w = mount(SettingsView, { global: { plugins: [createPinia()] } });
     expect(w.findAll('h2').map((h) => h.text())).toEqual(['Tools', 'How tools run', 'Web search']);
     const toggle = (label: string) => w.findAll('.switch').find((s) => s.text() === label)!.trigger('click');
+    const labels = w.findAll('.switch').map((s) => s.text());
+    expect(labels.slice(0, 5)).toEqual(['Read files', 'Edit files', 'Run commands', 'Search the web', 'Read web pages']);
     await toggle('Run commands');
     await toggle('Read files');
     const mode = w.find('select[aria-label="When tools ask first"]');
@@ -87,11 +90,15 @@ describe('settings', () => {
     const shell = w.find('select[aria-label="Shell"]');
     expect(shell.findAll('option').map((o) => o.text())).toEqual(['Automatic', 'bash', 'sh']);
     await shell.setValue('sh');
+    const timeout = w.find('input[aria-label="Command timeout (minutes)"]');
+    expect((timeout.element as HTMLInputElement).value).toBe('10');
+    await timeout.setValue('45');
     expect(state.update.mock.calls.map((c) => c[0])).toEqual([
-      { playground: { tools: ['read', 'shell'] } },
+      { playground: { tools: ['read', 'terminal'] } },
       { playground: { tools: [] } },
       { playground: { approval: 'full' } },
       { playground: { shell: 'sh' } },
+      { playground: { command_timeout_minutes: 45 } },
     ]);
     const workspace = w.find('input[aria-label="Workspace"]');
     await workspace.setValue('~/agent');

@@ -48,7 +48,7 @@ const KINDS: Record<string, { icon: Component; verb: string }> = {
   read: { icon: icons.FileText, verb: 'read' },
   apply_patch: { icon: icons.FilePen, verb: 'edit' },
   shell: { icon: icons.Terminal, verb: 'run' },
-  exec_command: { icon: icons.SquareTerminal, verb: 'start' },
+  exec_command: { icon: icons.SquareTerminal, verb: 'run' },
   write_stdin: { icon: icons.SquareTerminal, verb: 'check' },
   kill_session: { icon: icons.SquareTerminal, verb: 'stopSession' },
   web_search: { icon: icons.Search, verb: 'search' },
@@ -58,7 +58,8 @@ const kind = computed(() => KINDS[props.step.name] ?? { icon: icons.Wrench, verb
 /** The line's words: a verb, and what it acted on (in code type for paths and commands). */
 const summary = computed(() => {
   const s = props.step;
-  const verb = kind.value.verb === 'check' && str('chars') ? 'typeInto' : kind.value.verb;
+  const typed = str('chars');
+  const verb = kind.value.verb === 'check' && typed ? (typed === '\x03' ? 'interrupt' : 'typeInto') : kind.value.verb;
   const label = verb ? t(`playground.toolVerbs.${verb}`) : s.name;
   switch (s.name) {
     case 'read':
