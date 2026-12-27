@@ -7,7 +7,7 @@ import threading
 from collections.abc import Iterable, Iterator
 from concurrent.futures import wait
 from dataclasses import replace
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 
@@ -44,7 +44,7 @@ class Registry:
         self.client = client
         self.default_model = default_model
         self.dead_models = dead_models if dead_models is not None else DeadModelStore()
-        self.model_catalog_scope: str = "provider"
+        self.model_catalog_scope: Literal["provider", "account", "bare"] = "provider"
         self.balance_reader: Any = None
         self._inputs: dict[str, tuple[Any, Any]] = {}
         self.discovery = CatalogDiscovery()

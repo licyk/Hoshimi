@@ -9,7 +9,7 @@ import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from hoshimi.core.agent.approval import APPROVAL_MODES, DEFAULT_APPROVAL, LEGACY_MODES
 from hoshimi.core.agent.terminals import COMMAND_TIMEOUT_MINUTES_LIMITS, DEFAULT_COMMAND_TIMEOUT_MINUTES, SHELL_KINDS, shell_kind
@@ -61,7 +61,7 @@ class Settings:
     # each lane's pool as `provider/public` (default), "account" as
     # `provider/account/public` (a source annotation, never a single-account lock),
     # and "bare" restores the legacy bare-first listing.
-    model_catalog_scope: str = "provider"
+    model_catalog_scope: Literal["provider", "account", "bare"] = "provider"
     # Forget calls (and their captured payloads) older than stats_keep_days. Off keeps
     # everything forever; the file then only grows (see hoshimi.core.stats).
     stats_auto_clean: bool = True
