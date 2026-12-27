@@ -258,15 +258,15 @@ A tool step's `status`:
 | --- | --- |
 | `read` | `path`, and `lines`, `from`, `to` for a file or `entries` for a folder |
 | `apply_patch` | `files`: each `path`, `kind` (`add`, `update`, `delete`) and `from` when moved |
-| `shell` | `cwd`, `shell` (the shell it ran in), `timed_out` |
-| `exec_command`, `write_stdin` | `session_id`, `running`, `cwd`, `shell`; `exec_command` also `command` |
-| `kill_session` | `session_id` |
+| `exec_command`, `write_stdin` | `session_id`, `running`, `cwd`, `shell` (the shell it ran in), `command`, `timeout_ms`, `timed_out` (`true` when stopped for reaching its timeout, with exit code 124) |
+| `shell` (historic steps kept from older versions) | `cwd`, `shell`, `timed_out` |
+| `kill_session` (historic steps kept from older versions) | `session_id` |
 | `web_search` | `query`, `results` |
 | `web_fetch` | `url` (the final address), `title` |
 
 A tool step's `review` is `null` until the review model has judged it, then `{"outcome", "risk_level", "user_authorization", "rationale", "model", "ms", "failed"}`: `outcome` `allow` or `deny`, `risk_level` `low`, `medium`, `high` or `critical`, `user_authorization` `unknown`, `low`, `medium` or `high`, `model` the reviewer, `ms` how long it took. When the review came to no decision and the call went to the user, `failed` is `true`, `outcome` is empty and `rationale` says why.
 
-A call that was stopped while running also has `"cancelled": true`. When the conversation is sent to a model again, each round becomes its steering messages, an assistant message with its `tool_calls`, and a `tool` message per call; with no tools on, the calls and their results go as text.
+A call cancelled before its process started (stopped while waiting for approval or review) carries `"cancelled": true` and settles the reply as `stopped`. A `exec_command` command already running when you stop the reply is not killed: the current tool call returns its session result, the command keeps running as a background session (stoppable from the background commands list), and the reply itself ends as `stopped`. When the conversation is sent to a model again, each round becomes its steering messages, an assistant message with its `tool_calls`, and a `tool` message per call; historic `shell` and `kill_session` calls are translated to `exec_command` and `write_stdin` so replay never names an undeclared tool; with no tools on, the calls and their results go as text.
 
 ## Approvals
 
@@ -304,12 +304,12 @@ A message queued when the reply stops or fails is never read.
 ```json
 {
   "terminals": [
-    {"id": 1, "command": "npm run dev", "cwd": "/home/me/.hoshimi/workspace", "shell": "bash", "started_at": 1792684330.35, "running": true, "exit_code": null}
+    {"id": 1, "command": "npm run dev", "cwd": "/home/me/.hoshimi/workspace", "shell": "bash", "started_at": 1792684330.35, "running": true, "exit_code": null, "timed_out": false, "timeout_ms": 600000}
   ]
 }
 ```
 
-`DELETE /conversations/{id}/terminals/{session_id}` stops one and everything it started (`204`; `404` when it is not this conversation's). They also stop when the conversation is deleted and when the server stops.
+`timeout_ms` is the command's limit (milliseconds) fixed from `playground.command_timeout_minutes` when it started; a command stopped for reaching it has `timed_out: true` and `exit_code: 124`. `DELETE /conversations/{id}/terminals/{session_id}` stops one and everything it started (`204`; `404` when it is not this conversation's). They also stop when their command timeout expires, when the conversation is deleted and when the server stops.
 
 ## Attachments
 

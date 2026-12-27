@@ -64,8 +64,7 @@ Commands and file edits run on this computer with the permissions of the user ru
 | --- | --- | --- |
 | **Read files** | `read` | Read text files and list folders |
 | **Edit files** | `apply_patch` | Create, change and delete files in the workspace |
-| **Run commands** | `shell` | Run a command and wait for its output |
-| **Background commands** | `terminal` | Start commands that keep running (servers, watchers), read their output, type into them and stop them |
+| **Run commands** | `terminal` | Run commands in a shell (`exec_command`, `write_stdin`); read later output from backgrounded ones, type into them or send Ctrl+C |
 | **Search the web** | `web_search` | Search with a pool of engines: one refusing steps aside for the next (SearXNG, Degoog, Jina, AnySearch, Tavily, DuckDuckGo, Bing, Baidu) |
 | **Read web pages** | `web_fetch` | Read public web pages as text; local and private network addresses are refused |
 
@@ -75,7 +74,8 @@ Commands and file edits run on this computer with the permissions of the user ru
 | --- | --- | --- | --- |
 | **When tools ask first** | `playground.approval` | **Automatic review** (`review`) | **Automatic review**: a model judges commands, file changes and anything outside the workspace, and denies what's risky; you're asked when it can't decide; **Ask first** (`ask`): before commands, file changes and anything outside the workspace; **Ask outside the workspace** (`workspace`, formerly `auto`): commands and changes in the workspace run, reads and changes outside it ask; **Full access** (`full`): nothing asks. Calls that need leave are judged by the review model, or wait in the chat for your approval; the shield in a chat's composer changes the mode for that chat alone |
 | **Review model** | `playground.review_model` | **The chat’s own model** | Judges tool calls under **Automatic review**. A fast, careful model is a good choice |
-| **Shell** | `playground.shell` | **Automatic** (`auto`) | Where commands run when the model names no shell. **Automatic** is bash (`sh` without it; PowerShell on Windows, `cmd` without it), and its help text shows the one in effect ("Now bash"). The menu lists only the shells installed here; a model can still ask for any other of them |
+| **Shell** | `playground.shell` | **Automatic** (`auto`) | Where commands run when the model names no shell. **Automatic** is `pwsh` (PowerShell 7), then Windows PowerShell, then `cmd` on Windows; bash (`sh` without it) elsewhere, and its help text shows the one in effect ("Now bash"). The menu lists only the shells installed here (`bash`, `zsh`, `sh`, `pwsh`, `powershell`, `cmd`); a model can still ask for any other of them |
+| **Command timeout (minutes)** | `playground.command_timeout_minutes` | `10` | How many minutes a command may run from its start (1 to 1440) before it and its child processes are stopped, including background sessions and commands still running after you stop a reply. The model cannot change it with an argument; a change applies to commands started after it, and running commands keep the timeout they started with |
 | **Workspace** | `playground.workspace` | `workspace` in the data folder | Where tools start, and the only folder whose files they can edit. The help text shows the path in effect |
 | **Search engine pool** | `playground.search` | `{}` (the default pool) | See `playground.search` in [Settings](/docs/config): `searxng_url`, `engines`, `disabled`, `order`, `keys`, `extra`. The switches put an engine you do not want in `disabled`; the SearXNG address is your own instance (JSON format on), empty tries the public instances in turn. The 16 engines that need a key (Exa, Firecrawl, Google, Kimi, Doubao, Metaso…) join the pool only once one is pasted under “Engines that need a key”, or set in the environment |
 

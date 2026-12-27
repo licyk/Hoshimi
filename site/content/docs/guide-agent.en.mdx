@@ -33,18 +33,17 @@ Tools are offered only to models that make tool calls. A model whose catalogue e
 </Step>
 </Steps>
 
-## The six tools
+## The five tool switches
 
 | Switch (in Settings) | Tool names the model sees | What it does | Asks first (never in Full access) |
 | --- | --- | --- | --- |
 | **Read files** | `read` | Read a text file, or list a folder | Only for paths outside the workspace |
 | **Edit files** | `apply_patch` | Create, change, move and delete files with a patch | Always in **Automatic review** and **Ask first**; in **Ask outside the workspace**, only for files outside it |
-| **Run commands** | `shell` | Run a command and wait for it | Only in **Automatic review** and **Ask first** |
-| **Background commands** | `exec_command`, `write_stdin`, `kill_session` | Start a command that keeps running, read its output, type into it, stop it | Starting one, or typing into one, only in **Automatic review** and **Ask first** |
+| **Run commands** | `exec_command`, `write_stdin` | Run a shell command; read later output from ones that move to the background, type into them or send Ctrl+C | Running a command, or typing into one or sending Ctrl+C, only in **Automatic review** and **Ask first** |
 | **Search the web** | `web_search` | Search with a pool of engines: one refusing steps aside for the next | Never |
 | **Read web pages** | `web_fetch` | Read a public web page as Markdown | Never |
 
-In **Automatic review**, a call that asks first goes to the review model, and comes to you only when it can't decide (see Automatic review below). Relative paths are taken from the workspace (see Workspace below). Whatever a tool returns, a model is sent at most 32,000 characters of it; the middle of a longer output is cut, keeping the start and the end.
+In **Automatic review**, a call that asks first goes to the review model, and comes to you only when it can't decide (see Automatic review below). Relative paths are taken from the workspace (see Workspace below). File and patch tools send a model at most 32,000 characters of output; how much a command tool returns per call is set by `max_output_bytes` (65,536 characters by default, at most 262,144), cutting the middle of a longer output and keeping its start and end. An older `"tools": ["shell"]` in the config file folds into `"terminal"` when read; either `"shell"` or `"terminal"` turns the command tools on.
 
 ### Read files (`read`)
 
@@ -75,34 +74,52 @@ Takes a patch in the Codex `apply_patch` format, so a model that knows the tool 
 - The result lists the files added (`A`), modified (`M`) and deleted (`D`).
 - A patch that names a file outside the workspace (or moves one there) needs **Edit files** approval for outside files: **Change files outside the workspace?**
 
-### Run commands (`shell`)
+### Run commands (`exec_command`)
 
-- Runs the command in the shell the model names, or else in the default shell (see Choose the shell below), in the workspace unless the model gives a `workdir`.
-- Waits for it to finish: 10 minutes by default; the model can ask for more or less (`timeout_ms`), with no upper limit. A command that runs longer is stopped, with everything it started, and reported as timed out (exit code 124).
-- Returns the exit code, the time taken and the output, standard error included. The command gets no input (standard input is closed), and pagers and colours are turned off (`PAGER=cat`, `NO_COLOR=1`, `TERM=dumb`, `GIT_TERMINAL_PROMPT=0`).
-- For something that keeps running or asks for input, the model is told to use a background command instead.
+- `exec_command` runs a shell command (`cmd` is its only required argument) and waits up to `yield_time_ms` (10,000 ms by default, from 1 to 30,000; omit or pass `null` for the default). A command that finishes within that time returns its exit code, time taken and output (standard error included); one still running then moves to the background as a *session* and returns what it printed so far and a `session_id`.
+- Optional arguments: `shell` (see Choose the shell below), `workdir` (working directory, the workspace by default), `yield_time_ms`, and `max_output_bytes` (unread characters to return in one call, 65,536 by default, 1 to 262,144). Out-of-range wait or output values are clamped into their range; there is no `timeout_ms` tool argument.
+- Pagers and colours are turned off (`PAGER=cat`, `NO_COLOR=1`, `TERM=dumb`, `GIT_TERMINAL_PROMPT=0`).
 
-### Background commands (`exec_command`, `write_stdin`, `kill_session`)
+### Reading and controlling background sessions (`write_stdin`)
 
-- `exec_command` starts a command and waits a little (10 seconds by default, from 0.25 to 30; at least 10 on Windows). If it finishes, it returns its exit code and output; if not, it keeps running as a *session* and returns what it printed so far and a session ID.
-- `write_stdin` types into a session (with `\n` for Enter) and returns its new output, waiting 0.25 seconds by default after writing (at most 30); with nothing to type it just waits for new output (from 5 seconds, the default, to 5 minutes). A session itself has no time limit: it runs until it exits or is stopped. It says whether the command still runs, or its exit code.
-- `kill_session` stops a session and everything it started, and returns its last output.
+- `write_stdin` takes `session_id`, `chars`, `yield_time_ms` and `max_output_bytes` (all four are in `required` in the schema, but the last three accept `null` for their defaults). Empty or `null` `chars` only waits for new output (5,000 ms by default). Non-empty `chars` (up to 16,384 characters) types into standard input (`\n` for Enter) and waits 250 ms by default. `chars` equal to exactly `\u0003` (Ctrl+C) interrupts the command: `SIGINT` to its process group on POSIX; on Windows, where pipe child processes have no console to receive a soft interrupt, it stops the command and its process tree. `yield_time_ms` ranges from 1 to 30,000 ms, and `max_output_bytes` has the same bounds as `exec_command`.
+- The reply says whether the session still runs (returning its `session_id`) or has finished (giving its exit code and removing the session; using that `session_id` again reports Unknown session ID).
 - A session keeps up to 1,000,000 characters of unread output (the middle of more is dropped); colour codes are stripped.
 - At most 16 background commands run at once on the server. Sessions belong to the chat that started them, and stop when that chat is deleted and when the server stops.
 
-`exec_command` asks first like `shell`. `write_stdin` asks too when it types something (**Run this command?**), since typing into a shell runs commands; only reading output never asks. `kill_session` never asks.
+`exec_command` asks first in the modes that ask for commands (**Run this command?**). `write_stdin` asks too when it types something or sends Ctrl+C (**Run this command?**), since typing into a shell runs commands; only reading output (empty `chars`) never asks.
+
+### Command timeout
+
+Every command — including background sessions and commands still running after you stop a reply — may run from its start for at most **Settings › Tools › How tools run › Command timeout (minutes)** (`playground.command_timeout_minutes`, **10** by default, **1 to 1440** minutes, up to a day). When time is up the command is stopped together with all the processes it started and reported as timed out with exit code **124** (`command timed out after … milliseconds`).
+
+- **The model cannot change this limit**: there is no `timeout_ms` tool argument, so a model cannot leave a command running forever as a background session.
+- **Changes apply to commands started after them**: an already-running session keeps the timeout it started with; changing the setting neither restarts nor extends it.
+- Stopping a session from the background terminals list or the REST API works at any time regardless of the timeout.
 
 ### Choose the shell
 
-`shell` and `exec_command` take an optional `shell`: `bash`, `zsh`, `sh`, `powershell` (PowerShell 7, `pwsh`, is preferred over Windows PowerShell; `pwsh` is accepted as a name) or `cmd`, by name or by path (such as `/usr/bin/zsh`). A shell that is unknown or not installed is an error the model reads, listing the shells installed.
+`exec_command` takes an optional `shell`:
+
+| `shell` argument | What runs |
+| --- | --- |
+| `posix` | `bash`, or `sh` when there is no bash |
+| `bash`, `sh` | Only that shell, never substituted for one another |
+| `power_shell` | `pwsh` (PowerShell 7+), or `powershell` (Windows PowerShell) when there is no `pwsh` |
+| `pwsh` | Only `pwsh` (PowerShell 7+), never falling back to Windows PowerShell |
+| `powershell` | Only Windows PowerShell (`powershell.exe`) |
+| `cmd` | `cmd.exe` |
+| Omitted or `null` | The shell from Settings `playground.shell` (following the automatic rule below when `auto`) |
+
+A shell the model asks for that is not installed is an error telling it which shells are available.
 
 | Shell | How a command runs |
 | --- | --- |
 | bash, zsh, sh | `<shell> -c <command>`, never as a login shell |
-| PowerShell | `-NoLogo -NoProfile -NonInteractive -Command <command>` |
+| pwsh, PowerShell | `-NoLogo -NoProfile -NonInteractive -Command <command>` |
 | cmd | `/d /s /c <command>` |
 
-A call that names no shell runs in **Settings › Tools › How tools run › Shell** (`playground.shell`). **Automatic**, the default, is bash, or `sh` where there is no bash; on Windows it is PowerShell, or cmd without it. The option shows what it is now ("Now bash"). The menu lists only the shells installed on the machine; a chosen shell that is not installed falls back to automatic. The tool descriptions tell the model the default shell and the ones installed, and a command's result says which shell it ran in.
+A call that names no shell runs in **Settings › Tools › How tools run › Shell** (`playground.shell`: `auto`, `bash`, `zsh`, `sh`, `pwsh`, `powershell` or `cmd`). **Automatic**, the default, is `pwsh` (PowerShell 7), then Windows PowerShell, then `cmd` on Windows; bash, or `sh` where there is no bash, on Linux and macOS. The option shows what it is now ("Now bash"). The menu lists only the shells installed on the machine; a chosen shell that is not installed falls back to automatic. `"shell": "pwsh"` from older configs now keeps `pwsh` as its own shell rather than rewriting it to `powershell`.
 
 ### Output that is not UTF-8
 
@@ -163,7 +180,7 @@ The approval mode decides which calls need approval, and who gives it: the revie
 | Mode (`playground.approval`) | Short name | Asks before |
 | --- | --- | --- |
 | **Automatic review** (`review`, default) | **Auto review** | The calls **Ask first** asks about go to the review model, which allows or denies them; you're asked only when it can't decide |
-| **Ask first** (`ask`) | **Ask** | Every command (`shell`, `exec_command`, and `write_stdin` when it types), every file change, and reading anything outside the workspace |
+| **Ask first** (`ask`) | **Ask** | Every command (`exec_command`, and `write_stdin` when it types or sends Ctrl+C), every file change, and reading anything outside the workspace |
 | **Ask outside the workspace** (`workspace`) | **Workspace** | Only reading or changing files outside the workspace. Commands and changes inside it run without asking |
 | **Full access** (`full`) | **Full access** | Nothing. Tools do whatever the model calls for |
 
@@ -175,7 +192,7 @@ The composer always shows a shield, whether tools are on or not. It shows the ch
 
 ## Automatic review
 
-In **Automatic review**, the calls that would ask in **Ask first** go to a model instead of to you: every `shell` and `exec_command`, `write_stdin` when it types something, every `apply_patch`, and `read` outside the workspace. The reviewer is **Settings › Tools › How tools run › Review model** (`playground.review_model`); empty, the default, is **The chat’s own model**. A fast, careful model is a good choice.
+In **Automatic review**, the calls that would ask in **Ask first** go to a model instead of to you: every `exec_command`, `write_stdin` when it types or sends Ctrl+C, every `apply_patch`, and `read` outside the workspace. The reviewer is **Settings › Tools › How tools run › Review model** (`playground.review_model`); empty, the default, is **The chat’s own model**. A fast, careful model is a good choice.
 
 The reviewer is sent:
 
@@ -209,7 +226,7 @@ A call that must ask you stops with **Needs approval**, opens, and shows what it
 
 | Question | Asked for |
 | --- | --- |
-| **Run this command?** | `shell`, `exec_command`, or `write_stdin` typing into a session |
+| **Run this command?** | `exec_command`, or `write_stdin` typing into a session or sending Ctrl+C |
 | **Apply these changes?** | A patch inside the workspace |
 | **Change files outside the workspace?** | A patch that touches a file outside it |
 | **Read this file outside the workspace?** | `read` outside the workspace |
@@ -224,7 +241,7 @@ A call waits 10 minutes for an answer; no answer counts as a denial. Stopping th
 
 ## Tool cards
 
-Each call is a line in the reply: an icon, a verb and what it acted on (**Read** `path`, **Edit** `files`, **Run** `command`, **Start** `command`, **Check** or **Type into** *session n*, **Stop** *session n*, **Search** "query", **Open** *address*), then its state:
+Each call is a line in the reply: an icon, a verb and what it acted on (**Read** `path`, **Edit** `files`, **Run** `command`, **Check**, **Type into** or **Interrupt** *session n*, **Search** "query", **Open** *address*), then its state:
 
 | State | Meaning |
 | --- | --- |
@@ -244,7 +261,7 @@ Click a card to open it. What was asked and what came back are laid out for each
 | --- | --- |
 | `apply_patch` | How many files changed and the lines added and removed, then each file with what happened to it (**Added**, **Modified**, **Renamed from** *path*, **Deleted**) and its diff, highlighted in the file's language. Once applied, each line has its numbers in the file before and after. A long diff starts folded. A patch shows while the model is still writing it |
 | `read` | A file's lines beside their numbers, highlighted, with which lines they are (**Lines 1–2000 of 5000**); a directory's folders and files, and how many more were left out |
-| `shell` and background commands | The command, highlighted, with its shell and where it ran; the keys typed into a session (**^C** for Ctrl+C, **⏎** for Enter); then the output under its exit code (**Running** for a session still going), **Timed out**, and how long it took |
+| `exec_command` and `write_stdin` (and `shell` in older chats) | The command, highlighted, with its shell and where it ran; the keys typed into a session (**^C** for Ctrl+C, **⏎** for Enter); then the output under its exit code (**Running** for a session still going), **Timed out**, and how long it took |
 | `web_search` | Each result's title as a link, its site, and what it says |
 | `web_fetch` | The page's title and site, a link to it, **Cut short** when the tool cut it, and its text as Markdown, which opens to its full length when asked |
 | Any other tool | Its arguments one to a row, and its output (highlighted when it is JSON) |
@@ -262,17 +279,17 @@ While a reply with tools is running, you can add to it without stopping it. The 
 
 ## Background commands above the composer
 
-Commands a chat's tools started with `exec_command` and that are still running are listed above the composer (**Background commands**): the command, **running**, and a stop button (**Stop** *command*) that stops it and everything it started. They keep running between replies until the model stops them, you stop them, the chat is deleted or the server stops.
+Commands a chat's tools started with `exec_command` and that are still running — including ones left running after you stopped a reply — are listed above the composer (**Background commands**): the command, **running**, and a stop button (**Stop** *command*) that stops it and everything it started. They keep running between replies until their command timeout expires, the model interrupts them with Ctrl+C, you stop them, the chat is deleted or the server stops.
 
 ## Workspace
 
-The workspace is where the tools start: relative paths resolve there, and `shell` and background commands run there unless the model names another folder. It is **Settings › Tools › How tools run › Workspace** (`playground.workspace`; `~` is expanded); empty uses `workspace` in the data folder (see [Data folder and paths](/docs/config-paths)). It is created when a reply with tools first runs.
+The workspace is where the tools start: relative paths resolve there, and commands run there unless the model names another `workdir`. It is **Settings › Tools › How tools run › Workspace** (`playground.workspace`; `~` is expanded); empty uses `workspace` in the data folder (see [Data folder and paths](/docs/config-paths)). It is created when a reply with tools first runs.
 
 The workspace is the line the approval modes draw: reading or changing files outside it asks in **Ask first** and **Ask outside the workspace**, and goes to the review model in **Automatic review**. It is not a boundary for commands: a command can `cd` anywhere and touch anything the user running Hoshimi can.
 
 ## Stopping
 
-A reply calls tools for as many rounds as it takes: there is no limit, and it ends when the model answers without calling one. **Stop** (or <kbd>Esc</kbd>) ends the reply at once. A running `shell` command is stopped with everything it started; a call waiting for approval or being reviewed is dropped; calls not yet run are marked **Stopped**. What the reply said and did so far is kept. Background commands keep running: stop them above the composer.
+A reply calls tools for as many rounds as it takes: there is no limit, and it ends when the model answers without calling one. **Stop** (or <kbd>Esc</kbd>) ends the reply at once. A running command (whether still in its first wait or already a background session) only stops waiting for this reply and **keeps running in the background**; a call waiting for approval or being reviewed is cancelled without starting a process; calls not yet run are marked **Stopped**. What the reply said and did so far is kept. Commands left in the background are listed above the composer, where you can stop them at any time, and they stop on their own once their command timeout expires.
 
 ## Safety
 
@@ -283,7 +300,7 @@ There is no sandbox. Tools run as the user running Hoshimi, on that machine, wit
 - **Ask outside the workspace** runs any command without asking. A command is not confined to the workspace, so in this mode a model can change or delete files anywhere the user can, and reach your network. Use it only with a model and a task you trust.
 - **Full access** runs every call without asking, including edits outside the workspace.
 - **Always allow** removes the question for the rest of the chat (until the server restarts), and in **Automatic review** skips the reviewer too. Prefer **Allow** for anything you want to check each time.
-- `web_fetch` refuses local and private addresses, but `shell` and background commands do not: a command can reach anything the machine can, including the gateway's own API.
+- `web_fetch` refuses local and private addresses, but terminal commands do not: a command can reach anything the machine can, including the gateway's own API.
 - What a model reads (web pages, files, command output) can contain instructions meant to steer it. Use **Ask first** when tools read untrusted content.
 - If the server is reachable from other machines, anyone who can sign in to the Web UI can use these tools. Set an access key and limit who can connect (see [Access and security](/docs/config-security)).
 
@@ -291,22 +308,24 @@ There is no sandbox. Tools run as the user running Hoshimi, on that machine, wit
 
 | Setting (**Settings › Tools**) | Key | Default |
 | --- | --- | --- |
-| **Tools** | `playground.tools`: any of `read`, `apply_patch`, `shell`, `terminal`, `web_search`, `web_fetch` | All six (`[]` keeps none) |
+| **Tools** | `playground.tools`: any of `read`, `apply_patch`, `terminal`, `web_search`, `web_fetch` | All five (`[]` keeps none; older `"shell"` folds into `"terminal"`) |
 | **When tools ask first** | `playground.approval`: `review`, `ask`, `workspace` (`auto` is its old name) or `full` | `review` |
 | **Review model** | `playground.review_model` | empty: the chat's own model |
-| **Shell** | `playground.shell`: `auto`, `bash`, `zsh`, `sh`, `powershell` or `cmd` | `auto` |
+| **Shell** | `playground.shell`: `auto`, `bash`, `zsh`, `sh`, `pwsh`, `powershell` or `cmd` | `auto` |
+| **Command timeout (minutes)** | `playground.command_timeout_minutes`: an integer from 1 to 1440 | `10` |
 | **Workspace** | `playground.workspace` | empty: `workspace` in the data folder |
 | **Search engine pool** | `playground.search`: `searxng_url`, `engines`, `disabled`, `order`, `keys`, `safe_search`, `region`, `cache_minutes` | `{}`: the default pool (SearXNG → Degoog → Jina → AnySearch → Tavily → DuckDuckGo → Bing → Baidu) |
 
-`terminal` is the switch for the three background-command tools.
+`terminal` is the switch for both command tools, `exec_command` and `write_stdin`.
 
 ```json
 {
   "playground": {
-    "tools": ["read", "apply_patch", "shell", "web_search", "web_fetch"],
+    "tools": ["read", "apply_patch", "terminal", "web_search", "web_fetch"],
     "approval": "review",
     "review_model": "",
     "shell": "auto",
+    "command_timeout_minutes": 10,
     "workspace": "~/hoshimi-work",
     "search": {}
   }

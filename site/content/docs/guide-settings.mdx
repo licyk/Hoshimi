@@ -64,8 +64,7 @@ Playground 的内置工具让支持工具调用的模型读写文件、运行命
 | --- | --- | --- |
 | **读取文件** | `read` | 读取文本文件、列出文件夹 |
 | **编辑文件** | `apply_patch` | 在工作区中创建、修改和删除文件 |
-| **运行命令** | `shell` | 运行一条命令并等待其输出 |
-| **后台命令** | `terminal` | 启动持续运行的命令（服务器、监视程序），读取其输出、向其输入并停止它们 |
+| **运行命令** | `terminal` | 在 shell 中运行命令（`exec_command`、`write_stdin`），对转后台的命令读取后续输出、向其输入或发送 Ctrl+C |
 | **网页搜索** | `web_search` | 用一组搜索引擎池搜索网页：一个拒绝就降级到下一个（SearXNG、Degoog、Jina、AnySearch、Tavily、DuckDuckGo、Bing、百度） |
 | **读取网页** | `web_fetch` | 以文本形式读取公开网页；本地和私有网络地址会被拒绝 |
 
@@ -75,7 +74,8 @@ Playground 的内置工具让支持工具调用的模型读写文件、运行命
 | --- | --- | --- | --- |
 | **工具何时先询问** | `playground.approval` | **自动审查**（`review`） | **自动审查**：由模型判断命令、文件更改以及工作区外的访问，拒绝有风险的操作，无法判断时询问你；**先询问**（`ask`）：运行命令、更改文件以及访问工作区外的内容前询问；**仅在工作区外询问**（`workspace`，旧名称 `auto`）：工作区内的命令和更改直接运行，读取或更改工作区外的文件时询问；**完全访问**（`full`）：从不询问。需要许可的调用由审查模型判断，或在对话中等待你批准；对话输入框中的盾牌按钮可以单独更改该对话的模式 |
 | **审查模型** | `playground.review_model` | **对话自身使用的模型** | 在“自动审查”模式下判断工具调用。建议选择快速而谨慎的模型 |
-| **Shell** | `playground.shell` | **自动**（`auto`） | 模型未指定 shell 时命令在此运行。**自动** 使用 bash（没有 bash 时用 `sh`；Windows 上用 PowerShell，没有时用 `cmd`），说明文字显示当前实际使用的 shell（“当前为 bash”）。菜单只列出本机已安装的 shell；模型仍可要求使用其中的其他 shell |
+| **Shell** | `playground.shell` | **自动**（`auto`） | 模型未指定 shell 时命令在此运行。**自动** 在 Windows 上优先 `pwsh`（PowerShell 7），其次 Windows PowerShell，再其次 `cmd`；其他平台用 bash（没有 bash 时用 `sh`），说明文字显示当前实际使用的 shell（“当前为 bash”）。菜单只列出本机已安装的 shell（可选 `bash`、`zsh`、`sh`、`pwsh`、`powershell`、`cmd`）；模型仍可要求使用其中的其他 shell |
+| **命令超时（分钟）** | `playground.command_timeout_minutes` | `10` | 命令从启动起最多运行多少分钟（1 到 1440）就被连同子进程一起停止，包括转入后台的会话，以及你停止回复后仍在后台继续运行的命令。模型不能用参数改变它；修改只影响之后启动的命令，正在运行的命令保留启动时的超时 |
 | **工作区** | `playground.workspace` | 数据目录下的 `workspace` | 工具的起始目录，也是唯一可以编辑文件的文件夹。说明文字中显示当前实际使用的路径 |
 | **搜索引擎池** | `playground.search` | `{}`（默认池） | 见 [设置](/docs/config) 里的 `playground.search`：`searxng_url`、`engines`、`disabled`、`order`、`keys`、`extra`；页面上的开关把不需要的引擎放进 `disabled`，SearXNG 地址填自己的实例（需开启 JSON 格式），留空则轮流尝试公共实例。需要密钥的 16 个引擎（Exa、Firecrawl、Google、Kimi、豆包、秘塔…）在“需要密钥的引擎”里填上密钥后才加入池，也可以改用环境变量 |
 

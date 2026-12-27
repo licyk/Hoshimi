@@ -86,6 +86,7 @@ curl -H "Authorization: Bearer $ACCESS_KEY" $API/app/meta
 
 - `restart_required`: a saved `server.host` / `server.port` differs from what this process started with and needs a restart.
 - `playground.workspace_path`, `playground.shell_in_effect` and `playground.shells` (read-only): where the tools work, the shell commands run in when a call names none (`auto` resolved), and the shells installed on this machine.
+- `playground.command_timeout_minutes`: how many minutes a command (including background sessions) may run from its start (integer, 1–1440, default 10); a change applies to commands started after it, and running sessions keep their start timeout.
 - `listening`: the socket actually in use; `port` is the bound port, `requested_port` the one the search started from, and `fallback` means the requested port was taken and another was used (never a reason to restart).
 
 The keys themselves are never returned.

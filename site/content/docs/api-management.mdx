@@ -86,6 +86,7 @@ curl -H "Authorization: Bearer $ACCESS_KEY" $API/app/meta
 
 - `restart_required`：保存的 `server.host` / `server.port` 与本次启动时不同，需要重启才生效。
 - `playground.workspace_path`、`playground.shell_in_effect` 和 `playground.shells`（只读）：工具实际的工作目录、调用未指定 shell 时命令运行所用的 shell（`auto` 已解析），以及本机已安装的 shell。
+- `playground.command_timeout_minutes`：命令（包括后台会话）从启动起最多运行的分钟数（整数，1–1440，默认 10）；修改从之后启动的命令开始生效，正在运行的会话保留启动时的超时。
 - `listening`：实际监听的套接字，`port` 为绑定的端口，`requested_port` 为开始尝试的端口，`fallback` 表示请求的端口被占用而改用了其他端口（这不是需要重启的原因）。
 
 密钥本身永远不会返回。
