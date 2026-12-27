@@ -53,8 +53,10 @@ def test_resolve_missing_model_raises() -> None:
 
 def test_model_ids_have_owner() -> None:
     registry = Registry({"cline": FakeProvider("cline", ["a"]), "trae": FakeProvider("trae", ["b"])})
-    assert {name for name, _ in registry.model_ids()} == {"a", "b"}
+    assert dict(registry.model_ids()) == {"cline/a": "cline", "trae/b": "trae"}
     assert all(owner in ("cline", "trae") for _, owner in registry.model_ids())
+    registry.scope_models_by_provider = False
+    assert {name for name, _ in registry.model_ids()} == {"a", "b"}
 
 
 def test_single_provider_passthrough() -> None:
@@ -112,7 +114,12 @@ def test_spec_and_catalog_report_what_the_route_would_use() -> None:
     assert spec is not None
     assert (spec.provider, spec.reasoning) == ("trae", True)
     assert registry.spec("missing") is None
-    # First provider wins the bare id; trae's copy is reachable as trae/a.
+    assert [(row.id, row.provider) for row in registry.catalog()] == [
+        ("cline/a", "cline"),
+        ("trae/a", "trae"),
+        ("trae/b", "trae"),
+    ]
+    registry.scope_models_by_provider = False
     assert [(row.id, row.provider) for row in registry.catalog()] == [
         ("a", "cline"),
         ("b", "trae"),
@@ -126,6 +133,7 @@ def test_spec_and_catalog_report_what_the_route_would_use() -> None:
 def test_a_shadowed_model_keeps_its_bare_name_on_the_first_lane() -> None:
     """The rule that must not move: a caller naming no lane gets the same lane."""
     registry = Registry({"cline": FakeProvider("cline", ["shared"]), "trae": FakeProvider("trae", ["shared"])})
+    registry.scope_models_by_provider = False
     provider, model = registry.resolve("shared")
     assert (provider.id, model) == ("cline", "shared")
     assert registry.model_ids()[0] == ("shared", "cline")
@@ -134,6 +142,7 @@ def test_a_shadowed_model_keeps_its_bare_name_on_the_first_lane() -> None:
 def test_a_shadowed_model_is_reachable_under_its_lane() -> None:
     """The regression: the second lane's copy used to vanish from the catalogue."""
     registry = Registry({"cline": FakeProvider("cline", ["shared"]), "trae": FakeProvider("trae", ["shared"])})
+    registry.scope_models_by_provider = False
     assert dict(registry.model_ids()) == {"shared": "cline", "trae/shared": "trae"}
     # And the alias routes to the lane it names, not back to the winner.
     provider, model = registry.resolve("trae/shared")
@@ -143,6 +152,7 @@ def test_a_shadowed_model_is_reachable_under_its_lane() -> None:
 def test_an_alias_carries_the_capabilities_of_the_lane_it_names() -> None:
     """Same id, two stations, two different offers — and the spec must say which."""
     registry = Registry({"cline": FakeProvider("cline", ["shared"]), "trae": SpecProvider("trae", ["shared"])})
+    registry.scope_models_by_provider = False
     specs = {row.id: row for row in registry.catalog()}
     assert specs["shared"].provider == "cline"
     assert specs["shared"].reasoning is False
@@ -160,6 +170,7 @@ def test_three_lanes_sharing_a_name_get_one_alias_each() -> None:
             "zcode": FakeProvider("zcode", ["m"]),
         }
     )
+    registry.scope_models_by_provider = False
     assert dict(registry.model_ids()) == {"m": "cline", "trae/m": "trae", "zcode/m": "zcode"}
 
 
@@ -178,6 +189,7 @@ def test_an_alias_never_displaces_a_name_a_lane_really_publishes() -> None:
             "zcode": FakeProvider("zcode", ["m"]),
         }
     )
+    registry.scope_models_by_provider = False
     ids = dict(registry.model_ids())
     # The real id keeps its bare form and its own lane.
     assert ids["trae/m"] == "cline"
@@ -197,6 +209,7 @@ def test_the_catalogue_stays_ordered_bare_first() -> None:
             "trae": FakeProvider("trae", ["y", "z"]),
         }
     )
+    registry.scope_models_by_provider = False
     names = [name for name, _ in registry.model_ids()]
     assert names == ["x", "y", "z", "trae/y"]
 
@@ -232,6 +245,8 @@ class NamedProvider(FakeProvider):
 def test_a_lane_may_publish_a_display_name_as_its_public_id() -> None:
     provider = NamedProvider("qodercli-cn", ["dfmodel", "gmodel"], {"dfmodel": "DeepSeek-Flash", "gmodel": "GLM-5.3"})
     registry = Registry({"qodercli-cn": provider})
+    assert dict(registry.model_ids()) == {"qodercli-cn/DeepSeek-Flash": "qodercli-cn", "qodercli-cn/GLM-5.3": "qodercli-cn"}
+    registry.scope_models_by_provider = False
     assert dict(registry.model_ids()) == {"DeepSeek-Flash": "qodercli-cn", "GLM-5.3": "qodercli-cn"}
     # Both the public name and the raw key route to the same model
     assert registry.resolve("DeepSeek-Flash") == (provider, "dfmodel")
@@ -252,6 +267,7 @@ def test_a_real_id_keeps_its_bare_name_over_a_translated_one() -> None:
     real = FakeProvider("openai", ["DeepSeek-Flash"])
     qoder = NamedProvider("qodercli-cn", ["dfmodel"], {"dfmodel": "DeepSeek-Flash"})
     registry = Registry({"qodercli-cn": qoder, "openai": real})
+    registry.scope_models_by_provider = False
     ids = dict(registry.model_ids())
     assert ids["DeepSeek-Flash"] == "openai"
     assert ids["qodercli-cn/DeepSeek-Flash"] == "qodercli-cn"
@@ -265,6 +281,7 @@ def test_a_fallback_chain_reaches_the_translated_name_on_every_lane() -> None:
     a = NamedProvider("qodercli-cn", ["m1"], {"m1": "Shared"})
     b = NamedProvider("qodercli", ["m1"], {"m1": "Shared"})
     registry = Registry({"qodercli-cn": a, "qodercli": b})
+    registry.scope_models_by_provider = False
     ids = dict(registry.model_ids())
     assert ids["Shared"] == "qodercli"  # qodercli precedes qodercli-cn in PROVIDER_ORDER
     assert ids["qodercli-cn/Shared"] == "qodercli-cn"

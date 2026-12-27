@@ -25,7 +25,7 @@ def test_health_and_models(client: Any) -> None:
 
     models = client.get("/v1/models")
     assert models.status_code == 200
-    assert {item["id"] for item in models.json()["data"]} == {"fake-1", "fake-2"}
+    assert {item["id"] for item in models.json()["data"]} == {"fake/fake-1", "fake/fake-2"}
 
 
 def test_app_meta_reports_the_server(services: Any) -> None:
@@ -462,12 +462,12 @@ def test_model_catalog_reports_capability_specs(client: Any) -> None:
     payload = response.json()
     assert [level["id"] for level in payload["levels"]] == ["light", "balanced", "deep"]
     rows = {row["id"]: row for row in payload["data"]}
-    assert set(rows) == {"fake-1", "fake-2"}
+    assert set(rows) == {"fake/fake-1", "fake/fake-2"}
     # An account channel with no capability table claims nothing it cannot prove.
-    assert rows["fake-1"]["name"] == "Fake 1"
-    assert rows["fake-1"]["reasoning"] is False
-    assert rows["fake-1"]["efforts"] == []
-    assert rows["fake-1"]["wire"] == "chat"
+    assert rows["fake/fake-1"]["name"] == "Fake 1"
+    assert rows["fake/fake-1"]["reasoning"] is False
+    assert rows["fake/fake-1"]["efforts"] == []
+    assert rows["fake/fake-1"]["wire"] == "chat"
 
 
 def test_the_free_mark_reaches_both_catalogues(client: Any) -> None:
@@ -479,12 +479,12 @@ def test_the_free_mark_reaches_both_catalogues(client: Any) -> None:
     verdict the management API gives.
     """
     listed = {row["id"]: row for row in client.get("/v1/models").json()["data"]}
-    assert listed["fake-1"]["free"] is True
-    assert listed["fake-2"]["free"] is None
+    assert listed["fake/fake-1"]["free"] is True
+    assert listed["fake/fake-2"]["free"] is None
 
     rows = {row["id"]: row for row in client.get("/api/v1/models").json()["data"]}
-    assert rows["fake-1"]["free"] is True
-    assert rows["fake-2"]["free"] is None
+    assert rows["fake/fake-1"]["free"] is True
+    assert rows["fake/fake-2"]["free"] is None
 
 
 @pytest.mark.parametrize("query", ["", "?limit=1"])
@@ -511,7 +511,7 @@ def test_openai_models_share_catalog_capabilities(client: Any, services: Any, mo
     assert response.status_code == 200
     assert response.json()["object"] == "list"
     row = response.json()["data"][0]
-    assert row["id"] == "fake-1"
+    assert row["id"] == "fake/fake-1"
     assert row["object"] == "model"
     assert row["created"] == 0
     assert row["owned_by"] == "fake"
@@ -550,8 +550,8 @@ def test_a_banned_model_stays_listed_and_is_flagged(client: Any, services: Any) 
     services.registry.dead_models.strike("fake", "fake-1", reason="HTTP 404")
 
     rows = {row["id"]: row for row in client.get("/api/v1/models").json()["data"]}
-    assert rows["fake-1"]["unavailable"] is True
-    assert rows["fake-2"]["unavailable"] is False
+    assert rows["fake/fake-1"]["unavailable"] is True
+    assert rows["fake/fake-2"]["unavailable"] is False
     # Still in the OpenAI catalogue: a client that cached the id must not be
     # told it never existed, only that it cannot be answered right now.
     listed = {item["id"] for item in client.get("/v1/models").json()["data"]}
@@ -586,8 +586,8 @@ def test_probe_round_reports_verdicts_per_model(client: Any) -> None:
 
     # The catalogue carries the verdict so the UI can group by it.
     rows = {row["id"]: row for row in client.get("/api/v1/models").json()["data"]}
-    assert rows["fake-1"]["probe"]["state"] == "available"
-    assert rows["fake-2"]["probe"] is None
+    assert rows["fake/fake-1"]["probe"]["state"] == "available"
+    assert rows["fake/fake-2"]["probe"] is None
 
 
 def test_probe_reports_ids_no_catalogue_names() -> None:

@@ -247,9 +247,9 @@ def test_an_image_is_described_once_for_a_model_that_cannot_read_it(client: Any,
     events = _send(client, cid, "What is it?", attachment_ids=[image["id"]])
     kinds = [e["type"] for e in events]
     assert kinds.index("stage") < kinds.index("delta")
-    assert next(e for e in events if e["type"] == "stage") == {"type": "stage", "stage": "describing", "model": "seer"}
+    assert next(e for e in events if e["type"] == "stage") == {"type": "stage", "stage": "describing", "model": "fake0/seer"}
     assert events[-1]["message"]["content"] == "blind saw text"
-    assert events[-1]["message"]["notices"] == [{"kind": "image-described", "name": "dot.png", "model": "seer"}]
+    assert events[-1]["message"]["notices"] == [{"kind": "image-described", "name": "dot.png", "model": "fake0/seer"}]
     sent = sight.seen[-1]
     assert sent["model"] == "blind"
     assert "A red square with the word HELLO." in sent["messages"][-1]["content"]

@@ -297,19 +297,35 @@ class Registry:
         provider = self.providers.get(provider_id)
         return model_names.public_id(provider, key) if provider is not None else key
 
+    def pool_accounts(self, provider_id: str, key: str) -> list[str]:
+        """Enabled account ids that serve ``key`` on ``provider_id`` (anonymous pools give ``[]``)."""
+        provider = self.providers.get(provider_id)
+        return provider.model_account_ids(key) if provider is not None else []
+
     def served_model(self, model: str) -> str:
         """The ``model`` a reply should name for a request for ``model``:
-        the id the catalogue advertises (a lane's display name when it has
-        one, the key otherwise), or the request as asked when unroutable."""
+        ``provider/public`` when ``scope_models_by_provider`` is on (matching
+        the one catalogue id for that pool), else the lane's public display
+        name, or the request as asked when unroutable."""
         try:
             provider, upstream_model = self.resolve(model)
         except ModelNotFoundError:
             return model
-        return model_names.public_id(provider, upstream_model)
+        public = model_names.public_id(provider, upstream_model)
+        return f"{provider.id}/{public}" if self.scope_models_by_provider else public
 
     # -- catalogue -------------------------------------------------------- #
     def _advertised(self, pairs: Iterable[tuple[str, str]]) -> Iterator[tuple[str, str, str]]:
-        """(advertised id, provider, upstream name), bare names first.
+        """(advertised id, provider, upstream name).
+
+        With ``scope_models_by_provider`` on, every provider lists its own
+        pool as ``provider/public`` — one entry per provider pool, never a
+        bare name that hides which provider's pool serves it. All entries of
+        this form stay unique because provider ids contain no slash, and
+        :meth:`resolve` routes them to that provider's pool without any
+        single-account lock.
+
+        With ``scope_models_by_provider`` off, bare names come first:
 
         A bare model name belongs to the first lane that lists it — the rule
         /v1/models has always used, and the one a caller who names no lane is
@@ -335,6 +351,17 @@ class Registry:
             provider = self.providers.get(provider_id)
             public = model_names.public_id(provider, key) if provider is not None else key
             entries.append((provider_id, public, key, public == key))
+        if self.scope_models_by_provider:
+            emitted: set[str] = set()
+            for provider_id, public, key, _raw in entries:
+                if not public:
+                    continue
+                advertised = f"{provider_id}/{public}"
+                if advertised in emitted:
+                    continue
+                emitted.add(advertised)
+                yield advertised, provider_id, key
+            return
         yield from model_names.listed(entries)
 
     def _listing(self) -> Iterator[tuple[str, str, str]]:
@@ -354,7 +381,7 @@ class Registry:
         return [(provider, model_id) for provider_id in self._order() for provider in (self.providers[provider_id],) if provider.probeable for model_id in provider.models()]
 
     def catalog(self) -> list[ModelSpec]:
-        """One spec per advertised id, in listing order (first provider wins).
+        """One spec per advertised id, in listing order.
 
         The ids are :meth:`_listing`'s, so this cannot disagree with /v1/models
         about what exists. An alias carries the capabilities of the lane it

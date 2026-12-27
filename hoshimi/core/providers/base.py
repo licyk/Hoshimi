@@ -684,6 +684,11 @@ class Provider(ABC):
         """
         return self.active_accounts()
 
+    def model_account_ids(self, model: str) -> list[str]:
+        """Ids of the enabled accounts that may serve ``model`` (empty for an anonymous pool)."""
+        candidates = self._stream_candidates(model)
+        return [account.id for account in candidates if account.enabled and not account.anonymous]
+
     def stream(self, model: str, body: dict[str, Any], *, on_route: RouteCallback | None = None) -> Iterator[dict[str, Any]]:
         """Yield normalized chunks, rotating accounts on quota/auth errors."""
         return self.stream_using(model, body, self.stream_raw, on_route=on_route)

@@ -27,7 +27,7 @@ def test_messages_defaults_to_json_and_counts_one_turn(client, services):
     assert message["id"].startswith("msg_")
     assert message["type"] == "message" and message["role"] == "assistant"
     assert message["content"] == [{"type": "text", "text": "echo:fake-1:1"}]
-    assert message["model"] == "fake-1"
+    assert message["model"] == "fake/fake-1"
     assert message["stop_reason"] == "end_turn"
     assert message["usage"]["input_tokens"] == 1
     assert response.headers["request-id"] == message["id"]

@@ -320,7 +320,7 @@ def test_gateway_model_discovery_keeps_openai_shape_and_a_limit(services):
         response = client.get("/v1/models?limit=1", headers={"x-api-key": "gateway-key"})
     assert response.status_code == 200 and response.json()["object"] == "list"
     assert len(response.json()["data"]) == 1
-    assert response.json()["data"][0]["id"] == "claude-test"
+    assert response.json()["data"][0]["id"] == "anthropic/claude-test"
     assert response.json()["data"][0]["display_name"]
 
 

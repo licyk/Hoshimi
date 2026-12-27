@@ -258,7 +258,13 @@ class LiveStreamResponse(StreamingResponse):
 
 
 def model_names(services: Services) -> dict[str, str]:
-    return {spec.id: spec.name for spec in services.registry.catalog()}
+    names: dict[str, str] = {}
+    for pid, provider in services.registry.ordered_providers():
+        for key, spec in provider.specs().items():
+            label = spec.name or key
+            names[key] = label
+            names[f"{pid}/{services.registry.public_id(pid, key)}"] = label
+    return names
 
 
 def provider_label(services: Services, provider_id: str) -> str:

@@ -41,7 +41,7 @@ def test_fast_provider_arrives_before_blocked_provider(services, monkeypatch):
         assert [p["id"] for p in snapshot["providers"]] == ["slow", "fast"]
         update = decode(await asyncio.wait_for(anext(stream), timeout=1))
         assert update["provider"]["id"] == "fast"
-        assert update["provider"]["data"][0]["id"] == "fake-1"
+        assert update["provider"]["data"][0]["id"] == "fake/fake-1"
         assert started.is_set() and not gate.is_set()
         gate.set()
         events = [decode(frame) async for frame in stream if frame.startswith("data:")]

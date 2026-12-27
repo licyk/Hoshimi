@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Query
+from pydantic import Field
 
 from hoshimi.api.deps import ServicesDep
 from hoshimi.api.model_metadata import ModelCapabilities, model_capabilities
@@ -20,6 +21,7 @@ class ModelObject(ModelCapabilities):
     created: int = 0
     owned_by: str = ""
     display_name: str = ""
+    accounts: list[str] = Field(default_factory=list)
 
 
 class ModelList(Record):
@@ -31,11 +33,14 @@ class ModelList(Record):
 def list_models(services: ServicesDep, limit: Annotated[int | None, Query(ge=1, le=1000)] = None) -> ModelList:
     """Every advertised id, with the management catalogue's model capabilities."""
     if limit is not None:
-        return ModelList(data=[_model_object(model, owner, spec) for model, owner, spec in services.registry.quick_models()[:limit]])
+        return ModelList(data=[_model_object(model, owner, spec, services) for model, owner, spec in services.registry.quick_models()[:limit]])
     specs = {(spec.provider, spec.id): spec for spec in services.registry.catalog()}
-    return ModelList(data=[_model_object(name, owner, specs.get((owner, name))) for name, owner in services.registry.model_ids()])
+    return ModelList(data=[_model_object(name, owner, specs.get((owner, name)), services) for name, owner in services.registry.model_ids()])
 
 
-def _model_object(model: str, owner: str, spec: ModelSpec | None) -> ModelObject:
-    spec = spec or ModelSpec(id=model, provider=owner, name=model)
-    return ModelObject(id=model, owned_by=owner, display_name=spec.name, **model_capabilities(spec).model_dump())
+def _model_object(model: str, owner: str, spec: ModelSpec | None, services: Any = None) -> ModelObject:
+    tail = model.removeprefix(f"{owner}/")
+    key = services.registry.providers[owner].upstream_model_key(tail) if services is not None and owner in services.registry.providers else tail
+    spec = spec or ModelSpec(id=key, provider=owner, name=model)
+    accounts = services.registry.pool_accounts(owner, key) if services is not None else []
+    return ModelObject(id=model, owned_by=owner, display_name=spec.name, accounts=accounts, **model_capabilities(spec).model_dump())

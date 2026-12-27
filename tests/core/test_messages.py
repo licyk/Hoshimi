@@ -295,7 +295,7 @@ def test_gateway_discovery_does_not_wait_for_a_slow_provider(services, monkeypat
         started = time.monotonic()
         rows = services.registry.quick_models(timeout=0.01)
         assert time.monotonic() - started < 0.5
-        assert rows == [("declared-claude", "fake", None)]
+        assert rows == [("fake/declared-claude", "fake", None)]
     finally:
         release.set()
         services.close()

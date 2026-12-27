@@ -27,6 +27,7 @@ class ModelSpecObject(ModelCapabilities):
     id: str
     provider: str
     name: str
+    accounts: list[str] = Field(default_factory=list)
     # The last availability verdict for this id, when a round has asked about it.
     probe: ProbeState | None = None
     # The gateway's own verdict: the station answered 404/410 for every
@@ -76,7 +77,14 @@ def list_model_specs(services: ServicesDep) -> ModelSpecList:
     `levels` is the free lane's token ladder (what a budget-driven model
     offers); each model carries its own `efforts` when it has a menu.
     """
-    return ModelSpecList(levels=_levels(), data=_model_objects(services, services.registry.catalog()))
+    return ModelSpecList(levels=_levels(), data=_model_objects(services, _lane_specs(services)))
+
+
+def _lane_specs(services) -> list[ModelSpec]:
+    out: list[ModelSpec] = []
+    for _pid, provider in services.registry.ordered_providers():
+        out.extend(provider.specs().values())
+    return out
 
 
 def _levels() -> list[EffortOption]:
@@ -95,15 +103,15 @@ def _levels() -> list[EffortOption]:
 def _model_objects(services, specs: Iterable[ModelSpec]) -> list[ModelSpecObject]:
     data: list[ModelSpecObject] = []
     for spec in specs:
-        # The row is named by the id the catalogue advertises (a Qoder
-        # display name); probe verdicts and dead models are kept by the
-        # lane's own key, which is what ``spec.id`` carries here.
         public = services.registry.public_id(spec.provider, spec.id)
+        scoped = services.registry.scope_models_by_provider
+        advertised = f"{spec.provider}/{public}" if scoped else public
         data.append(
             ModelSpecObject(
-                id=public,
+                id=advertised,
                 provider=spec.provider,
                 name=spec.name or public,
+                accounts=services.registry.pool_accounts(spec.provider, spec.id) if scoped else [],
                 **model_capabilities(spec).model_dump(),
                 probe=_probe_state(services, spec.id),
                 unavailable=services.registry.dead_models.is_dead(spec.provider, spec.id),

@@ -229,7 +229,7 @@ def test_a_404_from_the_pool_bans_the_id() -> None:
     assert registry.dead_models.is_dead("gone", "m")
     # The catalogue still lists it: a client that cached the id must not be
     # told it never existed, only that it cannot be answered right now.
-    assert "m" in dict(registry.model_ids())
+    assert any(name.endswith("/m") or name == "m" for name in dict(registry.model_ids()))
 
 
 def test_a_banned_id_is_refused_without_asking_upstream() -> None:
