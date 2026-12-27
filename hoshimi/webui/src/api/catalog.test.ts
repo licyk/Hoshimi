@@ -9,7 +9,7 @@ import { useAuthStore } from '@/stores/auth';
 import type { S } from '@/api/types';
 
 const model = (id: string, provider = 'fast'): S['ModelSpecObject'] => ({
-  id, provider, name: id, free: null, efforts: [], wire: 'chat', vision: false, reasoning: false, tools: null,
+  id, provider, name: id, accounts: [], free: null, efforts: [], wire: 'chat', vision: false, reasoning: false, tools: null,
   context_window: 0, max_output: 0, can_disable_thinking: true, region_sensitive: false, effort_default: null, probe: null, unavailable: false,
 });
 const event = (value: unknown, ending = '\r\n\r\n') => new TextEncoder().encode(`data: ${JSON.stringify(value)}${ending}`);
@@ -100,6 +100,15 @@ describe('incremental provider catalogues', () => {
     expect(findModelSpec(models, 'org/model')).toBe(nested);
     expect(findModelSpec(models, 'openai/missing')).toBeUndefined();
     expect(modelKey(prefixed)).toBe('buddy/openai/missing');
+  });
+
+  it('keeps pooled provider/model ids unmodified and resolves bare names to their pool', () => {
+    const pooled = [model('openai/glm-5.3', 'openai'), model('buddy/glm-5.3', 'buddy'), model('org/model', 'openai')];
+    expect(modelKey(pooled[0])).toBe('openai/glm-5.3');
+    expect(modelKey(pooled[2])).toBe('openai/org/model');
+    expect(findModelSpec(pooled, 'openai/glm-5.3')).toBe(pooled[0]);
+    expect(findModelSpec(pooled, 'glm-5.3')).toBe(pooled[0]);
+    expect(findModelSpec(pooled, 'openai/org/model')).toBe(pooled[2]);
   });
 
   it('sends the tool key and opens login for management authentication failures', async () => {

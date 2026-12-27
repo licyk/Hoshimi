@@ -2863,6 +2863,8 @@ export interface components {
         };
         /** ModelObject */
         ModelObject: {
+            /** Accounts */
+            accounts: string[];
             /**
              * Can Disable Thinking
              * @default true
@@ -2938,6 +2940,8 @@ export interface components {
         };
         /** ModelSpecObject */
         ModelSpecObject: {
+            /** Accounts */
+            accounts: string[];
             /**
              * Can Disable Thinking
              * @default true
@@ -3035,7 +3039,9 @@ export interface components {
          * Notice
          * @description Something about how a reply was made: ``image-described`` (by ``model``), ``image-omitted``, ``image-refused`` (by ``model``),
          *     ``tools-unsupported`` (``model`` makes no tool calls), ``review-stopped`` (the reviewer denied ``name`` of its calls, and it was
-         *     stopped), or ``step-limit`` (kept on replies from before rounds of tool calls were unlimited: the reply spent its ``name`` rounds).
+         *     stopped), ``model-changed`` (a model or effort picked while the reply was running applies from its next model request:
+         *     ``model`` is that model and ``name`` the effort level, empty for auto), or ``step-limit`` (kept on replies from before
+         *     rounds of tool calls were unlimited: the reply spent its ``name`` rounds).
          */
         Notice: {
             /** Kind */
@@ -3465,6 +3471,11 @@ export interface components {
             model_api_key_configured: boolean;
             /** Port */
             port: number;
+            /**
+             * Scope Models By Provider
+             * @default true
+             */
+            scope_models_by_provider: boolean;
             /**
              * Stats Auto Clean
              * @default true

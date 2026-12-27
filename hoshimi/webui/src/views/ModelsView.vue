@@ -22,6 +22,7 @@ interface Row {
   key: string;
   id: string;
   owner: string;
+  accounts: string[];
   name: string;
   vision: boolean;
   reasoning: boolean;
@@ -39,6 +40,7 @@ const rows = computed<Row[]>(() => (models.data.value?.data ?? []).map((s) => ({
   key: modelKey(s),
   id: s.id,
   owner: s.provider,
+  accounts: s.accounts ?? [],
   name: s.name,
   vision: s.vision,
   reasoning: s.reasoning,
@@ -58,7 +60,7 @@ const visible = computed(() => {
   const q = query.value.trim().toLowerCase();
   return rows.value.filter(
     (r) =>
-      (!q || r.id.toLowerCase().includes(q) || r.owner.toLowerCase().includes(q) || r.name.toLowerCase().includes(q)) &&
+      (!q || r.id.toLowerCase().includes(q) || r.owner.toLowerCase().includes(q) || r.name.toLowerCase().includes(q) || r.accounts.some((a) => a.toLowerCase().includes(q))) &&
       (!owner.value || r.owner === owner.value) &&
       (!state.value || (state.value === 'none' ? !r.state : r.state === state.value)),
   );
@@ -178,7 +180,12 @@ const tableValue = (m: Row, key: string): unknown => (key === 'state' ? stateVal
             </span>
           </span>
         </template>
-        <template #cell-owner="{ row }"><span class="text muted">{{ displayName(row.owner) || row.owner || '—' }}</span></template>
+        <template #cell-owner="{ row }">
+          <span class="owner-cell">
+            <span class="text muted">{{ displayName(row.owner) || row.owner || '—' }}</span>
+            <span v-if="row.accounts.length" class="type-body-small muted sub-text" :title="row.accounts.join(', ')">{{ t('models.poolAccounts', { accounts: row.accounts.join(', ') }) }}</span>
+          </span>
+        </template>
         <template #cell-context="{ row }">{{ contextWindow(row.context) || '—' }}</template>
         <template #cell-caps="{ row }">
           <span class="caps">
@@ -220,6 +227,8 @@ const tableValue = (m: Row, key: string): unknown => (key === 'state' ? stateVal
 }
 .skeletons { display: flex; flex-direction: column; gap: var(--app-space-1); }
 .name-cell { display: flex; flex-direction: column; min-width: 0; }
+.owner-cell { display: flex; flex-direction: column; min-width: 0; }
+.sub-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sub { display: flex; align-items: center; gap: var(--app-space-2); min-width: 0; }
 .verdict { flex: none; }
 .text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

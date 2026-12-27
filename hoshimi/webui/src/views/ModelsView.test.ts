@@ -14,7 +14,7 @@ vi.mock('@/api/queries/app', async (original) => ({
 }));
 
 const model = (id: string, provider: string, context: number) => ({
-  id, provider, name: id, wire: 'chat', vision: provider === 'openai', reasoning: false, tools: null,
+  id, provider, name: id, accounts: [], wire: 'chat', vision: provider === 'openai', reasoning: false, tools: null,
   context_window: context, max_output: 0, free: null, efforts: [], probe: null, unavailable: false,
 });
 const providers = [

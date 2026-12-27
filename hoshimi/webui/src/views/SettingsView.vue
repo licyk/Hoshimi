@@ -224,6 +224,7 @@ async function copy(text: string) {
             :no-matches="t('models.none')"
           />
           <p class="type-body-small muted">{{ t('settings.defaultModelHelp') }}</p>
+          <Switch :model-value="s.server.scope_models_by_provider ?? true" :label="t('settings.scopeModelsByProvider')" :supporting-text="t('settings.scopeModelsByProviderHelp')" @update:model-value="save({ server: { scope_models_by_provider: $event } })" />
         </PageSection>
         <PageSection :title="t('settings.history')" :subtitle="t('settings.historyHint')">
           <Switch :model-value="s.server.stats_auto_clean" :label="t('settings.autoClean')" :supporting-text="t('settings.autoCleanHelp')" @update:model-value="save({ server: { stats_auto_clean: $event } })" />

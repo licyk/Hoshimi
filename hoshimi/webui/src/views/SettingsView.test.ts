@@ -8,7 +8,7 @@ const state = vi.hoisted(() => ({ update: vi.fn() }));
 const route = reactive({ query: {} as Record<string, string> });
 const settings = ref({
   data_dir: '/data', config_path: '/data/config.json', restart_required: false, network: { mode: 'auto', proxy_configured: false, system_proxy: false }, providers: [],
-  server: { host: '127.0.0.1', port: 10600, allow_cidrs: ['10.0.0.0/8'], allow_hosts: [], allow_origins: [], auto_checkin: true, auto_refresh: true, default_model: null, access_token_configured: false, model_api_key_configured: false, strict_port: false, stats_auto_clean: true, stats_keep_days: 90 },
+  server: { host: '127.0.0.1', port: 10600, allow_cidrs: ['10.0.0.0/8'], allow_hosts: [], allow_origins: [], auto_checkin: true, auto_refresh: true, scope_models_by_provider: true, default_model: null, access_token_configured: false, model_api_key_configured: false, strict_port: false, stats_auto_clean: true, stats_keep_days: 90 },
   listening: { host: '127.0.0.1', port: 10601, requested_port: 10600, fallback: true },
   playground: { system_prompt: '', title_model: '', vision_model: 'auto', tools: ['read'], workspace: '', workspace_path: '/data/workspace', approval: 'review', review_model: '', shell: 'auto', shell_in_effect: 'bash', shells: ['bash', 'sh'], command_timeout_minutes: 10, search: {} as Record<string, unknown>, auto_compact: true, compact_threshold: 0.85, compact_model: '' },
 });
@@ -72,6 +72,15 @@ describe('settings', () => {
     await prompt.setValue('Answer briefly.');
     await prompt.trigger('change');
     expect(state.update.mock.calls[0][0]).toEqual({ playground: { system_prompt: 'Answer briefly.' } });
+  });
+
+  it('switches provider-scoped model pools on by default and saves when turned off', async () => {
+    settings.value.server.scope_models_by_provider = true;
+    const w = mount(SettingsView, { global: { plugins: [createPinia()] } });
+    const toggle = w.findAll('.switch').find((s) => s.text() === 'Distinguish same-named models by provider')!;
+    expect(toggle.attributes('aria-pressed')).toBe('true');
+    await toggle.trigger('click');
+    expect(state.update.mock.calls[0][0]).toEqual({ server: { scope_models_by_provider: false } });
   });
 
   it('turns tools on one by one, in their order, for every chat, and sets when they ask first', async () => {
