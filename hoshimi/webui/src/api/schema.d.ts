@@ -3469,13 +3469,14 @@ export interface components {
             host: string;
             /** Model Api Key Configured */
             model_api_key_configured: boolean;
+            /**
+             * Model Catalog Scope
+             * @default provider
+             * @enum {string}
+             */
+            model_catalog_scope: "provider" | "account" | "bare";
             /** Port */
             port: number;
-            /**
-             * Scope Models By Provider
-             * @default true
-             */
-            scope_models_by_provider: boolean;
             /**
              * Stats Auto Clean
              * @default true

@@ -163,6 +163,18 @@ function setSearchKey(engine: string, value: string) {
   saveSearch({ keys });
 }
 const locale = computed({ get: () => prefs.prefs.locale, set: (v: string | null) => (prefs.prefs.locale = (v ?? 'auto') as typeof prefs.prefs.locale) });
+// Model catalogues: how a lane's pool is advertised. Provider scope keeps one
+// pooled row per provider; account scope tags each enabled account as a source
+// (never a lock); bare scope is the legacy bare-first listing.
+const modelScopeOptions = computed(() => [
+  { value: 'provider', label: t('settings.modelScope.provider'), description: t('settings.modelScopeHelp.provider') },
+  { value: 'account', label: t('settings.modelScope.account'), description: t('settings.modelScopeHelp.account') },
+  { value: 'bare', label: t('settings.modelScope.bare'), description: t('settings.modelScopeHelp.bare') },
+]);
+const modelScope = computed({
+  get: () => s.value?.server.model_catalog_scope ?? 'provider',
+  set: (value: string | null) => save({ server: { model_catalog_scope: value || 'provider' } }),
+});
 
 // Automation
 const checkin = computed(() => channels.data.value?.checkin);
@@ -224,7 +236,8 @@ async function copy(text: string) {
             :no-matches="t('models.none')"
           />
           <p class="type-body-small muted">{{ t('settings.defaultModelHelp') }}</p>
-          <Switch :model-value="s.server.scope_models_by_provider ?? true" :label="t('settings.scopeModelsByProvider')" :supporting-text="t('settings.scopeModelsByProviderHelp')" @update:model-value="save({ server: { scope_models_by_provider: $event } })" />
+          <SelectField v-model="modelScope" :label="t('settings.modelScopeLabel')" :options="modelScopeOptions" />
+          <p class="type-body-small muted">{{ t('settings.modelScopeNote') }}</p>
         </PageSection>
         <PageSection :title="t('settings.history')" :subtitle="t('settings.historyHint')">
           <Switch :model-value="s.server.stats_auto_clean" :label="t('settings.autoClean')" :supporting-text="t('settings.autoCleanHelp')" @update:model-value="save({ server: { stats_auto_clean: $event } })" />

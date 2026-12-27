@@ -25,7 +25,21 @@ export function findModelSpec(models: S['ModelSpecObject'][], id: string | null)
   if (qualified) return qualified;
   const separator = id.indexOf('/');
   if (separator > 0 && models.some((model) => model.provider === id.slice(0, separator))) {
-    return models.find((model) => model.provider === id.slice(0, separator) && model.id === id);
+    const provider = id.slice(0, separator);
+    const rows = models.filter((model) => model.provider === provider);
+    const exact = rows.find((model) => model.id === id);
+    if (exact) return exact;
+    const parts = id.split('/');
+    if (parts.length > 2) {
+      // Saved under account scope, listed in provider scope: drop the
+      // account segment and match that provider's pooled row.
+      const pooled = `${provider}/${parts.at(-1)}`;
+      return rows.find((model) => modelKey(model) === pooled);
+    }
+    // Saved under provider scope, listed in account scope: any account
+    // row of the same model shows it; requests still pick pool-wide.
+    const tail = id.slice(separator + 1);
+    return rows.find((model) => model.id.split('/').length > 2 && model.id.split('/').at(-1) === tail);
   }
   return models.find((model) => model.id === id || (!!model.provider && modelKey(model) === `${model.provider}/${id}`));
 }

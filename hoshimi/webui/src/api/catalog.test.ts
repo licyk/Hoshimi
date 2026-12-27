@@ -111,6 +111,12 @@ describe('incremental provider catalogues', () => {
     expect(findModelSpec(pooled, 'openai/org/model')).toBe(pooled[2]);
   });
 
+  it('falls back from account-tagged ids to the provider row of the same model', () => {
+    const rows = [model('fake/acc-a/m', 'fake'), model('fake/acc-b/m', 'fake')];
+    expect(findModelSpec(rows, 'fake/acc-b/m')).toBe(rows[1]);
+    expect(findModelSpec(rows, 'fake/m')).toBe(rows[0]);
+  });
+
   it('sends the tool key and opens login for management authentication failures', async () => {
     useAuthStore().setToken('tool');
     const fetch = vi.fn().mockResolvedValue(new Response('{"code":"auth_required"}', { status: 401 }));
