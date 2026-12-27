@@ -62,20 +62,22 @@ MESSAGE_LIMIT = 300
 CHECKIN_INTERVAL_SECONDS = 24 * 60 * 60
 """One sweep a day is enough; the window is a calendar day, not a rolling 24h."""
 
-BALANCE_INTERVAL_SECONDS = 30 * 60
+BALANCE_INTERVAL_SECONDS = 5 * 60
 """How often the balance timer re-reads what each account still has.
 
 A balance query is a round trip to the station per account, and stations
-throttle exactly that. Half an hour is fast enough to notice an account
-running dry and slow enough that an idle gateway costs a handful of requests
-an hour.
+throttle exactly that. Five minutes is fast enough that an operator watching
+the channel page sees an account's quota move and slow enough that an idle
+gateway costs a handful of requests an hour.
 """
 
-BALANCE_STALE_AFTER_SECONDS = 5 * 60
+BALANCE_STALE_AFTER_SECONDS = BALANCE_INTERVAL_SECONDS + 60
 """A reading older than this is shown as stale rather than as current.
 
-The same window the passive quota store uses: a number an operator cannot
-trust to still be true is worth showing only when it says so.
+One interval plus a minute's slack: a reading inside the normal refresh
+cadence is never labelled stale (which would make a watching page ask for
+extra refreshes the timer is about to do anyway), while a round that failed
+or never ran still shows its age.
 """
 
 BALANCE_FIRST_DELAY_SECONDS = 2

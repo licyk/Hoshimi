@@ -13,7 +13,7 @@ import pytest
 from hoshimi.api.app import create_app
 from hoshimi.core.config import ProviderConfig, Settings, save_settings
 from hoshimi.core.context import build_services
-from hoshimi.core.credits import BALANCE_FIRST_DELAY_SECONDS, BALANCE_STALE_AFTER_SECONDS, FIRST_CHECKIN_DELAY_SECONDS, CheckinStore, CreditsService
+from hoshimi.core.credits import BALANCE_FIRST_DELAY_SECONDS, BALANCE_INTERVAL_SECONDS, BALANCE_STALE_AFTER_SECONDS, FIRST_CHECKIN_DELAY_SECONDS, CheckinStore, CreditsService
 from hoshimi.core.providers.base import Account, BalanceOutcome, Provider
 from hoshimi.core.registry import Registry
 
@@ -52,6 +52,35 @@ def test_reading_the_snapshot_asks_no_station() -> None:
 
     assert rows == [] and at == 0.0
     assert lane.calls == [], "a page open spent a round trip per account"
+
+
+def test_the_refresh_interval_is_five_minutes_and_stale_follows_it() -> None:
+    assert BALANCE_INTERVAL_SECONDS == 5 * 60
+    # Never mark a reading stale before the next scheduled round has had its chance to run.
+    assert BALANCE_STALE_AFTER_SECONDS > BALANCE_INTERVAL_SECONDS
+
+
+def test_the_timer_waits_the_balance_interval_between_rounds(monkeypatch: pytest.MonkeyPatch) -> None:
+    lane = _Lane("buddy", 500)
+    service = _service(lane)
+    rounds: list[int] = []
+    monkeypatch.setattr(service, "refresh_balances", lambda provider_id=None: (rounds.append(len(rounds)), ([], 1.0))[1])
+    waits: list[float] = []
+
+    class _Stop:
+        def is_set(self) -> bool:
+            return len(rounds) >= 3
+
+        def wait(self, seconds: float) -> bool:
+            waits.append(seconds)
+            return len(rounds) >= 3
+
+    monkeypatch.setattr(service, "_balance_stop", _Stop())
+    service._balance_loop()
+    assert len(rounds) == 3
+    assert waits[0] == BALANCE_FIRST_DELAY_SECONDS
+    assert all(w == BALANCE_INTERVAL_SECONDS for w in waits[1:])
+    assert len(waits) >= 3
 
 
 def test_a_refresh_round_is_what_asks_the_stations() -> None:
