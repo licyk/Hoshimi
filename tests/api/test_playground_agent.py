@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -600,6 +601,186 @@ def test_command_timeout_setting_applies_to_new_commands_and_old_histories_repla
     assert names == ["exec_command", "write_stdin"]
     shell_call = next(m for m in replayed if m["role"] == "assistant")["tool_calls"][0]
     assert json.loads(shell_call["function"]["arguments"]) == {"cmd": "ls -la"}
+
+
+# -- switching model and effort while a reply runs ------------------------------------------ #
+class SwitchingProvider(AgentProvider):
+    """Two models: `agent` (tools, effort low/high) and `agent-2` (tools), plus `plain` (no tools).
+    A call whose last user message says ``gate:<file>`` waits until ``gate/<file>`` exists before answering,
+    so a test can change the model or effort while that round's tool call runs."""
+
+    def __init__(self, gate_dir: Path) -> None:
+        super().__init__()
+        self.gate_dir = gate_dir
+
+    def fallback_models(self) -> list[str]:
+        return ["agent", "agent-2", "plain"]
+
+    def specs(self) -> dict[str, ModelSpec]:
+        one = ModelSpec(id="agent", provider="fake", name="agent", context_window=100_000, efforts=("low", "high"), effort_patch={"reasoning_effort": "$effort"}, tools=True)
+        two = ModelSpec(id="agent-2", provider="fake", name="agent-2", context_window=32_000, efforts=("low", "high"), effort_patch={"reasoning_effort": "$effort"}, tools=True)
+        plain = ModelSpec(id="plain", provider="fake", name="plain", context_window=64_000, tools=False)
+        return {"agent": one, "agent-2": two, "plain": plain}
+
+    def stream_raw(self, account: Account, model: str, body: dict[str, Any]) -> Iterator[dict[str, Any]]:
+        self.seen.append(json.loads(json.dumps(body)))
+        users = [m["content"] for m in body["messages"] if m["role"] == "user" and isinstance(m.get("content"), str)]
+        gate = next((u.split("gate:", 1)[1].strip() for u in reversed(users) if u.startswith("gate:")), None)
+        has_tool_result = any(m["role"] == "tool" for m in body["messages"])
+        if gate and not has_tool_result and body.get("tools"):
+            deadline = time.monotonic() + 15
+            while not (self.gate_dir / gate).exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            yield {"type": "tool_call_start", "id": "call_0", "name": "read", "arguments": '{"path": "a.txt"}', "index": 0}
+            yield {"type": "finish", "reason": "tool_calls"}
+            return
+        if model == "plain":
+            assert "tools" not in body, f"tools must not be offered to {model}"
+            assert not any(m["role"] == "tool" for m in body["messages"]), "tool messages must be replayed as text for a tool-less model"
+        yield {"type": "text_delta", "text": f"answered by {model}"}
+        yield {"type": "usage", "usage": {"prompt_tokens": 10, "completion_tokens": 2}}
+        yield {"type": "finish", "reason": "stop"}
+
+
+@pytest.fixture
+def switching(tmp_path: Path) -> tuple[Services, SwitchingProvider]:
+    gate = tmp_path / "gates"
+    gate.mkdir()
+    provider = SwitchingProvider(gate)
+    services = make_services(provider, playground_tools=["read"], playground_approval="full")
+    from hoshimi.core.registry import Registry
+
+    services.registry = Registry({"fake0": provider})
+    workspace = PlaygroundRunner(services).workspace()
+    workspace.mkdir(parents=True, exist_ok=True)
+    (workspace / "a.txt").write_text("hello\n", encoding="utf-8")
+    return services, provider
+
+
+def _run_reply_bg(services: Services, cid: str, question_id: str, model: str, effort: str) -> tuple[list[dict[str, Any]], threading.Event, threading.Thread]:
+    cancel = threading.Event()
+    collected: list[dict[str, Any]] = []
+
+    def run() -> None:
+        collected.extend(PlaygroundRunner(services).reply(cid, question_id, model=model, effort=effort, cancel=cancel))
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    return collected, cancel, t
+
+
+def _run_via_runtime(services: Services, cid: str, question_id: str, model: str, effort: str):
+    from hoshimi.api.routers.playground import _start
+
+    cancel = threading.Event()
+    runner = PlaygroundRunner(services)
+    run = _start(services, cid, "reply", runner.reply(cid, question_id, model=model, effort=effort, cancel=cancel), cancel)
+    return run
+
+
+def test_a_model_and_effort_picked_while_a_reply_runs_apply_on_its_next_model_request(switching: tuple[Services, SwitchingProvider], tmp_path: Path) -> None:
+    services, provider = switching
+    cid = services.conversations.create(model="agent", effort="low").id
+    question = services.conversations.add_message(cid, None, "user", "gate:g1")
+    assert question is not None
+    events, _cancel, thread = _run_reply_bg(services, cid, question.id, "agent", "low")
+    deadline = time.monotonic() + 5
+    while not provider.seen and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert provider.seen[0]["model"] == "agent" and provider.seen[0].get("reasoning_effort") == "low"
+
+    # Picked from another client (REST PATCH) while the reply runs.
+    services.conversations.update(cid, model="agent-2", effort="high")
+    (tmp_path / "gates" / "g1").touch()
+    thread.join(15)
+    assert not thread.is_alive()
+
+    assert len(provider.seen) == 2
+    assert provider.seen[0]["model"] == "agent" and provider.seen[0].get("reasoning_effort") == "low"
+    assert provider.seen[1]["model"] == "agent-2" and provider.seen[1].get("reasoning_effort") == "high"
+    assert {"kind": "model-changed", "model": "agent-2", "name": "high"} in [e["notice"] for e in events if e["type"] == "notice"]
+    reply = events[-1]["message"]
+    assert reply.model == "agent-2" and reply.effort == "high" and reply.status == "complete"
+
+    # The next new turn uses the chosen pair too.
+    q2 = services.conversations.add_message(cid, reply.id, "user", "next turn")
+    assert q2 is not None
+    list(PlaygroundRunner(services).reply(cid, q2.id, model="agent-2", effort="high"))
+    assert provider.seen[-1]["model"] == "agent-2" and provider.seen[-1].get("reasoning_effort") == "high"
+
+
+def test_only_effort_changed_mid_reply_keeps_the_model(switching: tuple[Services, SwitchingProvider], tmp_path: Path) -> None:
+    services, provider = switching
+    cid = services.conversations.create(model="agent", effort="low").id
+    question = services.conversations.add_message(cid, None, "user", "gate:g2")
+    assert question is not None
+    _, _cancel, thread = _run_reply_bg(services, cid, question.id, "agent", "low")
+    deadline = time.monotonic() + 5
+    while not provider.seen and time.monotonic() < deadline:
+        time.sleep(0.02)
+    services.conversations.update(cid, effort="high")
+    (tmp_path / "gates" / "g2").touch()
+    thread.join(15)
+    assert [b.get("reasoning_effort") for b in provider.seen] == ["low", "high"]
+    assert [b["model"] for b in provider.seen] == ["agent", "agent"]
+
+
+def test_a_switch_made_after_the_last_model_request_is_kept_for_the_next_turn(switching: tuple[Services, SwitchingProvider], tmp_path: Path) -> None:
+    # If the reply is stopped after the choice was made but before another sampling step, the
+    # conversation already holds the choice and the next turn uses it; the reply itself reports
+    # the model that actually sampled it.
+    services, _provider = switching
+    cid = services.conversations.create(model="agent", effort="low").id
+    question = services.conversations.add_message(cid, None, "user", "first")
+    assert question is not None
+    reply = list(PlaygroundRunner(services).reply(cid, question.id, model="agent", effort="low"))[-1]["message"]
+    assert reply.status == "complete" and reply.model == "agent"
+
+    q2 = services.conversations.add_message(cid, reply.id, "user", "gate:g3")
+    assert q2 is not None
+    _provider = switching[1]
+    run = _run_via_runtime(services, cid, q2.id, "agent", "low")
+    deadline = time.monotonic() + 5
+    while not _provider.seen or len(_provider.seen) < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    services.conversations.update(cid, model="agent-2", effort="high")
+    run.stop()
+    (tmp_path / "gates" / "g3").touch()
+    run.join(15)
+    assert not run.thread.is_alive()
+    assert services.conversations.get(cid).model == "agent-2"  # type: ignore[union-attr]
+    # The unfinished message settles as stopped with the model that started it.
+    stopped = services.conversations.get(cid).messages[-1]  # type: ignore[union-attr]
+    assert stopped.status == "stopped" and stopped.model == "agent"
+
+
+def test_switching_mid_reply_to_a_model_without_tools_sends_text_history_and_no_tools(switching: tuple[Services, SwitchingProvider], tmp_path: Path) -> None:
+    services, provider = switching
+    cid = services.conversations.create(model="agent", effort="low").id
+    question = services.conversations.add_message(cid, None, "user", "gate:g4")
+    assert question is not None
+    events, _cancel, thread = _run_reply_bg(services, cid, question.id, "agent", "low")
+    deadline = time.monotonic() + 5
+    while not provider.seen and time.monotonic() < deadline:
+        time.sleep(0.02)
+    services.conversations.update(cid, model="plain")
+    (tmp_path / "gates" / "g4").touch()
+    thread.join(15)
+    assert not thread.is_alive()
+    assert len(provider.seen) == 2 and provider.seen[1]["model"] == "plain"
+    assert "tools" not in provider.seen[1]
+    assert {"kind": "model-changed", "model": "plain", "name": ""} in [e["notice"] for e in events if e["type"] == "notice"]
+
+
+def test_retry_with_a_chosen_model_is_not_overwritten_by_the_conversations_default(switching: tuple[Services, SwitchingProvider]) -> None:
+    services, provider = switching
+    cid = services.conversations.create(model="agent", effort="low").id
+    question = services.conversations.add_message(cid, None, "user", "hello")
+    assert question is not None
+    # A retry explicitly asks for agent-2 while the conversation's default stays agent.
+    events = list(PlaygroundRunner(services).reply(cid, question.id, model="agent-2", effort="high"))
+    assert events[-1]["message"].model == "agent-2"
+    assert provider.seen[-1]["model"] == "agent-2" and provider.seen[-1].get("reasoning_effort") == "high"
 
 
 # -- steering ------------------------------------------------------------------------------ #

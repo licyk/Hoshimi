@@ -199,6 +199,10 @@ class ConversationStore:
             changes["title_state"] = title_state or "user"
         elif title_state is not None:
             changes["title_state"] = title_state
+        if model is not None or effort is not None:
+            row = self._db.fetchone("SELECT model_rev FROM conversations WHERE id = ?", (conversation_id,))
+            if row is not None:
+                changes["model_rev"] = int(row["model_rev"]) + 1
         if model is not None:
             changes["model"] = model
         if effort is not None:
@@ -333,6 +337,15 @@ class ConversationStore:
             changes["steps"] = json.dumps(steps, ensure_ascii=False)
         assignments = ", ".join(f"{column} = ?" for column in changes)
         self._db.execute(f"UPDATE chat_messages SET {assignments} WHERE id = ?", (*changes.values(), message_id))
+
+    def update_message_selection(self, message_id: str, *, model: str, effort: str) -> None:
+        """Record which model and effort last sampled for a reply that switched partway."""
+        self._db.execute("UPDATE chat_messages SET model = ?, effort = ? WHERE id = ?", (model, effort, message_id))
+
+    def selection(self, conversation_id: str) -> tuple[str, str, int] | None:
+        """``(model, effort, model_rev)`` set on the conversation now; read before each sampling step of a reply."""
+        row = self._db.fetchone("SELECT model, effort, model_rev FROM conversations WHERE id = ?", (conversation_id,))
+        return (str(row["model"] or ""), str(row["effort"] or ""), int(row["model_rev"])) if row is not None else None
 
     def remove_leaf(self, message_id: str) -> bool:
         """Take back a message nothing follows (a checkpoint whose compaction failed); the path on screen ends at its parent again."""

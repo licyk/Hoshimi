@@ -69,7 +69,7 @@ import re
 import threading
 import time
 import uuid
-from collections.abc import Generator, Iterator
+from collections.abc import Callable, Generator, Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -156,7 +156,8 @@ def event(kind: str, **fields: Any) -> dict[str, Any]:
     - ``user``: the question as kept (``message``), sent first;
     - ``assistant``: the reply as filed, before its first word (``message``);
     - ``stage``: what is happening before the reply starts (``stage``: ``describing``, with ``model``);
-    - ``notice``: something the reader should know about this reply (``notice``);
+    - ``notice``: something the reader should know about this reply (``notice``), including
+      ``model-changed`` when a model or effort chosen mid-reply takes over on the next model request;
     - ``delta``: more of the reply (``text``);
     - ``reasoning``: more of what the model reasons before it answers (``text``), for a model that shows it;
     - ``tool``: a tool call as it now stands (``step``, a tool step; the page replaces the one with its ``id``);
@@ -205,6 +206,22 @@ class Live:
     def compactable(self) -> bool:
         """Whether there is anything before the question to summarise."""
         return any(m is not self.system and m is not self.question for m in self.messages)
+
+
+@dataclass
+class AgentState:
+    """The model, effort and tool set of a reply under way, updated when a choice made mid-reply applies."""
+
+    model: str
+    effort: str
+    tools: list[Tool]
+    model_rev: int
+    tools_forced_off: bool = False
+    history_plain: bool = False
+
+    @property
+    def offered_tools(self) -> list[Tool]:
+        return [] if self.tools_forced_off else self.tools
 
 
 @dataclass
@@ -358,6 +375,41 @@ def call_result(step: dict[str, Any]) -> str:
         # The reviewer's denial says why; the user's is the usual words.
         return step["output"] or DENIED_CALL
     return step["output"] or "(no output)"
+
+
+def _has_tool_calls(messages: list[dict[str, Any]]) -> bool:
+    return any(m.get("role") == "tool" or (m.get("role") == "assistant" and m.get("tool_calls")) for m in messages)
+
+
+def _messages_without_tools(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A transcript holding native ``tool_calls`` turned into plain text for a model given no tools."""
+    out: list[dict[str, Any]] = []
+    i = 0
+    while i < len(messages):
+        m = messages[i]
+        if m.get("role") == "assistant" and m.get("tool_calls"):
+            pieces = []
+            content = m.get("content")
+            if isinstance(content, str) and content.strip():
+                pieces.append(content)
+            i += 1
+            results: dict[str, str] = {}
+            while i < len(messages) and messages[i].get("role") == "tool":
+                tm = messages[i]
+                results[str(tm.get("tool_call_id") or "")] = str(tm.get("content") or "(no output)")
+                i += 1
+            for call in m["tool_calls"]:
+                fn = call.get("function", {})
+                name, args = fn.get("name", ""), fn.get("arguments", "{}")
+                pieces.append(f"[Called {name}({args}); it gave:]\n{results.get(str(call.get('id')), '(no output)')}")
+            out.append({"role": "assistant", "content": "\n\n".join(pieces)})
+            continue
+        if m.get("role") == "tool":
+            out.append({"role": "user", "content": f"[Tool result:]\n{m.get('content') or '(no output)'}"})
+        else:
+            out.append(m)
+        i += 1
+    return out
 
 
 def replay(message: ChatMessage, *, tools: bool, from_round: int = 0) -> list[dict[str, Any]]:
@@ -683,7 +735,12 @@ class PlaygroundRunner:
         status: Status = "complete"
         error = ""
 
+        initial_rev = self.store.selection(conversation_id)
+        initial_tools = self.tools(conversation, model)
+        agent = AgentState(model, effort, initial_tools, initial_rev[2] if initial_rev is not None else 0)
+
         def settle(status: Status, error: str = "") -> None:
+            self.store.update_message_selection(message.id, model=agent.model, effort=agent.effort)
             self.store.finish_message(
                 message.id,
                 content=run.text,
@@ -706,9 +763,8 @@ class PlaygroundRunner:
         try:
             yield event("assistant", message=message)
             try:
-                tools = self.tools(conversation, model)
                 spec = self.services.registry.spec(model)
-                if not tools and spec is not None and spec.tools is False and self.groups():
+                if not agent.tools and spec is not None and spec.tools is False and self.groups():
                     yield from notice({"kind": "tools-unsupported", "model": model})
                 describe = not self.sees_images(model)
                 for attempt in range(3):
@@ -716,17 +772,17 @@ class PlaygroundRunner:
                         describer = self.vision_model(besides=model)
                         if describer:
                             yield event("stage", stage="describing", model=describer)
-                    prepared = self.prepare(conversation, path, model, describe=describe, tools=bool(tools))
+                    prepared = self.prepare(conversation, path, agent.model, describe=describe, tools=bool(agent.offered_tools))
                     for item in prepared.notices:
                         yield from notice(item)
                     try:
-                        yield from self._agent(run, conversation_id, message.id, model, effort, prepared.messages, tools, cancel, opening=self._opening(path, model))
+                        yield from self._agent(run, conversation_id, message.id, agent, prepared.messages, cancel, opening=self._opening(path, model), emit=notice)
                         break
                     except HoshimiError as exc:
                         # A station that refuses tools, before a word of the reply: once more, without them.
-                        if tools and run.quiet and _TOOLS_REFUSAL.search(exc.message or str(exc)) and not overflowed(exc):
-                            tools = []
-                            yield from notice({"kind": "tools-unsupported", "model": model})
+                        if agent.offered_tools and run.quiet and _TOOLS_REFUSAL.search(exc.message or str(exc)) and not overflowed(exc):
+                            agent.tools_forced_off = True
+                            yield from notice({"kind": "tools-unsupported", "model": agent.model})
                             continue
                         # A station that refuses images, before a word of the reply: once more, with descriptions.
                         if not describe and prepared.images and run.quiet and _IMAGE_REFUSAL.search(exc.message or str(exc)) and not overflowed(exc):
@@ -769,46 +825,90 @@ class PlaygroundRunner:
         run: Run,
         conversation_id: str,
         message_id: str,
-        model: str,
-        effort: str,
+        agent: AgentState,
         messages: list[dict[str, Any]],
-        tools: list[Tool],
         cancel: threading.Event,
         *,
         opening: int | None = None,
+        emit: Callable[[dict[str, Any]], Iterator[dict[str, Any]]] | None = None,
     ) -> Iterator[dict[str, Any]]:
         """Rounds of streaming and calling, until a round calls nothing (and no message steers it on).
 
         The conversation is compacted as the reply begins and between its
-        rounds when it nears the model's window (see :meth:`budget`), and a
+        rounds when it nears the model's window (see :meth:`budget`), a model
+        or effort picked while the reply runs applies before its next model
+        request (or is already on the conversation for the next turn if no
+        further request runs), and a
         round the station refuses as too long is compacted and asked again:
         once with a summary, once more with long tool outputs cut.
         """
         ctx = self.context(conversation_id, cancel)
-        router = ApprovalRouter(self.services.agent.approvals, review=lambda request: self._review(model, request))
+        router = ApprovalRouter(self.services.agent.approvals, review=lambda request: self._review(agent.model, request))
         steering = self.services.agent.steering
-        if tools:
-            try:
-                ctx.workspace.mkdir(parents=True, exist_ok=True)
-            except OSError as exc:
-                logger.warning("could not create the workspace %s: %s", ctx.workspace, exc)
-            steering.open(conversation_id)
-        offered = {t.name: t for t in tools}
         live = Live(
             messages=messages,
-            definitions=[t.definition() for t in tools],
-            budget=self.budget(model),
+            definitions=[t.definition() for t in agent.offered_tools],
+            budget=self.budget(agent.model),
             system=messages[0] if messages and messages[0].get("role") == "system" else None,
             question=messages[-1] if messages and messages[-1].get("role") == "user" else None,
         )
         if opening:
             live.base, live.mark = opening, len(messages) - 1
 
+        def sync_tools_and_window() -> bool:
+            tools = agent.offered_tools
+            live.definitions = [t.definition() for t in tools]
+            live.budget = self.budget(agent.model)
+            if tools:
+                try:
+                    ctx.workspace.mkdir(parents=True, exist_ok=True)
+                except OSError as exc:
+                    logger.warning("could not create the workspace %s: %s", ctx.workspace, exc)
+                steering.open(conversation_id)
+            return bool(tools)
+
+        tools_open = sync_tools_and_window()
+
+        def apply_selection() -> list[dict[str, Any]]:
+            """Apply a model or effort picked during this reply before its next model request."""
+            nonlocal tools_open
+            current = self.store.selection(conversation_id)
+            if current is None or current[2] == agent.model_rev:
+                return []
+            new_model, new_effort, new_rev = current[0] or agent.model, current[1], current[2]
+            agent.model_rev = new_rev
+            if (new_model, new_effort) == (agent.model, agent.effort):
+                return []
+            model_changed = new_model != agent.model
+            agent.model, agent.effort = new_model, new_effort
+            target_spec = self.services.registry.spec(agent.model)
+            if new_effort and target_spec is not None and not target_spec.reasoning and not target_spec.efforts:
+                agent.effort = ""
+            # The last usage count belonged to the previous model's tokenizer and context.
+            live.base, live.mark = 0, None
+            conversation_now = self.store.get(conversation_id)
+            agent.tools = self.tools(conversation_now, agent.model) if conversation_now is not None else []
+            sync_tools_and_window()
+            notices: list[dict[str, Any]] = []
+            spec = self.services.registry.spec(agent.model)
+            if not agent.tools and spec is not None and spec.tools is False and self.groups() and model_changed:
+                notices.append({"kind": "tools-unsupported", "model": agent.model})
+            open_now = bool(agent.offered_tools)
+            if open_now and not tools_open:
+                steering.open(conversation_id)
+            elif not open_now and tools_open:
+                for text in (s.text for s in steering.close(conversation_id)):
+                    live.messages.append({"role": "user", "content": text})
+            tools_open = open_now
+            notices.append({"kind": "model-changed", "model": agent.model, "name": agent.effort})
+            return notices
+
         def compact(trigger: compaction.Trigger, round_: int) -> Generator[dict[str, Any], None, bool]:
-            rebuilt = yield from self._compact_live(run, message_id, live, model, cancel, trigger=trigger, round_=round_, tools=bool(tools))
+            rebuilt = yield from self._compact_live(run, message_id, live, agent.model, cancel, trigger=trigger, round_=round_, tools=bool(agent.offered_tools))
             if rebuilt is None:
                 return False
             live.messages, live.base, live.mark = rebuilt, 0, None
+            agent.history_plain = not agent.offered_tools
             return True
 
         def follow_up(round_: int) -> Generator[dict[str, Any], None, None]:
@@ -820,28 +920,40 @@ class PlaygroundRunner:
             record = compaction.last_done(run.steps)
             if record is not None:
                 # Asked again (without tools, or with descriptions) after compacting as it began: from the summary still.
-                live.messages, live.mark = self._assemble(live, record, run.steps, tools=bool(tools)), None
+                live.messages, live.mark = self._assemble(live, record, run.steps, tools=bool(agent.offered_tools)), None
+                agent.history_plain = not agent.offered_tools
             else:
                 yield from follow_up(0)
             while True:
+                for notice_item in apply_selection():
+                    if emit is not None:
+                        yield from emit(notice_item)
+                    else:
+                        yield event("notice", notice=notice_item)
+                if not agent.offered_tools and not agent.history_plain and _has_tool_calls(live.messages):
+                    # A model picked mid-reply makes no tool calls: send earlier calls as text,
+                    # as an ordinary tool-less model is sent them, rather than undeclared calls.
+                    live.messages = _messages_without_tools(live.messages)
+                    agent.history_plain = True
+                    live.base, live.mark = 0, None
                 counted = run.usage_rounds
                 retries = 0
                 while True:
                     try:
-                        calls = yield from self._stream(model, self._body(model, effort, live.messages, tools), run)
+                        calls = yield from self._stream(agent.model, self._body(agent.model, agent.effort, live.messages, agent.offered_tools), run)
                         break
                     except HoshimiError as exc:
                         # Too long for the model, before a word of this round: compacted, then with long outputs cut, then given up.
                         if not overflowed(exc) or run.said(run.round) or retries >= 2:
                             raise
                         retries += 1
-                        self._learn(model, exc)
-                        live.budget = self.budget(model)
+                        self._learn(agent.model, exc)
+                        live.budget = self.budget(agent.model)
                         if retries == 1 and live.compactable() and (yield from compact("overflow", run.round)):
                             continue
                         shorter = compaction.elide(live.messages, limit=compaction.TRANSCRIPT_OUTPUT_LIMIT, head=compaction.TRANSCRIPT_OUTPUT_LIMIT // 2)
                         if shorter == live.messages:
-                            raise HoshimiError(TOO_LONG.format(model=model)) from None
+                            raise HoshimiError(TOO_LONG.format(model=agent.model)) from None
                         live.messages, live.mark = shorter, None
                 said = "".join(s["text"] for s in run.steps if s["type"] == "text" and s["round"] == run.round)
                 turn: dict[str, Any] | None = None
@@ -860,15 +972,18 @@ class PlaygroundRunner:
                 yield event("usage", usage=run.usage(), window=live.budget.window, limit=live.budget.limit)
                 if not calls:
                     # A message sent as the model finished: it goes on, to answer it.
-                    waiting = steering.finish(conversation_id) if tools else []
+                    waiting = steering.finish(conversation_id) if agent.offered_tools else []
                     if not waiting:
                         return
+                    steering.close(conversation_id)
+                    tools_open = False
                     live.messages = answered
                     yield from follow_up(run.round + 1)
                     run.round += 1
                     yield from self._steer(run, message_id, waiting, live.messages)
                     continue
                 live.messages = answered
+                offered = {t.name: t for t in agent.offered_tools}
                 for index, step in enumerate(calls):
                     verdict = yield from self._call(run, step, offered.get(step["name"]), ctx, router, live.messages)
                     live.messages.append({"role": "tool", "tool_call_id": step["id"], "content": call_result(step)})
@@ -881,10 +996,9 @@ class PlaygroundRunner:
                     self.store.save_steps(message_id, run.steps, run.text)
                 yield from follow_up(run.round + 1)
                 run.round += 1
-                yield from self._steer(run, message_id, steering.take(conversation_id), live.messages)
+                yield from self._steer(run, message_id, steering.take(conversation_id) if agent.offered_tools else [], live.messages)
         finally:
-            if tools:
-                steering.close(conversation_id)
+            steering.close(conversation_id)
 
     @staticmethod
     def _spent(run: Run, live: Live) -> bool:

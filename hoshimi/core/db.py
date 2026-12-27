@@ -321,6 +321,11 @@ MIGRATIONS: list[str] = [
         found_at   REAL    NOT NULL
     );
     """,
+    # 14: a counter bumped whenever a conversation's model or effort is set, so a reply
+    # under way can tell a change made after it started from the values it started with.
+    """
+    ALTER TABLE conversations ADD COLUMN model_rev INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 
