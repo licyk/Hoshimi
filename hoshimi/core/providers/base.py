@@ -265,6 +265,34 @@ class BalanceOutcome:
         }
 
 
+def _window_ratio(window: QuotaWindow) -> float | None:
+    remaining = window.remaining
+    total = window.total
+    if remaining is not None and total is not None and total > 0:
+        return max(0.0, min(1.0, float(remaining) / float(total)))
+    if window.percent_used is not None:
+        return max(0.0, min(1.0, 1.0 - float(window.percent_used) / 100.0))
+    return None
+
+
+def balance_remaining_ratio(outcome: BalanceOutcome) -> float | None:
+    """The share of an account's allowance still left, or None when unknown.
+
+    Multi-window plans report their tightest window (a full weekly window
+    cannot be spent when the five-hour window is empty). Bare currency/credit
+    balances with no stated ceiling have no ratio, except an explicit ``0``
+    which still means exhausted.
+    """
+    if outcome.is_valid is False:
+        return None
+    ratios = [ratio for window in outcome.windows if (ratio := _window_ratio(window)) is not None]
+    if ratios:
+        return min(ratios)
+    if outcome.available is not None and outcome.available <= 0:
+        return 0.0
+    return None
+
+
 def _is_transient(exc: ProviderError) -> bool:
     """Is this the kind of refusal that time could change?
 
@@ -429,6 +457,9 @@ class Provider(ABC):
         # been served, so the pool takes turns instead of always starting over.
         self._rotation_cursor: str | None = None
         self._rotation_lock = threading.Lock()
+        # Optional read of cached balance outcomes (never queried on the turn
+        # hot path): attached by the registry when a credits service exists.
+        self.balance_reader: Callable[[str], list[BalanceOutcome]] | None = None
         # The placeholder a keyless lane falls back to when every configured
         # account is switched off; built once, on first need.
         self._public_account: Account | None = None
@@ -735,7 +766,7 @@ class Provider(ABC):
                 # id keeps the sentence it always gave.
                 raise ProviderError(401, f"Every account of provider {self.id!r} is switched off.")
             raise ProviderError(401, f"No accounts configured for provider {self.id!r}.")
-        candidates = self._rotated(candidates)
+        candidates = self._prioritize_by_balance(self._rotated(candidates))
 
         tried: set[str] = set()
         refreshed: set[str] = set()
@@ -1001,6 +1032,33 @@ class Provider(ABC):
         with self._rotation_lock:
             self._rotation_cursor = account_id
 
+    def _prioritize_by_balance(self, rotated: list[Account]) -> list[Account]:
+        """Stable-sort an already-rotated pool by remaining allowance tier and ratio.
+
+        Buckets: 0 = known positive ratio (higher ratio first), 1 = ratio unknown
+        (never treated as 0), 2 = known exhausted (ratio 0). Python's stable sort
+        keeps the rotated order inside equal buckets, so equal ratios still take
+        turns via ``_rotation_cursor``.
+        """
+        reader = self.balance_reader
+        if reader is None or len(rotated) < 2:
+            return rotated
+        try:
+            rows = {row.account: row for row in reader(self.id)}
+        except Exception as exc:  # noqa: BLE001 - balance hints are best-effort
+            logger.debug("%s: balance read for account order failed: %s", self.id, exc)
+            return rotated
+
+        def key(account: Account) -> tuple[int, float]:
+            outcome = rows.get(account.id)
+            ratio = balance_remaining_ratio(outcome) if outcome is not None else None
+            if ratio is None:
+                return (1, 0.0)
+            if ratio <= 0.0:
+                return (2, 0.0)
+            return (0, -round(ratio, 6))
+
+        return sorted(rotated, key=key)
     def _backoff(self, attempt: int, exc: ProviderError) -> None:
         """Wait before asking the same station again.
 

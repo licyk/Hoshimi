@@ -57,6 +57,9 @@ class Settings:
     # Ask PyPI whether a newer release exists (see hoshimi.core.updates). Off
     # for an install that should make no requests of its own.
     check_updates: bool = True
+    # Advertise pooled models as `provider/public` (one pool per provider, no bare-name
+    # duplicates) and prefer accounts with more remaining allowance inside each pool.
+    scope_models_by_provider: bool = True
     # Forget calls (and their captured payloads) older than stats_keep_days. Off keeps
     # everything forever; the file then only grows (see hoshimi.core.stats).
     stats_auto_clean: bool = True
@@ -190,6 +193,10 @@ def settings_from_dict(data: dict[str, Any], settings: Settings | None = None) -
         if not isinstance(server["check_updates"], bool):
             raise ValueError("server.check_updates must be true or false")
         settings.check_updates = server["check_updates"]
+    if "scope_models_by_provider" in server:
+        if not isinstance(server["scope_models_by_provider"], bool):
+            raise ValueError("server.scope_models_by_provider must be true or false")
+        settings.scope_models_by_provider = server["scope_models_by_provider"]
     if "strict_port" in server:
         if not isinstance(server["strict_port"], bool):
             raise ValueError("server.strict_port must be true or false")
@@ -358,6 +365,7 @@ def settings_to_dict(settings: Settings) -> dict[str, Any]:
             "auto_refresh": settings.auto_refresh,
             "auto_checkin": settings.auto_checkin,
             "check_updates": settings.check_updates,
+            **({"scope_models_by_provider": settings.scope_models_by_provider} if settings.scope_models_by_provider is not True else {}),
             "stats_auto_clean": settings.stats_auto_clean,
             "stats_keep_days": settings.stats_keep_days,
         },

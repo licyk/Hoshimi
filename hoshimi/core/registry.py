@@ -44,6 +44,8 @@ class Registry:
         self.client = client
         self.default_model = default_model
         self.dead_models = dead_models if dead_models is not None else DeadModelStore()
+        self.scope_models_by_provider: bool = True
+        self.balance_reader: Any = None
         self._inputs: dict[str, tuple[Any, Any]] = {}
         self.discovery = CatalogDiscovery()
         # The lane that last served a model, per model id. A request for a
