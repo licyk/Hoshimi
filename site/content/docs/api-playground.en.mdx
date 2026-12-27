@@ -97,7 +97,7 @@ curl -X POST $BASE/conversations \
 | Field | Effect |
 | --- | --- |
 | `title` | Your own title; a generated one never replaces it |
-| `model`, `effort` | What later sends use by default |
+| `model`, `effort` | What later sends use by default. If a reply is running, the change is applied **before that reply's next model sampling request** (the model request already in flight is unchanged); if the reply ends before then, it applies to the next turn |
 | `archived` | Archive (`true`) or restore (`false`). Sending a message also restores |
 | `current_leaf` | Show another version: a message id of this conversation (`400` otherwise) |
 | `approval` | Its approval mode (`auto` is taken as `workspace`); applies from the next tool call, even in a reply under way |
@@ -175,6 +175,8 @@ The response is `text/event-stream`. Each event is one `data:` line holding a JS
 | `usage` | `usage`, `window`, `limit` | After each round: what the reply has taken (as in the message's `usage`), the model's window, and where the conversation is compacted |
 | `compaction` | `step` | The conversation being compacted; replace the step with the same `id` |
 | `done` | `message` | Last: the reply as kept, with its `status` and `error` |
+
+`notice.kind` values on `notice` events include `image-described`, `image-omitted`, `image-refused`, `tools-unsupported`, `review-stopped`, and `model-changed` (sent when a model or effort chosen via `PATCH` mid-reply applies before the next model sampling request: `model` is the model now in use and `name` the effort, empty for automatic).
 
 `reasoning` and `delta` add to the last step when it is of their kind, and start a new step otherwise. While nothing else comes (a tool runs, or waits for approval), a comment line `: ping` goes out every 2 seconds; skip lines that start with `:`.
 

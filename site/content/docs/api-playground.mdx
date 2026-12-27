@@ -97,7 +97,7 @@ curl -X POST $BASE/conversations \
 | 字段 | 作用 |
 | --- | --- |
 | `title` | 你自己的标题，之后不会被生成的标题替换 |
-| `model`、`effort` | 之后发送时默认使用的值 |
+| `model`、`effort` | 之后发送时默认使用的值；若当前有回复正在运行，此更改在该回复**下一次模型采样请求前**应用（当前进行中的模型请求不变），若回复在此之前结束则作用于下一轮发送 |
 | `archived` | 归档（`true`）或恢复（`false`）。发送消息也会恢复 |
 | `current_leaf` | 切换显示的版本：必须是该对话中的消息 ID（否则返回 `400`） |
 | `approval` | 该对话的审批模式（`auto` 按 `workspace` 处理）；从下一次工具调用起生效，正在进行的回复也一样 |
@@ -175,6 +175,8 @@ curl -N -X POST $BASE/conversations/$CID/messages \
 | `usage` | `usage`、`window`、`limit` | 每轮之后：回复目前的用量（同消息的 `usage`）、模型窗口大小以及压缩阈值 |
 | `compaction` | `step` | 正在进行的压缩；用相同 `id` 替换该步骤 |
 | `done` | `message` | 最后发送：保存后的回复，含 `status` 和 `error` |
+
+`notice` 事件中的 `notice.kind` 目前包括：`image-described`、`image-omitted`、`image-refused`、`tools-unsupported`、`review-stopped`，以及 `model-changed`（表示在回复进行中通过 `PATCH` 选择的模型或推理强度已在下一次模型采样请求前生效；`model` 为当前生效模型，`name` 为生效的推理强度，空字符串表示自动）。
 
 `reasoning` 和 `delta` 在最后一个步骤类型相同时追加到该步骤，否则开始新步骤。没有其他内容时（工具运行中或等待批准），每 2 秒发送一行注释 `: ping`；以 `:` 开头的行直接跳过即可。
 
