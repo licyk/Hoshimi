@@ -237,7 +237,8 @@ class OpencodeProvider(OpenAiCompatProvider):
         return "public"
 
     def _anonymous(self) -> bool:
-        return not self.accounts or self._api_key(self.accounts[0]) == "public"
+        accounts = self.active_accounts()
+        return not accounts or self._api_key(accounts[0]) == "public"
 
     def request_extensions(self, account: Account) -> dict[str, Any]:
         """Every anonymous request asks for the lane's own transport.

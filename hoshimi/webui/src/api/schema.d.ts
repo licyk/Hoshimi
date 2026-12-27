@@ -1006,6 +1006,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/providers/{provider_id}/accounts/{account_id}/enabled": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Set Provider Account Enabled
+         * @description Switch one account on or off, without touching its credential or the lane.
+         *
+         *     Deliberately in place rather than through ``apply_settings``: rebuilding a
+         *     lane makes fresh :class:`Account` objects and forgets ``needs_login`` and
+         *     the cooling holds it was carrying. Only ``enabled`` moves.
+         *
+         *     The account switch is the only door onto ``enabled``: add-account, the
+         *     credential editor and ``PATCH /settings`` all refuse it.
+         */
+        patch: operations["set_provider_account_enabled"];
+        trace?: never;
+    };
     "/api/v1/providers/{provider_id}/accounts/{account_id}/name": {
         parameters: {
             query?: never;
@@ -1424,6 +1451,14 @@ export interface components {
             form: components["schemas"]["CredentialFormView"];
         };
         /**
+         * AccountEnabled
+         * @description Whether the operator wants this account used.
+         */
+        AccountEnabled: {
+            /** Enabled */
+            enabled: boolean;
+        };
+        /**
          * AccountOrder
          * @description The lane's accounts in the order a turn should try them.
          */
@@ -1471,6 +1506,11 @@ export interface components {
         AccountStatus: {
             /** Account */
             account: string;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
             /** Expires At */
             expires_at: number | null;
             /**
@@ -1498,6 +1538,15 @@ export interface components {
             account: {
                 [key: string]: unknown;
             };
+        };
+        /** AccountSwitchView */
+        AccountSwitchView: {
+            /** Account */
+            account: string;
+            /** Enabled */
+            enabled: boolean;
+            /** Provider */
+            provider: string;
         };
         /** AnthropicErrorDetail */
         AnthropicErrorDetail: {
@@ -1876,6 +1925,11 @@ export interface components {
             cooled_seconds: number;
             /** Edit Mode */
             edit_mode: ("config" | "login") | null;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
             /** Expires At */
             expires_at: number | null;
             /**
@@ -6633,6 +6687,78 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AccountRemoval"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_provider_account_enabled: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: string;
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountEnabled"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountSwitchView"];
                 };
             };
             /** @description Bad Request */

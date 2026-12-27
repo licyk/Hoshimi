@@ -182,7 +182,7 @@ class KeyedProvider(OpenAiCompatProvider):
         return {"Authorization": f"Bearer {token}", "Content-Type": "application/json", "Accept": "text/event-stream"}
 
     def inference_accounts(self) -> list[Account]:
-        return self.accounts
+        return self.active_accounts()
 
     def fetch_models(self) -> list[str]:
         for account in self.inference_accounts():

@@ -354,6 +354,7 @@ export default {
       policy_blocked: '被策略阻止',
     },
     accountStates: {
+      off: '已关闭',
       consent: '待授权套餐',
       login: '需要登录',
       expired: '已过期',
@@ -361,6 +362,7 @@ export default {
       failing: '出错',
       ok: '就绪',
     },
+    accountSwitchLabel: '启用账号 {id}',
     statuses: {
       ok: '就绪',
       attention: '需要处理',

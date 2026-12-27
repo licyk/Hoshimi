@@ -217,9 +217,10 @@ class CodeArtsProvider(OpenAiCompatProvider):
             yield chunk
 
     def fetch_models(self) -> list[str]:
-        if not self.accounts:
+        accounts = self.active_accounts()
+        if not accounts:
             return []
-        account = self.accounts[0]
+        account = accounts[0]
         ak, sk, token = self._credentials(account)
         headers = sign_request_huawei(ak, sk, token, "GET", self.model_list_url, b"")
         try:

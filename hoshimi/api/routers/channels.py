@@ -55,6 +55,8 @@ class ChannelAccount(Record):
     """
 
     id: str
+    enabled: bool = True
+    """Whether the operator wants this account used; False = switched off, nothing is asked on it."""
     name: str = ""
     """What the operator calls this account; empty means the row shows its ``id``.
 
@@ -187,10 +189,19 @@ def channel_status(view: ChannelView, summary: ProviderSummary, now: float) -> L
         return "empty"
     if not view.enabled:
         return "disabled"
-    if summary.accounts == 0 and not view.keyless:
+    if not view.keyless and not any(account.enabled for account in view.accounts):
+        if view.accounts:
+            # Accounts exist but every one of them was switched off: nothing on
+            # this lane serves, so it reads as off — while staying listed, with
+            # its accounts and their switches right there to turn one back on.
+            return "disabled"
         return "empty"
     now_ms = now * 1000
     for account in view.accounts:
+        if not account.enabled:
+            # A switched-off account is not a problem to solve; what it did
+            # before (needing login, a hold, an expiry) is not lane attention.
+            continue
         if account.plan_authorized is False or account.needs_login or account.cooled_reason or (account.expires_at is not None and account.expires_at <= now_ms):
             return "attention"
     if view.quota is not None and (view.quota.counters.rate_limited > 0 or (view.quota.percent is not None and view.quota.percent <= LOW_QUOTA_PERCENT)):
@@ -212,11 +223,16 @@ def _account(
     cfg = services.settings.providers.get(provider_id)
     raw = next((raw for index, raw in enumerate(cfg.accounts if cfg else []) if str(raw.get("id") or f"{provider_id}-{index}") == account_id), None)
     if raw is not None:
+        row.enabled = raw.get("enabled") is not False
         row.name = str(raw.get("name") or "").strip()
         if provider_id == "openai":
             row.plan_authorized = raw.get("plan_authorized")
         row.edit_mode = account_edit_mode(provider_id, raw, loginable=provider_id in login_providers())
     if renewal is not None:
+        lane = services.registry.providers.get(provider_id)
+        live = next((item for item in lane.accounts if item.id == account_id), None) if lane is not None else None
+        if live is not None:
+            row.enabled = live.enabled
         row.needs_login = bool(renewal.get("needs_login"))
         row.refreshable = bool(renewal.get("refreshable"))
         row.expires_at = renewal.get("expires_at")
@@ -229,6 +245,7 @@ def _account(
         lane = services.registry.providers.get(provider_id)
         account = next((item for item in lane.accounts if item.id == account_id), None) if lane is not None else None
         if account is not None:
+            row.enabled = account.enabled
             row.needs_login = account.needs_login
             row.refreshable = is_refreshable(account)
             row.expires_at = account_expiry_ms(account)

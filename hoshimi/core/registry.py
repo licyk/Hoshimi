@@ -380,7 +380,7 @@ class Registry:
         for provider_id, provider in providers:
             specs = self.discovery.cached(provider).specs
             declared = []
-            for account in provider.accounts:
+            for account in provider.active_accounts():
                 models = account.get("models", provider.options.get("models", []))
                 if isinstance(models, list):
                     declared.extend(model for model in models if isinstance(model, str))

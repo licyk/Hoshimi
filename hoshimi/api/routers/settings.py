@@ -233,6 +233,24 @@ def update_settings(
     refuses the id is lying to them.
     """
     data = settings_to_dict(services.settings)
+    # The per-account switch has one door: its own endpoint. A settings save
+    # must never set it — and when a client replaces `accounts` without naming
+    # it (an older client that does not know about the switch), keep the state
+    # each existing account already had rather than silently turning it on.
+    providers_patch = patch.get("providers")
+    if isinstance(providers_patch, dict):
+        for pid, raw in providers_patch.items():
+            accounts = raw.get("accounts") if isinstance(raw, dict) else None
+            if not isinstance(accounts, list):
+                continue
+            if any(isinstance(account, dict) and "enabled" in account for account in accounts):
+                raise ValidationError("Use the account's switch endpoint to change whether an account is enabled.")
+            current_cfg = services.settings.providers.get(pid)
+            current_off = {str(entry.get("id") or f"{pid}-{index}") for index, entry in enumerate(current_cfg.accounts if current_cfg else []) if entry.get("enabled") is False}
+            if current_off:
+                for index, account in enumerate(accounts):
+                    if isinstance(account, dict) and str(account.get("id") or f"{pid}-{index}") in current_off:
+                        account["enabled"] = False
     merged = _deep_merge(data, patch)
     try:
         updated = settings_from_dict(merged, Settings())

@@ -111,6 +111,35 @@ def _parse_scalar(raw: str) -> Any:
         return raw
 
 
+def _keep_account_switches(current: dict[str, Any], data: dict[str, Any]) -> None:
+    """Keep `config set` from being a back door onto an account's switch.
+
+    `enabled` inside an account is refused outright. When `config set` replaces
+    a provider's `accounts` list without naming the switch, accounts that were
+    already off stay off.
+    """
+    providers = data.get("providers")
+    if not isinstance(providers, dict):
+        return
+    current_providers = current.get("providers") if isinstance(current.get("providers"), dict) else {}
+    for pid, raw in providers.items():
+        if not isinstance(raw, dict) or not isinstance(raw.get("accounts"), list):
+            continue
+        accounts = raw["accounts"]
+        if any(isinstance(account, dict) and "enabled" in account for account in accounts):
+            raise typer.BadParameter("Use the account's switch in Channels (or PATCH /v1/providers/<id>/accounts/<account>/enabled) to switch an account on or off.")
+        old_cfg = current_providers.get(pid) if isinstance(current_providers, dict) else None
+        old_accounts = old_cfg.get("accounts") if isinstance(old_cfg, dict) else None
+        off = {
+            str(entry.get("id") or f"{pid}-{index}")
+            for index, entry in enumerate(old_accounts if isinstance(old_accounts, list) else [])
+            if isinstance(entry, dict) and entry.get("enabled") is False
+        }
+        for index, account in enumerate(accounts):
+            if isinstance(account, dict) and str(account.get("id") or f"{pid}-{index}") in off:
+                account["enabled"] = False
+
+
 def config_show(
     json_output: Annotated[bool, typer.Option("--json", help="Print JSON")] = False,
 ) -> None:
@@ -146,10 +175,13 @@ def config_set(
 ) -> None:
     """Change one setting and save it."""
     from hoshimi.core.config import Settings, save_settings, settings_from_dict, validate_settings
+    from hoshimi.core.paths import config_file_path
     from hoshimi.core.security import validate_security_settings
 
     data, _ = _load()
     _set_dotted(data, key, _parse_scalar(value))
+    current = _raw_or_settings(config_file_path())
+    _keep_account_switches(current, data)
     try:
         settings = settings_from_dict(data, Settings())
     except (TypeError, ValueError) as exc:

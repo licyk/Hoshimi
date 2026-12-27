@@ -88,10 +88,11 @@ class CloudflareWorkersProvider(ConfiguredProvider):
         return f"https://api.cloudflare.com/client/v4/accounts/{quote(account_id, safe='')}/ai/v1"
 
     def fetch_models(self) -> list[str]:
-        if any(isinstance(account.get("models", self.options.get("models")), list) for account in self.accounts):
+        accounts = self.active_accounts()
+        if any(isinstance(account.get("models", self.options.get("models")), list) for account in accounts):
             return super().fetch_models()
         rows: dict[str, dict[str, Any]] = {}
-        for account in self.accounts:
+        for account in accounts:
             url = self.endpoint_base(account).removesuffix("/v1") + "/models/search"
             response = self.client.get(url, headers=self.build_headers(account, ""), timeout=30)
             raise_for_status(response, provider=self.id)

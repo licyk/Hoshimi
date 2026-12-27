@@ -298,6 +298,21 @@ class Account:
         self.auth_revision = 0
         self.persist_credentials: Callable[[Account, dict[str, Any]], None] | None = None
 
+    @property
+    def enabled(self) -> bool:
+        """Whether the operator still wants this account used.
+
+        Read from the credential on every access, so a switch lands on the
+        running pool without rebuilding it — a rebuild makes fresh accounts,
+        and a fresh account has forgotten that its refresh token was refused
+        and that it is out of rotation until a human logs in again.
+
+        Only a real ``false`` switches an account off: an entry written by an
+        older release has no such key, and a hand-edited value that is not a
+        boolean must not read as "off".
+        """
+        return self.data.get("enabled") is not False
+
     def commit_credentials(self, changes: dict[str, Any]) -> None:
         """Publish a rotation only after the configured store accepts it."""
         if self.persist_credentials is not None:
@@ -318,6 +333,16 @@ class Account:
 
     def set(self, key: str, value: Any) -> None:
         self.data[key] = value
+
+
+def anonymous_account(provider_id: str) -> Account:
+    """The placeholder account a keyless lane runs on (no credential in it)."""
+    return Account(
+        {"id": f"{provider_id}-public"},
+        index=0,
+        provider_id=provider_id,
+        anonymous=True,
+    )
 
 
 _MODELS_TTL_SECONDS = 300
@@ -404,6 +429,13 @@ class Provider(ABC):
         # been served, so the pool takes turns instead of always starting over.
         self._rotation_cursor: str | None = None
         self._rotation_lock = threading.Lock()
+        # The placeholder a keyless lane falls back to when every configured
+        # account is switched off; built once, on first need.
+        self._public_account: Account | None = None
+        # Bumped by invalidate_catalog(); a read that began before the bump
+        # must not publish what it learned.
+        self._catalog_epoch = 0
+        self._epoch_lock = threading.Lock()
 
     # -- credentials ------------------------------------------------------ #
     @classmethod
@@ -425,6 +457,25 @@ class Provider(ABC):
 
     def enabled(self) -> bool:
         return bool(self.accounts)
+
+    def active_accounts(self) -> list[Account]:
+        """The accounts anything may still ask: the ones the operator left on.
+
+        A switched-off account is not a missing one — it keeps its place in
+        the pool, so the lane stays listed and the switch stays reachable, and
+        nothing reaches the station on its behalf.
+
+        A keyless lane whose configured accounts are all switched off serves
+        from its own free pool instead, exactly as it would with none
+        configured: the switch turns off credentials, not the lane's keyless
+        access.
+        """
+        active = [account for account in self.accounts if account.enabled]
+        if active or not self.keyless:
+            return active
+        if self._public_account is None:
+            self._public_account = anonymous_account(self.id)
+        return [self._public_account]
 
     def fallback_models(self) -> list[str]:
         return []
@@ -456,6 +507,12 @@ class Provider(ABC):
         )
 
     def models(self) -> list[str]:
+        if self.accounts and not self.active_accounts():
+            # Every credential this lane holds is switched off, so nothing can
+            # serve an id and none may be advertised. A lane with no account at
+            # all keeps its old answer (an embedder's fallback list), which is
+            # a different situation: nobody switched anything off.
+            return []
         now = time.time()
         cached = self._models_cache
         if cached is not None and now < max(self._models_expires_at, self.catalog_retry_at):
@@ -463,18 +520,27 @@ class Provider(ABC):
         with self._lock:
             if self._models_cache is not None and time.time() < max(self._models_expires_at, self.catalog_retry_at):
                 return list(self._models_cache)
+            epoch = self._catalog_epoch
             previous = self._models_cache
-            self.catalog_failed = False
-            self.catalog_authoritative = False
-            self.catalog_error = None
-            self.catalog_diagnostic = None
-            self._catalog_started_at = time.time()
-            try:
-                with operation("catalog"):
-                    fetched = self.fetch_models()
-            except Exception as exc:  # noqa: BLE001 - model discovery is best-effort
-                self.record_catalog_failure(exc)
-                fetched = previous or []
+            while True:
+                self.catalog_failed = False
+                self.catalog_authoritative = False
+                self.catalog_error = None
+                self.catalog_diagnostic = None
+                self._catalog_started_at = time.time()
+                try:
+                    with operation("catalog"):
+                        fetched = self.fetch_models()
+                except Exception as exc:  # noqa: BLE001 - model discovery is best-effort
+                    self.record_catalog_failure(exc)
+                    fetched = previous or []
+                if epoch == self._catalog_epoch:
+                    break
+                # The accounts that may answer changed while this read was in
+                # flight (one was switched off), so what it learned describes a
+                # set that no longer exists. Ask the accounts that are on now.
+                epoch = self._catalog_epoch
+                previous = self._models_cache
             if self.catalog_failed and previous is not None:
                 fetched = previous
             fresh = _dedupe(fetched or [])
@@ -536,6 +602,29 @@ class Provider(ABC):
         """Optionally discover models from the upstream; default: none."""
         return []
 
+    def invalidate_catalog(self) -> None:
+        """Forget what was learned about the models, so the next read asks again.
+
+        Called when the accounts that may answer changed under a live lane (one
+        was switched off): the cached listing still describes the accounts that
+        were asked, and a row nobody can serve is worse than no row.
+
+        Deliberately not under ``_lock``: a catalogue read holds that lock
+        across its upstream requests, and a switch must not wait behind one. A
+        read that was already in flight notices the bump and asks again.
+        """
+        with self._epoch_lock:
+            self._catalog_epoch += 1
+        self._models_cache = None
+        self._restored_specs = {}
+        self._models_expires_at = 0.0
+        self._models_shrunk = False
+        self.catalog_failed = False
+        self.catalog_authoritative = False
+        self.catalog_error = None
+        self.catalog_diagnostic = None
+        self.catalog_retry_at = 0.0
+
     def specs(self) -> dict[str, ModelSpec]:
         """What each advertised id can do; see :mod:`hoshimi.core.catalog`.
 
@@ -562,7 +651,7 @@ class Provider(ABC):
         (see the aggregator lane) narrows this to the accounts that actually
         advertise the requested model.
         """
-        return self.accounts
+        return self.active_accounts()
 
     def stream(self, model: str, body: dict[str, Any], *, on_route: RouteCallback | None = None) -> Iterator[dict[str, Any]]:
         """Yield normalized chunks, rotating accounts on quota/auth errors."""
@@ -635,7 +724,16 @@ class Provider(ABC):
         keeps serving every other id.
         """
         candidates = self._stream_candidates(model) if candidates is None else candidates
+        # A caller that named its own candidates (the native Messages route)
+        # still cannot reach an account the operator switched off.
+        candidates = [account for account in candidates if account.enabled]
         if not candidates:
+            if self.accounts and not any(account.enabled for account in self.accounts):
+                # The lane has credentials; the operator switched them off. Saying
+                # "no accounts configured" would send them to add one they have.
+                # A lane with accounts on that simply has no candidate for this
+                # id keeps the sentence it always gave.
+                raise ProviderError(401, f"Every account of provider {self.id!r} is switched off.")
             raise ProviderError(401, f"No accounts configured for provider {self.id!r}.")
         candidates = self._rotated(candidates)
 
@@ -932,7 +1030,7 @@ class Provider(ABC):
             time.sleep(delay)
 
     def _pick_account(self, exclude: set[str], candidates: list[Account] | None = None, *, model: str = "") -> Account | None:
-        for account in candidates if candidates is not None else self.accounts:
+        for account in candidates if candidates is not None else self.active_accounts():
             if account.id in exclude or account.needs_login:
                 continue
             if self.cooler.blocked(self.id, account.id, model=model):

@@ -392,10 +392,11 @@ class OpenAiCompatProvider(Provider):
 
     # -- model discovery -------------------------------------------------- #
     def fetch_models(self) -> list[str]:
-        if not self.models_path or not self.accounts:
+        accounts = self.active_accounts()
+        if not self.models_path or not accounts:
             return []
         url = f"{self.base_url.rstrip('/')}{self.models_path}"
-        account = self.accounts[0]
+        account = accounts[0]
         headers = self.build_headers(account, "")
         headers["Accept"] = "application/json"
         try:

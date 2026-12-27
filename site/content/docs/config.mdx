@@ -143,6 +143,7 @@ Hoshimi 不认识的顶层键和字段在读取时被忽略，并且**在下一�
 | --- | --- | --- | --- |
 | `providers.<id>.enabled` | 布尔 | `true` | `false` 完全关闭这个渠道。免账号渠道（`opencode`、`kilo`）不需要任何配置就会启用，要关掉它们就写 `"enabled": false` |
 | `providers.<id>.accounts` | 对象列表 | `[]` | 这个渠道的账号，字段因渠道而异，见[渠道](/docs/providers) |
+| `providers.<id>.accounts[].enabled` | 布尔 | `true` | 单个账号的开关，见[单独开关某个账号](/docs/providers#单独开关某个账号) |
 | `providers.<id>.options` | 对象 | `{}` | 渠道级选项，因渠道而异 |
 
 规则：

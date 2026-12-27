@@ -143,6 +143,7 @@ No other keys are allowed in `network`. Each channel can override this policy in
 | --- | --- | --- | --- |
 | `providers.<id>.enabled` | boolean | `true` | `false` turns the channel off completely. The keyless channels (`opencode`, `kilo`) run with no configuration at all; write `"enabled": false` to turn them off |
 | `providers.<id>.accounts` | list of objects | `[]` | The channel's accounts; the fields differ per channel, see [Providers](/docs/providers) |
+| `providers.<id>.accounts[].enabled` | boolean | `true` | The switch for one account, see [Switching one account on or off](/docs/providers#switching-one-account-on-or-off) |
 | `providers.<id>.options` | object | `{}` | Channel-level options, different per channel |
 
 Rules:

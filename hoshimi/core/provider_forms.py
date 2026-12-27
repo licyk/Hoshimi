@@ -122,7 +122,7 @@ def account_form(provider: str, data: dict[str, Any]) -> CredentialForm:
     ]
     selected = max(matches, key=lambda form: sum(bool(data.get(f.key)) for f in form.fields), default=CredentialForm("config", ()))
     fields = list(selected.fields)
-    known = {f.key for f in fields} | {key for key, _ in selected.defaults} | {"id", "_hoshimi_login"}
+    known = {f.key for f in fields} | {key for key, _ in selected.defaults} | {"id", "_hoshimi_login", "enabled"}
     # Keep custom/imported configuration editable too; secret values are never
     # embedded in the channel list, only in the explicitly opened editor.
     for key, value in data.items():

@@ -17,6 +17,7 @@ class AccountStatus(Record):
 
     provider: str
     account: str
+    enabled: bool = True
     refreshable: bool
     needs_login: bool
     expires_at: int | None = None

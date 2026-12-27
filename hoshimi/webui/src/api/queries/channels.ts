@@ -153,6 +153,32 @@ export function useRenameAccount() {
 }
 
 /**
+ * Switch one account on or off. The only door onto an account's `enabled` flag:
+ * the server writes config.json and flips the running pool in place, so its
+ * renewal and cooling memory is not rebuilt away.
+ */
+export function useSetAccountEnabled() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ provider, account, enabled }: { provider: string; account: string; enabled: boolean }) =>
+      unwrap(
+        api.PATCH('/api/v1/providers/{provider_id}/accounts/{account_id}/enabled', {
+          params: { path: { provider_id: provider, account_id: account } },
+          body: { enabled },
+        }),
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: keys.channels });
+      qc.invalidateQueries({ queryKey: keys.providers });
+      qc.invalidateQueries({ queryKey: keys.catalog });
+      qc.invalidateQueries({ queryKey: keys.refresh });
+      qc.invalidateQueries({ queryKey: keys.balances });
+      qc.invalidateQueries({ queryKey: keys.settings });
+    },
+  });
+}
+
+/**
  * Save the order a lane's accounts are tried in. The server writes it to the config file and
  * rebuilds the pool, so the order survives a restart rather than only this page.
  */

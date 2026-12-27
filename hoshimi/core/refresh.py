@@ -110,7 +110,10 @@ class Refresher:
             for account in list(provider.accounts):
                 # A terminal account (needs_login) is out of rotation until a
                 # human logs in again; force still skips it on purpose.
-                if account.anonymous or account.needs_login or not is_refreshable(account):
+                # A switched-off account is not touched at all: its token may
+                # lapse while it is off, and coming back to a dead credential
+                # is what the operator asked for by switching it off.
+                if account.anonymous or not account.enabled or account.needs_login or not is_refreshable(account):
                     continue
                 if not force and not needs_refresh(account):
                     continue
@@ -186,6 +189,7 @@ class Refresher:
                     {
                         "provider": pid,
                         "account": account.id,
+                        "enabled": account.enabled,
                         "refreshable": is_refreshable(account),
                         "needs_login": account.needs_login,
                         "expires_at": expiry,

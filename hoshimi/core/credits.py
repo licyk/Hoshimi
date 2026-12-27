@@ -324,6 +324,11 @@ class CreditsService:
                     del self._balances[key]
                 for row in rows:
                     self._balances[(row.provider, row.account)] = row
+            # An account switched off since the last round keeps no reading:
+            # it is no longer asked, and a number nobody refreshes would be
+            # shown as if it were current.
+            for key in [key for key in self._balances if not self._is_active(key)]:
+                del self._balances[key]
             self._balances_at = moment
             return [row for (pid, _account), row in self._balances.items() if provider_id is None or pid == provider_id], self._balances_at
 
@@ -431,7 +436,11 @@ class CreditsService:
 
     @staticmethod
     def _real_accounts(provider: Provider) -> list[Account]:
-        return [account for account in provider.accounts if not account.anonymous]
+        return [account for account in provider.active_accounts() if not account.anonymous]
+
+    def _is_active(self, key: tuple[str, str]) -> bool:
+        provider = self.registry.providers.get(key[0])
+        return provider is not None and any(account.id == key[1] and account.enabled for account in provider.accounts)
 
 
 def _summarize(outcomes: list[ClaimOutcome]) -> str:

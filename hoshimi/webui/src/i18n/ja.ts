@@ -354,6 +354,7 @@ export default {
       policy_blocked: 'ポリシーによりブロック',
     },
     accountStates: {
+      off: 'オフ',
       consent: 'プラン利用未許可',
       login: '要ログイン',
       expired: '期限切れ',
@@ -361,6 +362,7 @@ export default {
       failing: 'エラー',
       ok: '準備完了',
     },
+    accountSwitchLabel: 'アカウント {id} を使う',
     statuses: {
       ok: '準備完了',
       attention: '要対応',

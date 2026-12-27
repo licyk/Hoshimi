@@ -363,6 +363,12 @@ class LoginManager:
             updated = dict(target)
             if replace_credentials and provider != "eac":
                 updated = {key: value for key, value in target.items() if key in configuration}
+            # Switching an account off is an operator decision, not part of a
+            # credential: a re-login updates the credential and keeps it.
+            if "enabled" in target:
+                updated["enabled"] = target["enabled"]
+            if "name" in target and "name" not in updated and target.get("name"):
+                updated["name"] = target["name"]
             updated.update(credential)
             updated["id"] = account_id
             target.clear()

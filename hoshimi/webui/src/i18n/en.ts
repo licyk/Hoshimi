@@ -354,6 +354,7 @@ export default {
       policy_blocked: 'Blocked by policy',
     },
     accountStates: {
+      off: 'Off',
       consent: 'Plan access pending',
       login: 'Needs login',
       expired: 'Expired',
@@ -361,6 +362,7 @@ export default {
       failing: 'Failing',
       ok: 'Ready',
     },
+    accountSwitchLabel: 'Use account {id}',
     statuses: {
       ok: 'Ready',
       attention: 'Needs attention',

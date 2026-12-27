@@ -2,7 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useUpdateSettings } from '@/api/queries/app';
-import { useClaimCredits, useDeleteAccount, useRefreshBalances, useRefreshNow, useReorderAccounts, type BalanceReport } from '@/api/queries/channels';
+import { useClaimCredits, useDeleteAccount, useRefreshBalances, useRefreshNow, useReorderAccounts, useSetAccountEnabled, type BalanceReport } from '@/api/queries/channels';
 import type { ChannelAccount, ChannelView } from '@/api/types';
 import AddAccountDialog from '@/components/AddAccountDialog.vue';
 import EditAccountDialog from '@/components/EditAccountDialog.vue';
@@ -55,6 +55,7 @@ const refreshNow = useRefreshNow();
 const refreshBalances = useRefreshBalances();
 const remove = useDeleteAccount();
 const reorder = useReorderAccounts();
+const setEnabled = useSetAccountEnabled();
 const c = computed(() => props.channel);
 
 function save(patch: Record<string, unknown>, done = t('common.saved')) {
@@ -68,8 +69,9 @@ const enabled = computed({
 // -- accounts ------------------------------------------------------------------ #
 const now = () => Date.now();
 const balanceOf = (account: string) => props.balances?.rows.find((r) => r.provider === c.value.id && r.account === account);
-type AccountState = 'consent' | 'login' | 'expired' | 'cooled' | 'failing' | 'ok';
+type AccountState = 'off' | 'consent' | 'login' | 'expired' | 'cooled' | 'failing' | 'ok';
 function stateOf(a: ChannelAccount): AccountState {
+  if (a.enabled === false) return 'off';
   if (a.plan_authorized === false) return 'consent';
   if (a.needs_login) return 'login';
   if (a.expires_at !== null && a.expires_at !== undefined && a.expires_at <= now()) return 'expired';
@@ -77,10 +79,26 @@ function stateOf(a: ChannelAccount): AccountState {
   if (a.failures > 0 && a.last_error) return 'failing';
   return 'ok';
 }
-const TONES: Record<AccountState, 'error' | 'warning' | 'primary' | 'neutral'> = { consent: 'warning', login: 'warning', expired: 'error', cooled: 'warning', failing: 'warning', ok: 'primary' };
+const TONES: Record<AccountState, 'error' | 'warning' | 'primary' | 'neutral'> = { off: 'neutral', consent: 'warning', login: 'warning', expired: 'error', cooled: 'warning', failing: 'warning', ok: 'primary' };
 const accounts = computed(() =>
   c.value.accounts.map((a) => {
     const state = stateOf(a);
+    if (state === 'off') {
+      // A switched-off account is not being asked for anything: showing its
+      // old balance, expiry or quota window would read as if it were active.
+      return {
+        ...a,
+        enabled: false,
+        state,
+        tone: TONES[state],
+        line: '',
+        quota: [],
+        quotaText: [],
+        tokens: a.usage_today.input + a.usage_today.output,
+        lastUsed: a.last_used_at ? relative(new Date(a.last_used_at).getTime() - now(), locale.value) : '',
+        exact: '',
+      };
+    }
     const balance = balanceOf(a.id);
     const parts: string[] = [];
     if (a.expires_at) parts.push(t(a.expires_at <= now() ? 'channels.expiredAgo' : 'channels.expiresIn', { when: relative(a.expires_at - now(), locale.value) }));
@@ -198,7 +216,7 @@ const accountMenu = (account: ChannelAccount): MenuItem[] => [
   // Older OAuth providers sometimes stored only an API key, indistinguishable
   // from a pasted key. Keep re-login available for those existing entries too.
   ...(account.edit_mode && c.value.loginable ? [{ id: 'relogin', label: t(account.plan_authorized === false ? 'channels.enablePlan' : 'channels.relogin'), icon: icons.LogIn }] : []),
-  ...(account.refreshable ? [{ id: 'refresh', label: t('channels.renewAccount'), icon: icons.RotateCcw }] : []),
+  ...(account.refreshable && account.enabled !== false ? [{ id: 'refresh', label: t('channels.renewAccount'), icon: icons.RotateCcw }] : []),
   { id: 'forget', label: t('channels.forget'), icon: icons.Trash2, danger: true },
 ];
 const forgetting = ref<string | null>(null);
@@ -212,6 +230,12 @@ function onAccountMenu(id: string, account: string) {
   else if (id === 'edit') { editingAccount.value = account; editing.value = true; }
   else if (id === 'relogin') { loginAccount.value = account; loggingIn.value = true; }
   else if (id === 'refresh') refreshLane();
+}
+function toggleAccount(account: ChannelAccount, enabled: boolean) {
+  setEnabled.mutate(
+    { provider: c.value.id, account: account.id, enabled },
+    { onError: (e: Error) => snackbar.error(e.message) },
+  );
 }
 function doForget() {
   const account = forgetting.value;
@@ -400,7 +424,16 @@ const today = computed(() => c.value.usage_today);
               <span class="type-label-large num">{{ compact(a.tokens) }}</span>
               <span class="type-body-small muted">{{ a.lastUsed ? t('channels.lastUsed', { when: a.lastUsed }) : t('channels.tokensToday') }}</span>
             </div>
-            <Badge :tone="a.tone" :value="t(`channels.accountStates.${a.state}`)" class="account-state" />
+            <div class="account-state-group">
+              <Badge :tone="a.tone" :value="t(`channels.accountStates.${a.state}`)" class="account-state" />
+              <Switch
+                inline
+                :model-value="a.enabled !== false"
+                :label="t('channels.accountSwitchLabel', { id: a.id })"
+                class="account-switch"
+                @update:model-value="toggleAccount(a, $event)"
+              />
+            </div>
             <AppMenu :items="accountMenu(a)" class="account-menu" @select="onAccountMenu($event, a.id)">
               <template #default="{ toggle }"><IconButton :icon="icons.MoreVertical" :label="t('channels.accountActions', { id: a.id })" @click="toggle" /></template>
             </AppMenu>
@@ -565,6 +598,11 @@ const today = computed(() => c.value.usage_today);
   white-space: nowrap; font-variant-numeric: tabular-nums;
 }
 .account-usage { display: flex; flex-direction: column; align-items: flex-end; text-align: end; }
+.account-state-group { display: flex; flex-direction: column; align-items: flex-end; gap: var(--app-space-1); }
+/* The badge already says Ready or Off in words; the switch is the control, so
+   its text label is only its accessible name and the pill sits tight. */
+.account-state-group .account-switch :deep(.switch-row) { min-height: 32px; padding: 0; }
+.account-state-group .account-switch :deep(.switch-row .text) { display: none; }
 /* A narrow page has three fixed-width things on this row (the token count, the
    state badge, the actions menu) beside the text. Letting the text keep a
    sensible minimum and the row wrap is what keeps the allowance visible when

@@ -94,7 +94,7 @@ class RadiusProvider(KeyedProvider):
 
     def fetch_models(self) -> list[str]:
         rows: dict[str, dict[str, Any]] = {}
-        for account in self.accounts:
+        for account in self.active_accounts():
             gateway = str(account.get("gateway") or self.base_url).rstrip("/")
             response = self.client.get(f"{gateway}/v1/config", headers=self.build_headers(account, ""), timeout=30)
             raise_for_status(response, provider=self.id)

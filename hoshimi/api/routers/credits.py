@@ -283,7 +283,7 @@ def get_quota_detection(services: ServicesDep, provider: str | None = None) -> l
             continue
         store = getattr(services.credits, "_quota_store", None) if services.credits is not None else None
         for account in lane.accounts:
-            if account.anonymous:
+            if account.anonymous or not account.enabled:
                 continue
             # Per account, as the balance sweep reads it: an account's own
             # address is its station, and the lane's is only the default.

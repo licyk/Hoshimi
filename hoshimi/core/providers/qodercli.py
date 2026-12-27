@@ -303,9 +303,10 @@ class QoderCliProvider(Provider):
 
     # -- catalogue --------------------------------------------------------- #
     def fetch_models(self) -> list[str]:
-        if not self.accounts:
+        accounts = self.active_accounts()
+        if not accounts:
             return []
-        account = self.accounts[0]
+        account = accounts[0]
         try:
             creds, site = self._credentials(account)
         except ProviderError as exc:
@@ -328,7 +329,11 @@ class QoderCliProvider(Provider):
         return self.catalog.ids()
 
     def specs(self) -> dict[str, ModelSpec]:
-        self.models()
+        # One fetch (not just `models()`) decides whether anything may be listed:
+        # when every account is off it returns [] and nothing is fetched.
+        models = self.models()
+        if not models:
+            return {}
         return {key: spec_for(entry, self.id) for key, entry in self.catalog.entries().items()}
 
     def _entry(self, model: str) -> ModelEntry:

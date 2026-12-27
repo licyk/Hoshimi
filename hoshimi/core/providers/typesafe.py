@@ -26,7 +26,7 @@ class TypeSafeProvider(KeyedProvider):
         return []
 
     def classifier_models(self) -> list[str]:
-        return list(dict.fromkeys(str(model) for account in self.accounts for model in account.get("classifiers", self.options.get("classifiers", ["jev-latest"]))))
+        return list(dict.fromkeys(str(model) for account in self.active_accounts() for model in account.get("classifiers", self.options.get("classifiers", ["jev-latest"]))))
 
     def stream_raw(self, account: Account, model: str, body: dict[str, Any]) -> Iterator[dict[str, Any]]:
         if not body.get("_classification"):

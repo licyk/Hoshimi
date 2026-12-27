@@ -71,7 +71,7 @@ class KiloProvider(OpenAiCompatProvider):
         ids: list[str] = []
         free_rows: list[dict[str, Any]] = []
         for row in rows:
-            authenticated = any(account_token(account) for account in self.accounts)
+            authenticated = any(account_token(account) for account in self.active_accounts())
             if not isinstance(row, dict) or not chat_row(row):
                 continue
             if (not authenticated or self.options.get("free_only") is True) and row.get("isFree") is not True:

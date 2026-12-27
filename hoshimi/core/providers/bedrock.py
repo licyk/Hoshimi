@@ -128,7 +128,8 @@ class BedrockProvider(KeyedProvider):
             raise ValidationError("amazon-bedrock: supply api_key, AWS credentials, profile or auth=aws")
 
     def fetch_models(self) -> list[str]:
-        if any(isinstance(account.get("models", self.options.get("models")), list) for account in self.accounts):
+        accounts = self.active_accounts()
+        if any(isinstance(account.get("models", self.options.get("models")), list) for account in accounts):
             return super().fetch_models()
         # Inference profiles/ARNs are account-specific; operators may declare
         # them instead of listing globally available base models.
@@ -137,7 +138,7 @@ class BedrockProvider(KeyedProvider):
         except ImportError:
             return []
         rows: dict[str, dict[str, Any]] = {}
-        for account in self.accounts:
+        for account in accounts:
             if account_token(account):
                 continue  # Bearer keys do not authorize a control-plane listing.
             with self._session(boto3, account).client("bedrock", region_name=self._region(account), config=bedrock_config(self.client, "bedrock", self._region(account))) as sdk:

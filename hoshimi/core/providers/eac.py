@@ -185,9 +185,10 @@ class EacProvider(OpenAiCompatProvider):
 
     # -- model discovery --------------------------------------------------- #
     def fetch_models(self) -> list[str]:
-        if not self.accounts:
+        accounts = self.active_accounts()
+        if not accounts:
             return []
-        account = self.accounts[0]
+        account = accounts[0]
         try:
             url = f"{self._base(account)}/models"
             headers = self._headers(account, method="GET", url=url, body="")

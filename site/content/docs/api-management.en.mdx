@@ -33,6 +33,7 @@ curl -H "Authorization: Bearer $ACCESS_KEY" $API/app/meta
 | `GET /provider-forms` | The form fields for adding an account to each provider |
 | `POST /providers/{provider_id}/accounts` | Validate and append an account |
 | `DELETE /providers/{provider_id}/accounts/{account_id}` | Remove an account |
+| `PATCH /providers/{provider_id}/accounts/{account_id}/enabled` | Switch one account on or off (body `{"enabled": true/false}`) |
 | `GET /stations` | Station presets an `agg` account can name |
 | `GET /channels` | The Channels page in one read: each provider's accounts, renewal, cooling, passive quota, network diagnostics, today's usage, recent check-ins and status |
 | `GET /network/diagnostics` | The latest outcome of each kind of network operation per provider |
@@ -130,13 +131,15 @@ curl -X POST $API/providers/<provider-id>/accounts \
 
 `DELETE /providers/{provider_id}/accounts/{account_id}` removes the account from the config file and the running pool and returns `{"provider", "account", "removed_from_config"}`. An account imported from an older data folder, which is not in `config.json`, is removed from the pool only, with `removed_from_config` set to `false`. If neither has it, the answer is `404`.
 
+`PATCH /providers/{provider_id}/accounts/{account_id}/enabled` switches one account on or off and returns `{"provider", "account", "enabled"}`. It saves to `config.json` and flips the running pool in place without rebuilding the lane (its cooling and renewal memory survives), and invalidates the lane's cached catalogue. An unknown account id answers `404`; a non-boolean `enabled` answers `422`. Adding an account, `PUT .../accounts/{account_id}`, `PATCH /settings` and `config set` all refuse an `enabled` key inside an account.
+
 `GET /stations` lists the stations an `agg` account can name with `preset`: `id`, `display_name`, `base_url`, `key_env` (only a hint about which key to have ready; Hoshimi does not read that variable) and `catalog_keyless`. See [The agg aggregator](/docs/providers-agg).
 
 `GET /channels` returns all the local state the Channels page needs in one read, without asking any upstream (balances need upstream requests, so they live in `/credits`):
 
 - Per provider: `id`, `display_name`, `enabled`, `keyless`, `configured`, `loginable`, `addable`, `forms`, `models`, `options`, `network`, `diagnostics`, `quota` (passive quota), `accounts`, `usage_today`, `recent_checkins` (the last five check-in outcomes) and `status`.
 - `status`: `ok`; `attention` (still serving, but something needs a human: a sign-in, an expired token, a cooled account, rate limiting, or quota at or below 10%); `disabled` (switched off); `empty` (nothing to serve from).
-- Per account: `needs_login`, `refreshable`, `expires_at` (epoch milliseconds), `failures`, `last_error`, `last_ok`, `cooled_reason`, `cooled_seconds`, `usage_today`, `last_used_at`.
+- Per account: `enabled` (the account's own switch), `needs_login`, `refreshable`, `expires_at` (epoch milliseconds), `failures`, `last_error`, `last_ok`, `cooled_reason`, `cooled_seconds`, `usage_today`, `last_used_at`. A switched-off account never puts its channel into `attention`.
 - At the top level: `checkin` (the daily check-in state), `auto_refresh`, `auto_checkin`.
 
 `GET /network/diagnostics` returns the latest observation of each kind of network operation per provider: `provider`, `operation`, `kind` (such as `timeout`, `proxy_error`, `connection_error`, `rate_limited`), `status`, `at`, `host`, `route`. Network settings are covered in [Network and proxies](/docs/config-network).

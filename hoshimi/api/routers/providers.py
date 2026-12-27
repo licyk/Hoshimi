@@ -7,7 +7,7 @@ from dataclasses import asdict
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Response
-from pydantic import Field
+from pydantic import Field, StrictBool
 
 from hoshimi.api.deps import ServicesDep
 from hoshimi.api.errors import ERROR_RESPONSES
@@ -144,6 +144,60 @@ class AccountRename(Record):
     """Empty clears the label, and the row shows its id again."""
 
 
+class AccountEnabled(Record):
+    """Whether the operator wants this account used."""
+
+    enabled: StrictBool
+
+
+class AccountSwitchView(Record):
+    provider: str
+    account: str
+    enabled: bool
+
+
+@router.patch("/providers/{provider_id}/accounts/{account_id}/enabled", operation_id="set_provider_account_enabled", responses=ERROR_RESPONSES)
+def set_provider_account_enabled(provider_id: str, account_id: str, switch: AccountEnabled, services: ServicesDep) -> AccountSwitchView:
+    """Switch one account on or off, without touching its credential or the lane.
+
+    Deliberately in place rather than through ``apply_settings``: rebuilding a
+    lane makes fresh :class:`Account` objects and forgets ``needs_login`` and
+    the cooling holds it was carrying. Only ``enabled`` moves.
+
+    The account switch is the only door onto ``enabled``: add-account, the
+    credential editor and ``PATCH /settings`` all refuse it.
+    """
+    configured_account(provider_id, account_id, services)
+    candidate = copy.deepcopy(services.settings)
+    cfg = candidate.providers[provider_id]
+    for index, entry in enumerate(cfg.accounts):
+        if _config_account_id(provider_id, entry, index) == account_id:
+            updated = dict(entry)
+            if switch.enabled:
+                # On is the default: an account that is on carries no key at all.
+                updated.pop("enabled", None)
+            else:
+                updated["enabled"] = False
+            cfg.accounts[index] = updated
+            break
+    else:
+        raise NotFoundError(f"No account '{account_id}' on '{provider_id}'.")
+    save_settings(candidate)
+
+    services.settings.providers[provider_id] = cfg
+    lane = services.registry.providers.get(provider_id)
+    if lane is not None:
+        changed = False
+        for account in lane.accounts:
+            if account.id == account_id and account.enabled != switch.enabled:
+                account.data = {key: value for key, value in account.data.items() if key != "enabled"} | ({} if switch.enabled else {"enabled": False})
+                changed = True
+        if changed:
+            # The last catalogue was read with a different set of accounts on.
+            services.registry.discovery.invalidate(lane)
+    return AccountSwitchView(provider=provider_id, account=account_id, enabled=switch.enabled)
+
+
 @router.patch("/providers/{provider_id}/accounts/{account_id}/name", operation_id="rename_provider_account", responses=ERROR_RESPONSES)
 def rename_provider_account(provider_id: str, account_id: str, rename: AccountRename, services: ServicesDep) -> AccountAddition:
     """Give one account a name, for either kind of credential.
@@ -198,7 +252,7 @@ def configured_account(provider_id: str, account_id: str, services: ServicesDep)
 @router.get("/providers/{provider_id}/accounts/{account_id}", operation_id="get_provider_account", responses=ERROR_RESPONSES)
 def get_provider_account(provider_id: str, account_id: str, services: ServicesDep, response: Response) -> AccountDetail:
     raw = configured_account(provider_id, account_id, services)
-    account = {key: value for key, value in raw.items() if key != "_hoshimi_login" and not (provider_id == "openai" and key == "pending_refresh")}
+    account = {key: value for key, value in raw.items() if key not in ("_hoshimi_login", "enabled") and not (provider_id == "openai" and key == "pending_refresh")}
     form = account_form(provider_id, account)
     response.headers["Cache-Control"] = "no-store"
     return AccountDetail(account=account, form=CredentialFormView(method=form.method, fields=[CredentialFieldView(**asdict(f)) for f in form.fields], defaults=dict(form.defaults)))
@@ -217,6 +271,11 @@ def update_provider_account(provider_id: str, account_id: str, submission: Accou
     data = {key: value for key, value in raw.items() if key not in allowed}
     data.update(submission.account)
     data.update(id=account_id, _hoshimi_login="config")
+    # The switch is not part of a credential edit: carry the stored one, never the submitted one.
+    if "enabled" in raw:
+        data["enabled"] = raw["enabled"]
+    else:
+        data.pop("enabled", None)
     if provider_id in {"qodercli", "qodercli-cn", "qoder-team"} and data.get("personal_token") != raw.get("personal_token"):
         # A newly entered PAT must be exchanged, rather than continuing to use
         # the old identity's still-valid job token until its expiry.
@@ -377,6 +436,8 @@ def add_provider_account(
     if cls is None:
         raise NotFoundError(f"No provider '{provider_id}'.")
     data = dict(submission.account)
+    if "enabled" in data:
+        raise ValidationError("Use the account's switch endpoint to change whether an account is enabled.")
     cls.check_account(data)
     data["_hoshimi_login"] = "config"
 

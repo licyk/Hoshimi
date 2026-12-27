@@ -74,6 +74,17 @@ hoshimi providers             # show the channels and their account counts
 
 Signing in again as the same station identity updates the existing account instead of adding a second one. To delete an account, use **Forget** in its menu: the credential is removed from `config.json` and from the running pool.
 
+### Switching one account on or off
+
+The switch at the right end of an account row (or `PATCH /api/v1/providers/{provider_id}/accounts/{account_id}/enabled` with body `{"enabled": false}`) switches off just that account while the channel stays on and listed:
+
+- A switched-off account takes no part in inference rotation and adds nothing to the model catalogue. Holds and "needs login" notes stay remembered and apply again once you switch it back on.
+- Background renewal, daily check-in and balance reads leave it alone. Its token may expire while it is off; if it asks for a login when you switch it back on, sign in again.
+- Sign-in accounts can be switched too, and re-signing into one updates its credential without switching it back on.
+- When every account of a channel is switched off, the channel is still listed (shown as Off) so you can switch any account back on at any time. Keyless lanes (such as `kilo` and `opencode`) fall back to their own free pool when all their key accounts are off.
+
+Only this dedicated endpoint (or the switch in the UI) sets an account's `enabled`: adding an account, editing its credential, `PATCH /settings` and `hoshimi config set` all refuse an `enabled` key inside an account (and keep any existing switch when they replace the account list). Writing `"enabled": false` into an account in `config.json` by hand also works and takes effect on the next start of Hoshimi.
+
 <Callout type="warn" title="config.json is the credential store">
 
 Account tokens and keys are stored in plain text in `config.json`. Do not commit or share a file with real credentials in it; replace them with placeholders before sharing an example.
@@ -87,6 +98,7 @@ Account tokens and keys are stored in plain text in `config.json`. Do not commit
 | `providers.<id>.enabled` | `false` switches the channel off entirely (this is also how the anonymous lanes are turned off). On when omitted. |
 | `providers.<id>.accounts` | The list of accounts; each is an object whose fields depend on the channel. |
 | `providers.<id>.accounts[].id` | The account's name, used in the UI, usage records and logs. When omitted the gateway names it (a login produces names like `cline-1a2b3c`; an unnamed entry is named by position, like `<id>-0`). |
+| `providers.<id>.accounts[].enabled` | The account's own switch, on when omitted or `true`. Set to `false` and this account stops serving requests, contributing to the catalogue, renewing, checking in and reading balances. Change it with the switch on the account row. |
 | `providers.<id>.options` | Channel-level options, such as TRAE's `channel`, agg's capability declarations or a local server's `models`. |
 | `providers.<id>.options.network` | The channel's own network route; inherits the global setting by default. See [Network and proxies](/docs/config-network). |
 

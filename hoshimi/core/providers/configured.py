@@ -200,7 +200,7 @@ class OpenAIProvider(ConfiguredProvider):
         return account.get("plan_authorized") is not False and not account.get("pending_refresh") and not account.needs_login and not account.get("reauth_required")
 
     def inference_accounts(self) -> list[Account]:
-        return [account for account in self.accounts if self._can_infer(account)]
+        return [account for account in self.active_accounts() if self._can_infer(account)]
 
     def build_headers(self, account: Account, model: str) -> dict[str, str]:
         if not self._can_infer(account):
@@ -436,7 +436,9 @@ class CopilotProvider(ConfiguredProvider):
 
     def specs(self) -> dict[str, ModelSpec]:
         specs = super().specs()
-        if AUTO_MODEL_ID in specs:
+        # `models()` already includes Auto when an active free account can run
+        # it; only add it when the listing says so, never on its own.
+        if AUTO_MODEL_ID in specs or AUTO_MODEL_ID not in self.models():
             return specs
         specs[AUTO_MODEL_ID] = replace(default_spec(AUTO_MODEL_ID, self.id), wire="responses", name="GitHub Copilot Auto")
         return specs

@@ -10,7 +10,7 @@ from typing import Any
 from weakref import WeakKeyDictionary
 
 from hoshimi.core.catalog import ModelSpec
-from hoshimi.core.net.catalog_cache import persist, restore
+from hoshimi.core.net.catalog_cache import cache_path, persist, restore
 from hoshimi.core.net.client import operation
 from hoshimi.core.providers.base import Provider
 
@@ -61,6 +61,7 @@ class CatalogDiscovery:
             return pending
 
     def _load(self, provider: Provider) -> DiscoveryResult:
+        epoch = provider._catalog_epoch
         provider._catalog_started_at = time.time()
         try:
             if provider.catalog_failed and provider.catalog_retry_at <= time.time():
@@ -74,6 +75,10 @@ class CatalogDiscovery:
             provider.catalog_retry_at = time.time() + 30.0
         error = provider.catalog_error if failed else None
         with self._lock:
+            if epoch != provider._catalog_epoch:
+                # The account switch changed under this read; what it learned
+                # describes accounts that are no longer serving.
+                return DiscoveryResult({}, source="cache")
             previous = self._cache.get(provider)
             if failed and previous is not None:
                 specs = previous.specs
@@ -90,6 +95,26 @@ class CatalogDiscovery:
         if not failed and not provider._models_shrunk and result.last_success is not None and (previous is None or previous.last_success != result.last_success):
             persist(provider, specs, result.last_success)
         return result
+
+    def invalidate(self, provider: Provider) -> None:
+        """Drop the cached and on-disk listing of a lane whose accounts changed.
+
+        A switch changes which credentials may answer without rebuilding the
+        provider, so the snapshots kept for the old account set have to go:
+        both the in-memory copy the stream serves first and the disk copy a
+        restart would restore.
+        """
+        provider.invalidate_catalog()
+        with self._lock:
+            self._cache.pop(provider, None)
+            self._restored[provider] = True
+            pending = self._pending.get(provider)
+            if pending is not None:
+                pending.cancel()
+        try:
+            cache_path(provider).unlink(missing_ok=True)
+        except OSError:
+            pass
 
     def close(self) -> None:
         # A timed-out synchronous request cannot be killed safely. Do not wait for

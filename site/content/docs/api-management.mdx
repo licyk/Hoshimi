@@ -33,6 +33,7 @@ curl -H "Authorization: Bearer $ACCESS_KEY" $API/app/meta
 | `GET /provider-forms` | 各渠道添加账号的表单字段 |
 | `POST /providers/{provider_id}/accounts` | 校验并追加一个账号 |
 | `DELETE /providers/{provider_id}/accounts/{account_id}` | 删除一个账号 |
+| `PATCH /providers/{provider_id}/accounts/{account_id}/enabled` | 单独开关一个账号（请求体 `{"enabled": true/false}`） |
 | `GET /stations` | `agg` 账号可用的站点预设 |
 | `GET /channels` | 渠道页的汇总：每个渠道的账号、续期、冷却、被动额度、网络诊断、今日用量、最近签到和状态 |
 | `GET /network/diagnostics` | 每个渠道每类网络操作最近一次的结果 |
@@ -130,13 +131,15 @@ curl -X POST $API/providers/<provider-id>/accounts \
 
 `DELETE /providers/{provider_id}/accounts/{account_id}` 从配置文件和运行中的账号池删除账号，返回 `{"provider", "account", "removed_from_config"}`；从旧版数据目录导入、不在 `config.json` 中的账号只从账号池删除，此时 `removed_from_config` 为 `false`。两处都找不到时返回 `404`。
 
+`PATCH /providers/{provider_id}/accounts/{account_id}/enabled` 开关单个账号，返回 `{"provider", "account", "enabled"}`。写入 `config.json` 并直接作用于运行中的账号池，不重建渠道（冷却与续期状态保留），同时让该渠道的模型目录缓存失效。账号 id 不存在返回 `404`，`enabled` 不是布尔值返回 `422`。添加账号、`PUT .../accounts/{account_id}`、`PATCH /settings` 和 `config set` 都不接受账号里的 `enabled` 字段。
+
 `GET /stations` 列出 `agg` 账号可以用 `preset` 指定的站点：`id`、`display_name`、`base_url`、`key_env`（只是告诉你该准备哪个 Key，Hoshimi 不读取这个环境变量）、`catalog_keyless`。见 [聚合入口 agg](/docs/providers-agg)。
 
 `GET /channels` 一次返回渠道页需要的全部本地状态，不向上游发请求（余额需要请求上游，所以不在其中，见 `/credits`）：
 
 - 每个渠道：`id`、`display_name`、`enabled`、`keyless`、`configured`、`loginable`、`addable`、`forms`、`models`、`options`、`network`、`diagnostics`、`quota`（被动额度）、`accounts`、`usage_today`、`recent_checkins`（最近 5 次签到结果）和 `status`。
 - `status`：`ok`；`attention`（仍可使用但有需要处理的问题：需要登录、令牌过期、账号被冷却、被限流或额度低于 10%）；`disabled`（被关闭）；`empty`（没有可用的账号）。
-- 每个账号：`needs_login`、`refreshable`、`expires_at`（毫秒时间戳）、`failures`、`last_error`、`last_ok`、`cooled_reason`、`cooled_seconds`、`usage_today`、`last_used_at`。
+- 每个账号：`enabled`（账号自身的开关）、`needs_login`、`refreshable`、`expires_at`（毫秒时间戳）、`failures`、`last_error`、`last_ok`、`cooled_reason`、`cooled_seconds`、`usage_today`、`last_used_at`。关闭的账号不再触发渠道的 `attention`。
 - 顶层还有 `checkin`（每日签到的状态）、`auto_refresh`、`auto_checkin`。
 
 `GET /network/diagnostics` 返回每个渠道每类网络操作最近一次的观测：`provider`、`operation`、`kind`（如 `timeout`、`proxy_error`、`connection_error`、`rate_limited`）、`status`、`at`、`host`、`route`。网络设置见[网络与代理](/docs/config-network)。

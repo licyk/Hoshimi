@@ -35,6 +35,8 @@ const channel = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+const toggleAccount = vi.fn();
+
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
 vi.mock('@/api/queries/app', () => ({ useUpdateSettings: () => ({ mutate: vi.fn(), isPending: { value: false } }) }));
 vi.mock('@/api/queries/channels', () => {
@@ -45,6 +47,7 @@ vi.mock('@/api/queries/channels', () => {
     useRefreshBalances: idle,
     useRefreshNow: idle,
     useReorderAccounts: idle,
+    useSetAccountEnabled: () => ({ mutate: toggleAccount, isPending: { value: false } }),
   };
 });
 vi.mock('@/i18n', () => ({ useI18n: () => ({ t: (key: string) => key, locale: { value: 'en' } }) }));
@@ -71,7 +74,7 @@ vi.mock('@/ui', async () => {
     AppIcon: slot,
     // The menu's items are asserted as data, so the stub only has to not render them as buttons.
     AppMenu: { props: ['items'], template: '<div class="menu" :data-items="JSON.stringify(items.map((i) => i.id))" />' },
-    Badge: slot,
+    Badge: { props: ['value', 'tone'], template: '<span class="badge">{{ value }}</span>' },
     Collapse: slot,
     ConfirmDialog: slot,
     DataList: slot,
@@ -82,7 +85,11 @@ vi.mock('@/ui', async () => {
     PageSection: slot,
     ScrollArea: slot,
     SelectField: slot,
-    Switch: slot,
+    Switch: {
+      props: ['modelValue', 'label'],
+      emits: ['update:modelValue'],
+      template: '<button class="switch-stub" :aria-label="label" @click="$emit(\'update:modelValue\', !modelValue)">{{ label }}</button>',
+    },
     TweenNumber: slot,
     TRANSITIONS: { list: 'list' },
     icons: {},
@@ -93,6 +100,51 @@ vi.mock('@/ui', async () => {
 });
 
 const actions = (w: ReturnType<typeof mount>) => w.findAll('.action').map((b) => b.text());
+
+const baseAccount = (over: Record<string, unknown> = {}) => ({
+  id: 'glm', name: '', enabled: true, needs_login: false, refreshable: true, expires_at: null, failures: 0, last_error: null, last_ok: null,
+  cooled_reason: '', cooled_seconds: 0, cooled_models: [], usage_today: { input: 0, output: 0, reasoning: 0, cache_read: 0, cache_write: 0, calls: 0, failed: 0, no_usage: 0 },
+  last_used_at: null, ...over,
+});
+
+describe('the per-account switch', () => {
+  beforeEach(() => {
+    toggleAccount.mockReset();
+  });
+
+  it('gives each account a switch that saves through the dedicated endpoint', async () => {
+    const accounts = [baseAccount({ id: 'one', enabled: true }), baseAccount({ id: 'two', enabled: false })];
+    const w = mount(ChannelDetail, { props: { channel: channel({ accounts }), balances: undefined } });
+    const buttons = w.findAll('li.account').map((row) => row.find('button.switch-stub'));
+    expect(w.findAll('li.account').length).toBe(2);
+    expect(buttons.length).toBe(2);
+    await buttons[0].trigger('click');
+    expect(toggleAccount).toHaveBeenCalledWith(
+      { provider: 'openai', account: 'one', enabled: false },
+      expect.objectContaining({ onError: expect.any(Function) }),
+    );
+    await buttons[1].trigger('click');
+    expect(toggleAccount).toHaveBeenLastCalledWith(
+      { provider: 'openai', account: 'two', enabled: true },
+      expect.objectContaining({ onError: expect.any(Function) }),
+    );
+  });
+
+  it('shows a switched-off account as off, not as needing login or a renewal', () => {
+    const accounts = [
+      baseAccount({ id: 'on', enabled: true }),
+      baseAccount({ id: 'off', enabled: false, needs_login: true, refreshable: true, expires_at: 1, failures: 3, last_error: 'boom', cooled_reason: 'rate_limited' }),
+    ];
+    const w = mount(ChannelDetail, { props: { channel: channel({ accounts }), balances: undefined } });
+    const rows = w.findAll('li.account');
+    expect(rows[0].text()).toContain('channels.accountStates.ok');
+    expect(rows[1].text()).toContain('channels.accountStates.off');
+    expect(rows[1].text()).not.toContain('channels.accountStates.login');
+    expect(rows[1].find('.account-menu').attributes('data-items')).not.toContain('refresh');
+    expect(w.text()).not.toContain('channels.needsLogin');
+    expect(w.text()).not.toContain('boom');
+  });
+});
 
 describe('how a channel offers its ways in', () => {
   beforeEach(() => vi.clearAllMocks());

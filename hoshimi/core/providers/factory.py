@@ -8,7 +8,7 @@ import httpx
 
 from hoshimi.core.net.client import NetworkClient
 from hoshimi.core.providers.agg import AggProvider
-from hoshimi.core.providers.base import Account, Provider
+from hoshimi.core.providers.base import Account, Provider, anonymous_account
 from hoshimi.core.providers.bedrock import BedrockProvider
 from hoshimi.core.providers.buddy import CodeBuddyProvider, WorkBuddyProvider
 from hoshimi.core.providers.cline import ClineProvider
@@ -153,16 +153,6 @@ def build_providers(
         provider = cls(selected, [anonymous_account(provider_id)], options)
         providers[provider_id] = provider
     return providers
-
-
-def anonymous_account(provider_id: str) -> Account:
-    """The placeholder account a keyless lane runs on (no credential in it)."""
-    return Account(
-        {"id": f"{provider_id}-public"},
-        index=0,
-        provider_id=provider_id,
-        anonymous=True,
-    )
 
 
 def real_account_count(provider: Provider) -> int:

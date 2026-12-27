@@ -198,7 +198,7 @@ class AggProvider(OpenAiCompatProvider):
                     merged.update(row)
 
         absorb(self.options)
-        for account in self.accounts:
+        for account in self.active_accounts():
             account_options = account.get("options")
             if isinstance(account_options, dict):
                 absorb(account_options)
@@ -242,9 +242,10 @@ class AggProvider(OpenAiCompatProvider):
         those ids; accounts without a declaration stay in the pool, so a
         single-station config keeps working with no declaration at all.
         """
-        declaring = [account for account in self.accounts if model in (self._declared_models(account) or [])]
-        open = [account for account in self.accounts if self._declared_models(account) is None]
-        return declaring + open + [account for account in self.accounts if account not in declaring and account not in open]
+        accounts = self.active_accounts()
+        declaring = [account for account in accounts if model in (self._declared_models(account) or [])]
+        open = [account for account in accounts if self._declared_models(account) is None]
+        return declaring + open + [account for account in accounts if account not in declaring and account not in open]
 
     def _stream_candidates(self, model: str) -> list[Account]:
         return self._candidate_accounts(model)
@@ -255,7 +256,7 @@ class AggProvider(OpenAiCompatProvider):
         self._free_of = {}
         models: list[str] = []
         fresh_rows: dict[str, Row] = {}
-        for account in self.accounts:
+        for account in self.active_accounts():
             # The station, before anything is asked of it. An account that
             # declares its roster still names a station, and both tables in
             # `free_marks` are keyed by that name — the two ids agnes documents
