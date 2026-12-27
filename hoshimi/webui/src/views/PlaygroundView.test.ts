@@ -14,7 +14,7 @@ const state = vi.hoisted(() => {
 });
 vi.mock('@/api/queries/app', () => ({
   useModels: () => ({ data: { value: { data: [{ id: 'test/model', owned_by: 'test' }, { id: 'other/model', owned_by: 'test' }] } }, isPending: { value: false }, isFetching: { value: false } }),
-  useModelSpecs: () => ({ data: { value: { data: [{ id: 'test/model', vision: false, efforts: [] }] } } }),
+  useModelSpecs: () => ({ data: { value: { data: [{ id: 'test/model', vision: false, efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }] }, { id: 'other/model', vision: false, efforts: [] }] } } }),
   useSettings: () => ({ data: { value: { playground: { tools: state.tools } } } }),
 }));
 vi.mock('@/api/conversations', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/api/conversations')>()), useConversations: () => ({ data: { value: { conversations: [] } }, isPending: { value: false }, refetch: vi.fn() }), useRefreshConversations: () => vi.fn() }));
@@ -587,6 +587,39 @@ describe('Playground chat', () => {
     expect(second.find('.approval .why').text()).toBe('The automatic review couldn’t decide, so you’re asked — The reviewer (judge) failed: down');
     await answer('Stopped there.');
     state.tools = [];
+    wrapper.unmount();
+  });
+
+  it('changes the model and effort from the composer while a reply is still running', async () => {
+    const { wrapper } = await openPlayground();
+    await ask(wrapper, 'work slowly');
+    // The reply is mid-stream (chat.busy is true).
+    expect(wrapper.find('.composer button[aria-label="Stop"]').exists()).toBe(true);
+    const modelButton = wrapper.find('.composer .model button');
+    expect(modelButton.attributes('disabled')).toBeUndefined();
+    await modelButton.trigger('click');
+    await flushPromises();
+    [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find((o) => o.textContent?.includes('other/model'))!.click();
+    await flushPromises();
+    expect(calls('PATCH', /\/conversations\/[^/]+$/).at(-1)?.body).toEqual({ model: 'other/model', effort: '' });
+    expect(wrapper.find('.composer .model').text()).toContain('other/model');
+
+    // /effort and /model stay usable in the slash menu while busy; compact stays refused.
+    const textarea = wrapper.find('.composer textarea');
+    await textarea.setValue('/model');
+    await flushPromises();
+    expect(document.querySelector('.slash-menu')).not.toBeNull();
+    expect(document.querySelector('.slash-menu [aria-disabled="true"]')).toBeNull();
+    wrapper.unmount();
+  });
+
+  it('shows a notice on the reply when a mid-reply model switch takes effect', async () => {
+    const { wrapper } = await openPlayground();
+    await ask(wrapper, 'hello');
+    const stream = streams[0];
+    stream.send({ type: 'notice', notice: { kind: 'model-changed', model: 'other/model', name: '' } });
+    await answer('Switched and answered.', { notices: [{ kind: 'model-changed', model: 'other/model', name: '' }] });
+    expect(wrapper.find('.assistant-message').text()).toContain('Switched to other/model from the next model request');
     wrapper.unmount();
   });
 

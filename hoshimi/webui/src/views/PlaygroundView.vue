@@ -79,6 +79,19 @@ const spec = computed(() => findModelSpec(specs.data.value?.data ?? [], chat.mod
 const effortOptions = computed(() => [{ value: '', label: t('playground.effortAuto') }, ...(spec.value?.efforts ?? []).map((o) => ({ value: o.id, label: o.name }))]);
 const effortText = computed(() => (chat.effort ? effortOptions.value.find((o) => o.value === chat.effort)?.label : t('playground.effortAutoShort')));
 
+/** Pick the model or effort, even while a reply runs: the reply takes it on its next model request. */
+function chooseSelection(next: { model?: string | null; effort?: string }) {
+  const changedModel = next.model !== undefined && next.model !== chat.model;
+  const changedEffort = next.effort !== undefined && next.effort !== chat.effort;
+  chat.choose(next);
+  if (!chat.busy || (!changedModel && !changedEffort)) return;
+  if (changedModel) {
+    snackbar.show(t('playground.switchNextModel', { model: chat.model ?? next.model ?? '' }));
+  } else {
+    snackbar.show(t('playground.switchNextEffort'));
+  }
+}
+
 // -- tools ---------------------------------------------------------------------
 // The tools every chat uses are the ones Settings turns on; only when they ask first is the chat's to choose.
 const settings = useSettings();
@@ -504,10 +517,10 @@ function runSlash(id: SlashId, argument: string) {
 function chooseSlash(page: SlashPage, value: string) {
   draft.value = '';
   if (page === 'models') {
-    chat.choose({ model: value, effort: '' });
+    chooseSelection({ model: value, effort: '' });
     flash('model');
   } else if (page === 'efforts') {
-    chat.choose({ effort: value });
+    chooseSelection({ effort: value });
     flash('effort');
   } else if (page === 'permissions') {
     chat.chooseApproval(value as ApprovalMode);
@@ -738,12 +751,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
               :label="t('playground.model')"
               :options="modelOptions"
               :placeholder="t('playground.model')"
-              :disabled="chat.busy || !modelOptions.length"
+              :disabled="!modelOptions.length"
               :loading="models.isFetching.value && !modelOptions.length"
               :search-label="t('models.search')"
               :search-from="8"
               :no-matches="t('models.none')"
-              @update:model-value="(m) => chat.choose({ model: m, effort: '' })"
+              @update:model-value="(m) => chooseSelection({ model: m, effort: '' })"
             />
             <Transition :name="TRANSITIONS.chipRow" v-bind="chipRowHooks">
               <span v-if="effortOptions.length > 1" ref="effortSlot" class="chip-slot">
@@ -756,8 +769,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
                   :hint="t('playground.effortHelp')"
                   :text="effortText"
                   :options="effortOptions"
-                  :disabled="chat.busy"
-                  @update:model-value="(e) => chat.choose({ effort: e ?? '' })"
+                  @update:model-value="(e) => chooseSelection({ effort: e ?? '' })"
                 />
               </span>
             </Transition>

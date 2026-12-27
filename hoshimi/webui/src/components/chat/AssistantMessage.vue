@@ -89,9 +89,10 @@ const noticeText = (n: Notice) =>
   : n.kind === 'tools-unsupported' ? t('playground.noticeNoTools', { model: n.model })
   : n.kind === 'step-limit' ? t('playground.noticeStepLimit', { n: n.name })
   : n.kind === 'review-stopped' ? t('playground.noticeReviewStopped', { n: n.name })
+  : n.kind === 'model-changed' ? (n.name ? t('playground.noticeModelChangedEffort', { model: n.model, effort: n.name }) : t('playground.noticeModelChanged', { model: n.model }))
   : t('playground.noticeOmitted', { name: n.name });
 const noticeIcon = (n: Notice) =>
-  n.kind === 'image-described' ? icons.Image : n.kind === 'tools-unsupported' ? icons.Wrench : n.kind === 'step-limit' ? icons.AlertTriangle : n.kind === 'review-stopped' ? icons.ShieldX : icons.ImageOff;
+  n.kind === 'image-described' ? icons.Image : n.kind === 'tools-unsupported' ? icons.Wrench : n.kind === 'step-limit' ? icons.AlertTriangle : n.kind === 'review-stopped' ? icons.ShieldX : n.kind === 'model-changed' ? icons.Cpu : icons.ImageOff;
 const more = computed(() => [{ id: 'request', label: t('playground.copyRequest'), icon: icons.FileText }]);
 </script>
 

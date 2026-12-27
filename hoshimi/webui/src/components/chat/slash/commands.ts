@@ -47,7 +47,7 @@ export interface SlashContext {
 
 /** Why a command cannot run now (an i18n key), or null when it can. */
 export function unavailable(id: SlashId, ctx: SlashContext): string | null {
-  if (ctx.busy && !['status', 'permissions', 'new', 'ps', 'stop'].includes(id)) return 'playground.slash.busy';
+  if (ctx.busy && !['model', 'effort', 'status', 'permissions', 'new', 'ps', 'stop'].includes(id)) return 'playground.slash.busy';
   if ((id === 'compact' || id === 'fork') && !ctx.kept) return 'playground.slash.nothingYet';
   if (id === 'compact' && !ctx.replied) return 'playground.slash.nothingToCompact';
   if (id === 'effort' && !ctx.efforts) return 'playground.slash.noEfforts';

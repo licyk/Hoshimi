@@ -37,7 +37,7 @@ describe('slash commands', () => {
   it('says why a command cannot run now', () => {
     expect(COMMANDS.every((c) => unavailable(c.id, idle) === null)).toBe(true);
     const busy = { ...idle, busy: true };
-    expect(COMMANDS.filter((c) => unavailable(c.id, busy) === null).map((c) => c.id)).toEqual(['status', 'new', 'permissions', 'ps', 'stop']);
+    expect(COMMANDS.filter((c) => unavailable(c.id, busy) === null).map((c) => c.id)).toEqual(['model', 'effort', 'status', 'new', 'permissions', 'ps', 'stop']);
     expect(unavailable('compact', { ...idle, replied: false })).toBe('playground.slash.nothingToCompact');
     expect(unavailable('compact', { ...idle, replied: false, kept: false })).toBe('playground.slash.nothingYet');
     expect(unavailable('fork', { ...idle, kept: false })).toBe('playground.slash.nothingYet');

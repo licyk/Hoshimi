@@ -239,6 +239,7 @@ export const useChatStore = defineStore('chat', () => {
         case 'notice': {
           const m = messages.get(reply);
           if (m) m.notices = [...m.notices, event.notice];
+          if (event.notice.kind === 'model-changed' && conversation.value?.id) void refreshContext();
           break;
         }
         case 'delta': {
